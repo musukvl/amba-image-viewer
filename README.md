@@ -2,7 +2,7 @@
 
 Amba is a cross-platform image-first file manager for macOS, Windows, and Ubuntu. It browses the live filesystem, shows JPEG metadata and maps, and uses XMP sidecars. It does not import photos and does not use a database.
 
-The product and architecture contract lives in [spec/SPEC.md](spec/SPEC.md). The current code is a Tauri 2 + React + TypeScript desktop shell named **Amba**. File browsing, viewing, and metadata features are not implemented yet.
+The product and architecture contract lives in [spec/SPEC.md](spec/SPEC.md). Amba is a Tauri 2 + React + TypeScript desktop app: live filesystem browsing, JPEG viewing, metadata, map, and sidecar-aware file operations.
 
 ## Repository structure
 
@@ -32,7 +32,8 @@ flowchart TB
 - English UI
 - Bundle identifier: `com.amba.imageviewer`
 
-PixiJS and OpenStreetMap tiles are specified for later work.
+- PixiJS image viewer
+- Leaflet + OpenStreetMap tiles
 
 ## Prerequisites
 
@@ -74,4 +75,11 @@ Build a desktop bundle:
 npm run tauri build
 ```
 
-The frontend talks to the Rust backend through Tauri IPC. The scaffold exposes `app_info` and `ping` commands so that path can be verified before later features are added.
+Run the Rust tests:
+
+```bash
+cd src-tauri
+cargo test
+```
+
+The frontend talks to the Rust backend through Tauri IPC. There is no import step and no photo database.
