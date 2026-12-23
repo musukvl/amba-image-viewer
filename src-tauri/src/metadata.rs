@@ -1,0 +1,639 @@
+use std::{
+    fs,
+    io::{BufReader, Cursor},
+    path::Path,
+};
+
+use exif::{In, Reader, Tag, Value};
+use image::ImageDecoder;
+use serde::Serialize;
+
+use crate::folders::{find_sidecar, io_error_message, is_jpeg_path};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileMetadata {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub is_jpeg: bool,
+    pub size: u64,
+    pub created_ms: Option<i64>,
+    pub modified_ms: Option<i64>,
+    pub sidecar_path: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub color_space: Option<String>,
+    pub bit_depth: Option<u32>,
+    pub date_time_original: Option<String>,
+    pub camera_make: Option<String>,
+    pub camera_model: Option<String>,
+    pub lens_model: Option<String>,
+    pub exposure_time: Option<String>,
+    pub f_number: Option<String>,
+    pub iso: Option<String>,
+    pub focal_length: Option<String>,
+    pub orientation: Option<String>,
+    pub software: Option<String>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub altitude: Option<f64>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub rating: Option<String>,
+    pub label: Option<String>,
+    pub keywords: Vec<String>,
+    pub xmp_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GeoPoint {
+    pub path: String,
+    pub name: String,
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+fn system_time_ms(time: std::io::Result<std::time::SystemTime>) -> Option<i64> {
+    time.ok()
+        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as i64)
+}
+
+fn field_text(exif: &exif::Exif, tag: Tag) -> Option<String> {
+    exif.get_field(tag, In::PRIMARY).map(|field| {
+        field
+            .display_value()
+            .with_unit(exif)
+            .to_string()
+            .trim()
+            .trim_matches('"')
+            .to_string()
+    })
+}
+
+fn rational_to_f64(value: &exif::Rational) -> f64 {
+    if value.denom == 0 {
+        0.0
+    } else {
+        value.num as f64 / value.denom as f64
+    }
+}
+
+fn gps_coord(exif: &exif::Exif, tag: Tag, reftag: Tag) -> Option<f64> {
+    let field = exif.get_field(tag, In::PRIMARY)?;
+    let Value::Rational(values) = &field.value else {
+        return None;
+    };
+    if values.len() < 3 {
+        return None;
+    }
+    let mut coord = rational_to_f64(&values[0])
+        + rational_to_f64(&values[1]) / 60.0
+        + rational_to_f64(&values[2]) / 3600.0;
+    if let Some(reference) = field_text(exif, reftag) {
+        let upper = reference.to_ascii_uppercase();
+        if upper.starts_with('S') || upper.starts_with('W') {
+            coord = -coord;
+        }
+    }
+    Some(coord)
+}
+
+fn gps_altitude(exif: &exif::Exif) -> Option<f64> {
+    let field = exif.get_field(Tag::GPSAltitude, In::PRIMARY)?;
+    let Value::Rational(values) = &field.value else {
+        return None;
+    };
+    let mut altitude = rational_to_f64(values.first()?);
+    let below_sea_level = exif
+        .get_field(Tag::GPSAltitudeRef, In::PRIMARY)
+        .and_then(|field| field.value.get_uint(0))
+        == Some(1)
+        || field_text(exif, Tag::GPSAltitudeRef)
+            .map(|text| {
+                let lower = text.to_ascii_lowercase();
+                lower.contains("below") || lower.trim() == "1"
+            })
+            .unwrap_or(false);
+    if below_sea_level && altitude > 0.0 {
+        altitude = -altitude;
+    }
+    Some(altitude)
+}
+
+fn jpeg_sof_bit_depth(bytes: &[u8]) -> Option<u32> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut index = 2;
+    while index + 3 < bytes.len() {
+        if bytes[index] != 0xFF {
+            break;
+        }
+        let marker = bytes[index + 1];
+        if marker == 0xDA || marker == 0xD9 {
+            break;
+        }
+        if marker == 0x00 || marker == 0x01 || (0xD0..=0xD8).contains(&marker) {
+            index += 2;
+            continue;
+        }
+        let length = u16::from_be_bytes([bytes[index + 2], bytes[index + 3]]) as usize;
+        if length < 2 || index + 2 + length > bytes.len() {
+            break;
+        }
+        let is_sof = matches!(
+            marker,
+            0xC0 | 0xC1 | 0xC2 | 0xC3 | 0xC5 | 0xC6 | 0xC7 | 0xC9 | 0xCA | 0xCB | 0xCD | 0xCE | 0xCF
+        );
+        if is_sof && length >= 3 {
+            return Some(bytes[index + 4] as u32);
+        }
+        index += 2 + length;
+    }
+    None
+}
+
+fn decoder_bit_depth(bytes: &[u8]) -> Option<u32> {
+    let decoder = image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes)).ok()?;
+    let color = decoder.original_color_type();
+    let channels = u32::from(color.channel_count());
+    if channels == 0 {
+        return None;
+    }
+    Some(u32::from(color.bits_per_pixel()) / channels)
+}
+
+fn attr_local_name(key: quick_xml::name::QName<'_>) -> String {
+    key.local_name().as_ref().to_string()
+}
+
+fn read_xmp_attributes(
+    event: &quick_xml::events::BytesStart<'_>,
+    rating: &mut Option<String>,
+    label: &mut Option<String>,
+) {
+    for attr in event.attributes().flatten() {
+        let name = attr_local_name(attr.key);
+        let Ok(value) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) else {
+            continue;
+        };
+        let value = value.trim().to_string();
+        if value.is_empty() {
+            continue;
+        }
+        match name.as_str() {
+            "Rating" if rating.is_none() => *rating = Some(value),
+            "Label" if label.is_none() => *label = Some(value),
+            _ => {}
+        }
+    }
+}
+
+fn parse_xmp(
+    xml: &str,
+) -> Result<
+    (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Vec<String>,
+    ),
+    String,
+> {
+    let mut title = None;
+    let mut description = None;
+    let mut rating = None;
+    let mut label = None;
+    let mut keywords = Vec::new();
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut current = String::new();
+    let mut in_subject = false;
+    let mut in_title = false;
+    let mut in_description = false;
+    loop {
+        match reader.read_event() {
+            Ok(quick_xml::events::Event::Start(event)) => {
+                current = event.local_name().as_ref().to_string();
+                read_xmp_attributes(&event, &mut rating, &mut label);
+                match current.as_str() {
+                    "subject" => in_subject = true,
+                    "title" => in_title = true,
+                    "description" => in_description = true,
+                    _ => {}
+                }
+            }
+            Ok(quick_xml::events::Event::Empty(event)) => {
+                current = event.local_name().as_ref().to_string();
+                read_xmp_attributes(&event, &mut rating, &mut label);
+            }
+            Ok(quick_xml::events::Event::Text(text)) => {
+                let value = text
+                    .xml_content(quick_xml::XmlVersion::Implicit1_0)
+                    .trim()
+                    .to_string();
+                if value.is_empty() {
+                    continue;
+                }
+                if in_title && title.is_none() {
+                    title = Some(value);
+                    continue;
+                }
+                if in_description && description.is_none() {
+                    description = Some(value);
+                    continue;
+                }
+                match current.as_str() {
+                    "Rating" if rating.is_none() => rating = Some(value),
+                    "Label" if label.is_none() => label = Some(value),
+                    "li" if in_subject => keywords.push(value),
+                    _ => {}
+                }
+            }
+            Ok(quick_xml::events::Event::End(event)) => {
+                let name = event.local_name().as_ref().to_string();
+                match name.as_str() {
+                    "subject" => in_subject = false,
+                    "title" => in_title = false,
+                    "description" => in_description = false,
+                    _ => {}
+                }
+                current.clear();
+            }
+            Ok(quick_xml::events::Event::Eof) => break,
+            Err(err) => return Err(format!("XMP could not be read: {err}")),
+            _ => {}
+        }
+    }
+    Ok((title, description, rating, label, keywords))
+}
+
+fn extract_xmp_packet(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let start = text.find("<x:xmpmeta")?;
+    let end = text[start..].find("</x:xmpmeta>")? + start + "</x:xmpmeta>".len();
+    Some(text[start..end].to_string())
+}
+
+fn read_xmp_for_jpeg(path: &Path) -> (Option<std::path::PathBuf>, Option<String>, Option<String>) {
+    if let Some(sidecar) = find_sidecar(path) {
+        match fs::read_to_string(&sidecar) {
+            Ok(contents) => return (Some(sidecar), Some(contents), None),
+            Err(err) => {
+                return (
+                    Some(sidecar),
+                    None,
+                    Some(format!("XMP could not be read: {err}")),
+                )
+            }
+        }
+    }
+    match fs::read(path) {
+        Ok(bytes) => (None, extract_xmp_packet(&bytes), None),
+        Err(_) => (None, None, None),
+    }
+}
+
+fn jpeg_open_error(err: std::io::Error, path: &Path) -> String {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        "File disappeared during open".to_string()
+    } else {
+        io_error_message(err, path)
+    }
+}
+
+pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
+    let jpeg_named = is_jpeg_path(path);
+    let metadata = fs::metadata(path).map_err(|err| {
+        if jpeg_named {
+            jpeg_open_error(err, path)
+        } else {
+            io_error_message(err, path)
+        }
+    })?;
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let is_dir = metadata.is_dir();
+    let is_jpeg = !is_dir && jpeg_named;
+    let mut result = FileMetadata {
+        name,
+        path: path.to_string_lossy().into_owned(),
+        is_dir,
+        is_jpeg,
+        size: if is_dir { 0 } else { metadata.len() },
+        created_ms: system_time_ms(metadata.created()),
+        modified_ms: system_time_ms(metadata.modified()),
+        sidecar_path: None,
+        width: None,
+        height: None,
+        color_space: None,
+        bit_depth: None,
+        date_time_original: None,
+        camera_make: None,
+        camera_model: None,
+        lens_model: None,
+        exposure_time: None,
+        f_number: None,
+        iso: None,
+        focal_length: None,
+        orientation: None,
+        software: None,
+        latitude: None,
+        longitude: None,
+        altitude: None,
+        title: None,
+        description: None,
+        rating: None,
+        label: None,
+        keywords: Vec::new(),
+        xmp_error: None,
+    };
+
+    if !is_jpeg {
+        return Ok(result);
+    }
+
+    let jpeg_bytes = fs::read(path).map_err(|err| jpeg_open_error(err, path))?;
+    if let Ok((width, height)) = image::image_dimensions(path) {
+        result.width = Some(width);
+        result.height = Some(height);
+    }
+
+    if let Ok(exif) = Reader::new().read_from_container(&mut BufReader::new(Cursor::new(&jpeg_bytes)))
+    {
+        result.date_time_original = field_text(&exif, Tag::DateTimeOriginal);
+        result.camera_make = field_text(&exif, Tag::Make);
+        result.camera_model = field_text(&exif, Tag::Model);
+        result.lens_model = field_text(&exif, Tag::LensModel);
+        result.exposure_time = field_text(&exif, Tag::ExposureTime);
+        result.f_number = field_text(&exif, Tag::FNumber);
+        result.iso = field_text(&exif, Tag::PhotographicSensitivity);
+        result.focal_length = field_text(&exif, Tag::FocalLength);
+        result.orientation = field_text(&exif, Tag::Orientation);
+        result.software = field_text(&exif, Tag::Software);
+        result.color_space = field_text(&exif, Tag::ColorSpace);
+        result.bit_depth = exif
+            .get_field(Tag::BitsPerSample, In::PRIMARY)
+            .and_then(|field| field.value.get_uint(0));
+        result.latitude = gps_coord(&exif, Tag::GPSLatitude, Tag::GPSLatitudeRef);
+        result.longitude = gps_coord(&exif, Tag::GPSLongitude, Tag::GPSLongitudeRef);
+        result.altitude = gps_altitude(&exif);
+    }
+
+    if result.bit_depth.is_none() {
+        result.bit_depth = jpeg_sof_bit_depth(&jpeg_bytes).or_else(|| decoder_bit_depth(&jpeg_bytes));
+    }
+
+    let (sidecar, xml, error) = read_xmp_for_jpeg(path);
+    result.sidecar_path = sidecar.map(|value| value.to_string_lossy().into_owned());
+    result.xmp_error = error;
+    if let Some(xml) = xml {
+        match parse_xmp(&xml) {
+            Ok((title, description, rating, label, keywords)) => {
+                result.title = title;
+                result.description = description;
+                result.rating = rating;
+                result.label = label;
+                result.keywords = keywords;
+            }
+            Err(err) => result.xmp_error = Some(err),
+        }
+    }
+
+    Ok(result)
+}
+
+pub fn folder_geo_points(folder: &Path, show_hidden: bool) -> Result<Vec<GeoPoint>, String> {
+    let entries = crate::folders::list_directory(folder, show_hidden)?;
+    let mut points = Vec::new();
+    for entry in entries.into_iter().filter(|entry| entry.is_jpeg) {
+        let Ok(metadata) = read_metadata(Path::new(&entry.path)) else {
+            continue;
+        };
+        if let (Some(latitude), Some(longitude)) = (metadata.latitude, metadata.longitude) {
+            points.push(GeoPoint {
+                path: entry.path,
+                name: entry.name,
+                latitude,
+                longitude,
+            });
+        }
+    }
+    Ok(points)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("amba-metadata-{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_plain_jpeg(path: &Path) {
+        let image = image::RgbImage::from_pixel(12, 8, image::Rgb([32, 64, 96]));
+        image.save(path).unwrap();
+    }
+
+    fn push_u16(buf: &mut Vec<u8>, value: u16) {
+        buf.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn push_u32(buf: &mut Vec<u8>, value: u32) {
+        buf.extend_from_slice(&value.to_le_bytes());
+    }
+
+    fn ifd_entry(buf: &mut Vec<u8>, tag: u16, typ: u16, count: u32, value: u32) {
+        push_u16(buf, tag);
+        push_u16(buf, typ);
+        push_u32(buf, count);
+        push_u32(buf, value);
+    }
+
+    fn gps_exif_tiff(altitude_m: u32, below_sea_level: bool) -> Vec<u8> {
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(b"II");
+        push_u16(&mut tiff, 42);
+        push_u32(&mut tiff, 8);
+
+        // IFD0: GPSInfo pointer
+        push_u16(&mut tiff, 1);
+        ifd_entry(&mut tiff, 0x8825, 4, 1, 26);
+        push_u32(&mut tiff, 0);
+
+        let gps_ifd_offset = tiff.len() as u32;
+        assert_eq!(gps_ifd_offset, 26);
+        let gps_entry_count = 6u16;
+        let gps_ifd_size = 2 + u32::from(gps_entry_count) * 12 + 4;
+        let lat_offset = gps_ifd_offset + gps_ifd_size;
+        let lon_offset = lat_offset + 24;
+        let alt_offset = lon_offset + 24;
+
+        push_u16(&mut tiff, gps_entry_count);
+        ifd_entry(&mut tiff, 1, 2, 2, u32::from_le_bytes(*b"N\0\0\0"));
+        ifd_entry(&mut tiff, 2, 5, 3, lat_offset);
+        ifd_entry(&mut tiff, 3, 2, 2, u32::from_le_bytes(*b"E\0\0\0"));
+        ifd_entry(&mut tiff, 4, 5, 3, lon_offset);
+        ifd_entry(
+            &mut tiff,
+            5,
+            1,
+            1,
+            if below_sea_level { 1 } else { 0 },
+        );
+        ifd_entry(&mut tiff, 6, 5, 1, alt_offset);
+        push_u32(&mut tiff, 0);
+
+        for value in [12u32, 34, 56] {
+            push_u32(&mut tiff, value);
+            push_u32(&mut tiff, 1);
+        }
+        for value in [65u32, 0, 0] {
+            push_u32(&mut tiff, value);
+            push_u32(&mut tiff, 1);
+        }
+        push_u32(&mut tiff, altitude_m);
+        push_u32(&mut tiff, 1);
+        tiff
+    }
+
+    fn jpeg_with_exif(jpeg: &[u8], tiff: &[u8]) -> Vec<u8> {
+        let mut app1 = Vec::from(*b"Exif\0\0");
+        app1.extend_from_slice(tiff);
+        let length = (app1.len() + 2) as u16;
+        let mut out = Vec::new();
+        out.extend_from_slice(&jpeg[..2]);
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&length.to_be_bytes());
+        out.extend_from_slice(&app1);
+        out.extend_from_slice(&jpeg[2..]);
+        out
+    }
+
+    fn write_gps_jpeg(path: &Path, altitude_m: u32, below_sea_level: bool) {
+        write_plain_jpeg(path);
+        let jpeg = fs::read(path).unwrap();
+        let with_exif = jpeg_with_exif(&jpeg, &gps_exif_tiff(altitude_m, below_sea_level));
+        fs::write(path, with_exif).unwrap();
+    }
+
+    #[test]
+    fn sidecar_unreadable_still_returns_filesystem_and_sets_xmp_error() {
+        let dir = temp_dir("sidecar-unreadable");
+        let jpeg = dir.join("photo.jpg");
+        write_plain_jpeg(&jpeg);
+        fs::create_dir(dir.join("photo.jpg.xmp")).unwrap();
+        let metadata = read_metadata(&jpeg).unwrap();
+        assert_eq!(metadata.name, "photo.jpg");
+        assert!(metadata.size > 0);
+        assert_eq!(metadata.width, Some(12));
+        assert_eq!(metadata.height, Some(8));
+        assert!(metadata.xmp_error.is_some());
+        assert!(metadata
+            .xmp_error
+            .as_deref()
+            .unwrap()
+            .contains("XMP could not be read"));
+        assert!(metadata.title.is_none());
+        assert!(metadata.sidecar_path.is_some());
+    }
+
+    #[test]
+    fn gps_altitude_below_sea_level_is_negative() {
+        let dir = temp_dir("gps-below");
+        let jpeg = dir.join("below.jpg");
+        write_gps_jpeg(&jpeg, 12, true);
+        let metadata = read_metadata(&jpeg).unwrap();
+        assert!(metadata.latitude.unwrap() > 12.0);
+        assert!(metadata.longitude.unwrap() > 64.0);
+        assert_eq!(metadata.altitude, Some(-12.0));
+    }
+
+    #[test]
+    fn gps_altitude_above_sea_level_stays_positive() {
+        let dir = temp_dir("gps-above");
+        let jpeg = dir.join("above.jpg");
+        write_gps_jpeg(&jpeg, 40, false);
+        let metadata = read_metadata(&jpeg).unwrap();
+        assert_eq!(metadata.altitude, Some(40.0));
+    }
+
+    #[test]
+    fn folder_geo_points_skips_unreadable_jpeg() {
+        let dir = temp_dir("geo-skip");
+        let good = dir.join("good.jpg");
+        write_gps_jpeg(&good, 10, false);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.join("missing-target.jpg"), dir.join("gone.jpg")).unwrap();
+        }
+        #[cfg(not(unix))]
+        {
+            fs::write(dir.join("gone.jpg"), b"temp").unwrap();
+            fs::remove_file(dir.join("gone.jpg")).unwrap();
+        }
+        let points = folder_geo_points(&dir, false).unwrap();
+        assert_eq!(points.len(), 1);
+        assert_eq!(points[0].name, "good.jpg");
+    }
+
+    #[test]
+    fn missing_jpeg_reports_disappeared_during_open() {
+        let dir = temp_dir("jpeg-gone");
+        let jpeg = dir.join("gone.jpg");
+        let err = read_metadata(&jpeg).unwrap_err();
+        assert_eq!(err, "File disappeared during open");
+    }
+
+    #[test]
+    fn jpeg_bit_depth_is_filled_from_decoder() {
+        let dir = temp_dir("bit-depth");
+        let jpeg = dir.join("plain.jpg");
+        write_plain_jpeg(&jpeg);
+        let metadata = read_metadata(&jpeg).unwrap();
+        assert_eq!(metadata.bit_depth, Some(8));
+    }
+
+    #[test]
+    fn xmp_reads_alt_text_and_attribute_rating_label() {
+        let xml = r#"
+            <x:xmpmeta>
+              <rdf:RDF>
+                <rdf:Description xmp:Rating="4" xmp:Label="Red">
+                  <dc:title>
+                    <rdf:Alt>
+                      <rdf:li xml:lang="x-default">Harbor</rdf:li>
+                    </rdf:Alt>
+                  </dc:title>
+                  <dc:description>
+                    <rdf:Alt>
+                      <rdf:li xml:lang="x-default">Evening light</rdf:li>
+                    </rdf:Alt>
+                  </dc:description>
+                  <dc:subject>
+                    <rdf:Bag>
+                      <rdf:li>sea</rdf:li>
+                    </rdf:Bag>
+                  </dc:subject>
+                </rdf:Description>
+              </rdf:RDF>
+            </x:xmpmeta>
+        "#;
+        let (title, description, rating, label, keywords) = parse_xmp(xml).unwrap();
+        assert_eq!(title.as_deref(), Some("Harbor"));
+        assert_eq!(description.as_deref(), Some("Evening light"));
+        assert_eq!(rating.as_deref(), Some("4"));
+        assert_eq!(label.as_deref(), Some("Red"));
+        assert_eq!(keywords, vec!["sea".to_string()]);
+    }
+}

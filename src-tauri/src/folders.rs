@@ -1,6 +1,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 
 use serde::Serialize;
@@ -15,6 +16,10 @@ pub struct FolderEntry {
     pub path: String,
     pub is_dir: bool,
     pub is_jpeg: bool,
+    pub is_hidden: bool,
+    pub size: u64,
+    pub modified_ms: Option<i64>,
+    pub created_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -26,15 +31,16 @@ pub struct OpenFolderResult {
     pub jpeg_count: usize,
 }
 
-fn io_error_message(err: io::Error, path: &Path) -> String {
+pub fn io_error_message(err: io::Error, path: &Path) -> String {
     match err.kind() {
         io::ErrorKind::NotFound => "Path not found".to_string(),
         io::ErrorKind::PermissionDenied => "Permission denied".to_string(),
+        io::ErrorKind::NotADirectory => "Path is not a directory".to_string(),
         _ => format!("{}: {err}", path.display()),
     }
 }
 
-fn expand_user_path(raw: &str, home: &Path) -> PathBuf {
+pub fn expand_user_path(raw: &str, home: &Path) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed == "~" {
         return home.to_path_buf();
@@ -45,13 +51,46 @@ fn expand_user_path(raw: &str, home: &Path) -> PathBuf {
     PathBuf::from(trimmed)
 }
 
-fn is_jpeg_name(name: &str) -> bool {
+pub fn is_jpeg_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.ends_with(".jpg") || lower.ends_with(".jpeg")
 }
 
-fn is_hidden_name(name: &str) -> bool {
-    name.starts_with('.')
+pub fn is_jpeg_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map(is_jpeg_name)
+        .unwrap_or(false)
+}
+
+pub fn names_equal(left: &str, right: &str) -> bool {
+    if cfg!(windows) {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        left == right
+    }
+}
+
+pub fn is_hidden_entry(name: &str, metadata: &fs::Metadata) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0 {
+            return true;
+        }
+    }
+    let _ = metadata;
+    false
+}
+
+fn system_time_ms(time: std::io::Result<std::time::SystemTime>) -> Option<i64> {
+    time.ok()
+        .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as i64)
 }
 
 pub fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
@@ -62,46 +101,78 @@ pub fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
     fs::canonicalize(path).or_else(|_| Ok(path.to_path_buf()))
 }
 
-pub fn list_directory(path: &Path) -> Result<Vec<FolderEntry>, String> {
-    let mut entries = Vec::new();
-    let reader = fs::read_dir(path).map_err(|err| io_error_message(err, path))?;
-    for item in reader {
-        let item = item.map_err(|err| io_error_message(err, path))?;
-        let name = item.file_name().to_string_lossy().into_owned();
-        if is_hidden_name(&name) {
-            continue;
-        }
-        let entry_path = item.path();
-        let file_type = item
-            .file_type()
-            .map_err(|err| io_error_message(err, &entry_path))?;
-        let is_dir = file_type.is_dir();
-        entries.push(FolderEntry {
-            is_jpeg: !is_dir && is_jpeg_name(&name),
-            is_dir,
-            path: entry_path.to_string_lossy().into_owned(),
-            name,
-        });
+pub fn parent_directory(path: &Path) -> Result<PathBuf, String> {
+    fs::metadata(path).map_err(|err| io_error_message(err, path))?;
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    match canonical.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => Ok(parent.to_path_buf()),
+        _ => Ok(canonical),
     }
+}
 
+fn entry_from_path(path: &Path) -> Result<FolderEntry, String> {
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(_) => fs::symlink_metadata(path).map_err(|err| io_error_message(err, path))?,
+    };
+    let is_dir = metadata.is_dir();
+    Ok(FolderEntry {
+        is_jpeg: !is_dir && is_jpeg_name(&name),
+        is_hidden: is_hidden_entry(&name, &metadata),
+        is_dir,
+        size: if is_dir { 0 } else { metadata.len() },
+        modified_ms: system_time_ms(metadata.modified()),
+        created_ms: system_time_ms(metadata.created()),
+        path: path.to_string_lossy().into_owned(),
+        name,
+    })
+}
+
+pub fn sort_entries(entries: &mut [FolderEntry]) {
     entries.sort_by(|left, right| {
         right
             .is_dir
             .cmp(&left.is_dir)
             .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
-            .then_with(|| left.name.cmp(&right.name))
     });
+}
+
+pub fn list_directory(path: &Path, show_hidden: bool) -> Result<Vec<FolderEntry>, String> {
+    let canonical = canonical_directory(path)?;
+    let mut entries = Vec::new();
+    let reader = fs::read_dir(&canonical).map_err(|err| io_error_message(err, &canonical))?;
+    for item in reader {
+        let item = item.map_err(|err| io_error_message(err, &canonical))?;
+        let entry_path = item.path();
+        let entry = match entry_from_path(&entry_path) {
+            Ok(entry) => entry,
+            Err(_) => continue,
+        };
+        if entry.is_hidden && !show_hidden {
+            continue;
+        }
+        entries.push(entry);
+    }
+    sort_entries(&mut entries);
     Ok(entries)
 }
 
-pub fn open_folder_path(app: &AppHandle, raw_path: &str) -> Result<OpenFolderResult, String> {
+pub fn open_folder_path(
+    app: &AppHandle,
+    raw_path: &str,
+    show_hidden: bool,
+) -> Result<OpenFolderResult, String> {
     if raw_path.trim().is_empty() {
         return Err("Path not found".to_string());
     }
     let home = home_dir(app)?;
     let expanded = expand_user_path(raw_path, &home);
     let canonical = canonical_directory(&expanded)?;
-    let entries = list_directory(&canonical)?;
+    let entries = list_directory(&canonical, show_hidden)?;
     let jpeg_count = entries.iter().filter(|entry| entry.is_jpeg).count();
     Ok(OpenFolderResult {
         path: canonical.to_string_lossy().into_owned(),
@@ -109,4 +180,213 @@ pub fn open_folder_path(app: &AppHandle, raw_path: &str) -> Result<OpenFolderRes
         jpeg_count,
         entries,
     })
+}
+
+/// Prefer `name.jpg.xmp` over `name.xmp`. Matching follows platform case rules and
+/// returns the actual on-disk path.
+pub fn find_sidecar(jpeg_path: &Path) -> Option<PathBuf> {
+    let parent = jpeg_path.parent()?;
+    let file_name = jpeg_path.file_name()?.to_str()?;
+    let preferred = format!("{file_name}.xmp");
+    let stem = jpeg_path.file_stem()?.to_str()?;
+    let alternate = format!("{stem}.xmp");
+
+    let mut preferred_match = None;
+    let mut alternate_match = None;
+    let reader = fs::read_dir(parent).ok()?;
+    for item in reader.flatten() {
+        let name = item.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if names_equal(name, &preferred) {
+            preferred_match = Some(item.path());
+        } else if names_equal(name, &alternate) {
+            alternate_match = Some(item.path());
+        }
+    }
+    preferred_match.or(alternate_match)
+}
+
+pub fn discover_sidecar(jpeg_path: &Path) -> Result<Option<String>, String> {
+    fs::metadata(jpeg_path).map_err(|err| io_error_message(err, jpeg_path))?;
+    if !is_jpeg_path(jpeg_path) {
+        return Ok(None);
+    }
+    Ok(find_sidecar(jpeg_path).map(|path| path.to_string_lossy().into_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{self, File};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("amba-folders-{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sample_entry(name: &str, is_dir: bool) -> FolderEntry {
+        FolderEntry {
+            name: name.into(),
+            path: name.into(),
+            is_dir,
+            is_jpeg: !is_dir && is_jpeg_name(name),
+            is_hidden: name.starts_with('.'),
+            size: if is_dir { 0 } else { 1 },
+            modified_ms: None,
+            created_ms: None,
+        }
+    }
+
+    #[test]
+    fn sorts_folders_before_files_case_insensitively() {
+        let mut entries = vec![
+            sample_entry("b.jpg", false),
+            sample_entry("A", true),
+            sample_entry("a.jpg", false),
+        ];
+        sort_entries(&mut entries);
+        let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["A", "a.jpg", "b.jpg"]);
+    }
+
+    #[test]
+    fn sort_is_stable_for_equal_case_insensitive_names() {
+        let mut entries = vec![
+            sample_entry("Photo.jpg", false),
+            sample_entry("photo.jpg", false),
+        ];
+        sort_entries(&mut entries);
+        let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["Photo.jpg", "photo.jpg"]);
+    }
+
+    #[test]
+    fn hidden_dotfiles_are_detected() {
+        let dir = temp_dir("hidden");
+        let hidden = dir.join(".secret");
+        let visible = dir.join("visible.txt");
+        File::create(&hidden).unwrap();
+        File::create(&visible).unwrap();
+        let hidden_meta = fs::metadata(&hidden).unwrap();
+        let visible_meta = fs::metadata(&visible).unwrap();
+        assert!(is_hidden_entry(".secret", &hidden_meta));
+        assert!(!is_hidden_entry("visible.txt", &visible_meta));
+    }
+
+    #[test]
+    fn listing_omits_hidden_files_by_default() {
+        let dir = temp_dir("list-hidden");
+        File::create(dir.join(".secret")).unwrap();
+        File::create(dir.join("visible.txt")).unwrap();
+        let hidden = list_directory(&dir, false).unwrap();
+        let shown = list_directory(&dir, true).unwrap();
+        assert_eq!(
+            hidden.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            vec!["visible.txt"]
+        );
+        assert!(shown.iter().any(|entry| entry.name == ".secret" && entry.is_hidden));
+        assert!(shown.iter().any(|entry| entry.name == "visible.txt" && !entry.is_hidden));
+    }
+
+    #[test]
+    fn listing_validates_missing_and_file_paths() {
+        let dir = temp_dir("list-validate");
+        let file = dir.join("notes.txt");
+        File::create(&file).unwrap();
+        assert_eq!(
+            list_directory(&dir.join("missing"), false).unwrap_err(),
+            "Path not found"
+        );
+        assert_eq!(
+            list_directory(&file, false).unwrap_err(),
+            "Path is not a directory"
+        );
+    }
+
+    #[test]
+    fn prefers_jpg_xmp_sidecar() {
+        let dir = temp_dir("sidecar");
+        let jpeg = dir.join("photo.jpg");
+        File::create(&jpeg).unwrap();
+        File::create(dir.join("photo.xmp")).unwrap();
+        File::create(dir.join("photo.jpg.xmp")).unwrap();
+        let sidecar = find_sidecar(&jpeg).unwrap();
+        assert_eq!(sidecar.file_name().unwrap(), "photo.jpg.xmp");
+    }
+
+    #[test]
+    fn falls_back_to_stem_sidecar() {
+        let dir = temp_dir("sidecar-stem");
+        let jpeg = dir.join("photo.jpg");
+        File::create(&jpeg).unwrap();
+        File::create(dir.join("photo.xmp")).unwrap();
+        let sidecar = find_sidecar(&jpeg).unwrap();
+        assert_eq!(sidecar.file_name().unwrap(), "photo.xmp");
+    }
+
+    #[test]
+    fn sidecar_matching_is_case_sensitive_on_unix() {
+        if cfg!(windows) {
+            return;
+        }
+        let dir = temp_dir("sidecar-case");
+        let jpeg = dir.join("photo.jpg");
+        File::create(&jpeg).unwrap();
+        File::create(dir.join("PHOTO.XMP")).unwrap();
+        assert!(find_sidecar(&jpeg).is_none());
+    }
+
+    #[test]
+    fn sidecar_discovery_returns_actual_on_disk_name() {
+        let dir = temp_dir("sidecar-ondisk");
+        let jpeg = dir.join("photo.jpg");
+        File::create(&jpeg).unwrap();
+        let on_disk = if cfg!(windows) {
+            dir.join("PHOTO.JPG.XMP")
+        } else {
+            dir.join("photo.jpg.xmp")
+        };
+        File::create(&on_disk).unwrap();
+        let sidecar = find_sidecar(&jpeg).unwrap();
+        assert_eq!(sidecar.file_name().unwrap(), on_disk.file_name().unwrap());
+    }
+
+    #[test]
+    fn jpeg_path_detection_is_case_insensitive() {
+        assert!(is_jpeg_path(Path::new("/tmp/Photo.JPG")));
+        assert!(is_jpeg_path(Path::new("/tmp/shot.jpeg")));
+        assert!(!is_jpeg_path(Path::new("/tmp/photo.jpg.xmp")));
+    }
+
+    #[test]
+    fn listing_permission_denied_path_reports_permission_denied() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            struct RestorePerms(PathBuf);
+            impl Drop for RestorePerms {
+                fn drop(&mut self) {
+                    let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+                }
+            }
+
+            let dir = temp_dir("list-denied");
+            File::create(dir.join("secret.txt")).unwrap();
+            let _restore = RestorePerms(dir.clone());
+            if fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).is_err() {
+                return;
+            }
+            match list_directory(&dir, false) {
+                Err(err) => assert_eq!(err, "Permission denied"),
+                Ok(_) => {
+                    // Root or a permissive filesystem can still list mode 000 directories.
+                }
+            }
+        }
+    }
 }

@@ -1,0 +1,425 @@
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+};
+
+use base64::Engine;
+use image::ImageFormat;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+use crate::folders::{io_error_message, is_jpeg_path};
+
+const THUMB_SIZE: u32 = 256;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThumbnailResult {
+    pub path: String,
+    pub data_url: Option<String>,
+    pub source: String,
+    pub error: Option<String>,
+}
+
+fn thumbnail_dir() -> PathBuf {
+    std::env::temp_dir()
+        .join("amba-image-viewer")
+        .join("thumbnails")
+}
+
+fn absolute_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn cache_key(path: &Path, modified_ms: i64, size: u64) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(absolute_path(path).to_string_lossy().as_bytes());
+    hasher.update(modified_ms.to_le_bytes());
+    hasher.update(size.to_le_bytes());
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn cache_path_for(path: &Path, modified_ms: i64, size: u64) -> PathBuf {
+    thumbnail_dir().join(format!("{}.jpg", cache_key(path, modified_ms, size)))
+}
+
+fn to_data_url(bytes: &[u8], mime: &str) -> String {
+    format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
+}
+
+fn encode_jpeg(image: image::DynamicImage) -> Result<Vec<u8>, String> {
+    let thumb = image.thumbnail(THUMB_SIZE, THUMB_SIZE);
+    let mut bytes = Vec::new();
+    thumb
+        .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Jpeg)
+        .map_err(|err| format!("Could not encode thumbnail: {err}"))?;
+    Ok(bytes)
+}
+
+fn embedded_jpeg_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut index = 2;
+    while index + 3 < bytes.len() {
+        if bytes[index] != 0xFF {
+            break;
+        }
+        let marker = bytes[index + 1];
+        if marker == 0xDA || marker == 0xD9 {
+            break;
+        }
+        let length = u16::from_be_bytes([bytes[index + 2], bytes[index + 3]]) as usize;
+        if length < 2 || index + 2 + length > bytes.len() {
+            break;
+        }
+        if marker == 0xE1 {
+            let payload = &bytes[index + 4..index + 2 + length];
+            if let Some(start) = payload.windows(2).position(|window| window == [0xFF, 0xD8]) {
+                let slice = &payload[start..];
+                if let Some(end) = slice.windows(2).rposition(|window| window == [0xFF, 0xD9]) {
+                    return Some(slice[..end + 2].to_vec());
+                }
+            }
+        }
+        index += 2 + length;
+    }
+    None
+}
+
+fn percent_encode_file_path(path: &str) -> String {
+    let mut encoded = String::new();
+    for byte in path.as_bytes() {
+        match *byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+                encoded.push(*byte as char);
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
+fn linux_file_uri(path: &Path) -> String {
+    let absolute = absolute_path(path);
+    format!("file://{}", percent_encode_file_path(&absolute.to_string_lossy()))
+}
+
+fn os_thumbnail(path: &Path) -> Option<Vec<u8>> {
+    #[cfg(target_os = "linux")]
+    {
+        let uri = linux_file_uri(path);
+        let digest = md5_hex(uri.as_bytes());
+        let home = std::env::var_os("HOME")?;
+        for size in ["large", "normal", "x-large"] {
+            let candidate = PathBuf::from(&home)
+                .join(".cache/thumbnails")
+                .join(size)
+                .join(format!("{digest}.png"));
+            if candidate.is_file() {
+                return fs::read(candidate).ok();
+            }
+        }
+    }
+    let _ = path;
+    None
+}
+
+fn md5_hex(data: &[u8]) -> String {
+    let value = md5_digest(data);
+    format!("{value:032x}")
+}
+
+fn md5_digest(data: &[u8]) -> u128 {
+    // Minimal MD5 for thumbnail cache lookup. Not used for security.
+    fn left_rotate(value: u32, shift: u32) -> u32 {
+        value.rotate_left(shift)
+    }
+    let mut msg = data.to_vec();
+    let bit_len = (data.len() as u64) * 8;
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_le_bytes());
+
+    let mut a0: u32 = 0x67452301;
+    let mut b0: u32 = 0xefcdab89;
+    let mut c0: u32 = 0x98badcfe;
+    let mut d0: u32 = 0x10325476;
+    let s: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
+        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
+        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    let k: [u32; 64] = [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613,
+        0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193,
+        0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d,
+        0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122,
+        0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
+        0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244,
+        0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb,
+        0xeb86d391,
+    ];
+
+    for chunk in msg.chunks(64) {
+        let mut m = [0u32; 16];
+        for (i, word) in m.iter_mut().enumerate() {
+            let start = i * 4;
+            *word = u32::from_le_bytes(chunk[start..start + 4].try_into().unwrap());
+        }
+        let mut a = a0;
+        let mut b = b0;
+        let mut c = c0;
+        let mut d = d0;
+        for i in 0..64 {
+            let (f, g) = if i < 16 {
+                ((b & c) | ((!b) & d), i)
+            } else if i < 32 {
+                ((d & b) | ((!d) & c), (5 * i + 1) % 16)
+            } else if i < 48 {
+                (b ^ c ^ d, (3 * i + 5) % 16)
+            } else {
+                (c ^ (b | !d), (7 * i) % 16)
+            };
+            let temp = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(left_rotate(
+                a.wrapping_add(f).wrapping_add(k[i]).wrapping_add(m[g]),
+                s[i],
+            ));
+            a = temp;
+        }
+        a0 = a0.wrapping_add(a);
+        b0 = b0.wrapping_add(b);
+        c0 = c0.wrapping_add(c);
+        d0 = d0.wrapping_add(d);
+    }
+
+    let mut out = [0u8; 16];
+    out[0..4].copy_from_slice(&a0.to_le_bytes());
+    out[4..8].copy_from_slice(&b0.to_le_bytes());
+    out[8..12].copy_from_slice(&c0.to_le_bytes());
+    out[12..16].copy_from_slice(&d0.to_le_bytes());
+    u128::from_be_bytes(out)
+}
+
+fn generated_thumbnail(
+    path: &Path,
+    bytes: &[u8],
+    cache_path: &Path,
+) -> Result<ThumbnailResult, String> {
+    if cache_path.is_file() {
+        let cached = fs::read(cache_path).map_err(|err| io_error_message(err, cache_path))?;
+        return Ok(ThumbnailResult {
+            path: path.to_string_lossy().into_owned(),
+            data_url: Some(to_data_url(&cached, "image/jpeg")),
+            source: "generated".into(),
+            error: None,
+        });
+    }
+
+    match image::load_from_memory(bytes) {
+        Ok(image) => {
+            let encoded = encode_jpeg(image)?;
+            fs::create_dir_all(thumbnail_dir()).ok();
+            fs::write(cache_path, &encoded).ok();
+            Ok(ThumbnailResult {
+                path: path.to_string_lossy().into_owned(),
+                data_url: Some(to_data_url(&encoded, "image/jpeg")),
+                source: "generated".into(),
+                error: None,
+            })
+        }
+        Err(err) => Ok(ThumbnailResult {
+            path: path.to_string_lossy().into_owned(),
+            data_url: None,
+            source: "missing".into(),
+            error: Some(format!("JPEG cannot be decoded: {err}")),
+        }),
+    }
+}
+
+pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
+    if !is_jpeg_path(path) {
+        return Ok(ThumbnailResult {
+            path: path.to_string_lossy().into_owned(),
+            data_url: None,
+            source: "missing".into(),
+            error: Some("Not a JPEG".into()),
+        });
+    }
+    let metadata = fs::metadata(path).map_err(|err| io_error_message(err, path))?;
+    let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0);
+    let cache_path = cache_path_for(path, modified_ms, metadata.len());
+    let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
+    if let Some(embedded) = embedded_jpeg_thumbnail(&bytes) {
+        return Ok(ThumbnailResult {
+            path: path.to_string_lossy().into_owned(),
+            data_url: Some(to_data_url(&embedded, "image/jpeg")),
+            source: "embedded".into(),
+            error: None,
+        });
+    }
+    if let Some(os_bytes) = os_thumbnail(path) {
+        return Ok(ThumbnailResult {
+            path: path.to_string_lossy().into_owned(),
+            data_url: Some(to_data_url(&os_bytes, "image/png")),
+            source: "os".into(),
+            error: None,
+        });
+    }
+    generated_thumbnail(path, &bytes, &cache_path)
+}
+
+pub fn read_image_data_url(path: &Path) -> Result<String, String> {
+    if !path.is_file() {
+        return Err("File disappeared during open".into());
+    }
+    let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
+    image::load_from_memory(&bytes).map_err(|err| format!("JPEG cannot be decoded: {err}"))?;
+    Ok(to_data_url(&bytes, "image/jpeg"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("amba-thumbs-{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_plain_jpeg(path: &Path, color: [u8; 3]) {
+        let image = image::RgbImage::from_pixel(20, 16, image::Rgb(color));
+        image.save(path).unwrap();
+    }
+
+    fn jpeg_with_embedded_thumb(full: &[u8], thumb: &[u8]) -> Vec<u8> {
+        let length = (thumb.len() + 2) as u16;
+        let mut out = Vec::new();
+        out.extend_from_slice(&full[..2]);
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&length.to_be_bytes());
+        out.extend_from_slice(thumb);
+        out.extend_from_slice(&full[2..]);
+        out
+    }
+
+    #[test]
+    fn cache_key_changes_when_mtime_or_size_changes() {
+        let path = Path::new("/tmp/amba-cache-key.jpg");
+        let first = cache_key(path, 1000, 50);
+        let same = cache_key(path, 1000, 50);
+        let mtime_changed = cache_key(path, 1001, 50);
+        let size_changed = cache_key(path, 1000, 51);
+        assert_eq!(first, same);
+        assert_ne!(first, mtime_changed);
+        assert_ne!(first, size_changed);
+    }
+
+    #[test]
+    fn generated_cache_lives_under_os_temp_dir() {
+        let dir = temp_dir("tmp-cache");
+        let jpeg = dir.join("plain.jpg");
+        write_plain_jpeg(&jpeg, [9, 8, 7]);
+        let result = load_thumbnail(&jpeg).unwrap();
+        assert_eq!(result.source, "generated");
+        let metadata = fs::metadata(&jpeg).unwrap();
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or(0);
+        let cache_path = cache_path_for(&jpeg, modified_ms, metadata.len());
+        assert!(cache_path.starts_with(std::env::temp_dir()));
+        assert!(thumbnail_dir().starts_with(std::env::temp_dir()));
+        assert!(cache_path.is_file());
+    }
+
+    #[test]
+    fn stale_generated_cache_does_not_skip_embedded_thumbnail() {
+        let dir = temp_dir("embedded-first");
+        let jpeg = dir.join("with-thumb.jpg");
+        write_plain_jpeg(&jpeg, [1, 2, 3]);
+        let generated = load_thumbnail(&jpeg).unwrap();
+        assert_eq!(generated.source, "generated");
+
+        let full = fs::read(&jpeg).unwrap();
+        let thumb_path = dir.join("thumb.jpg");
+        write_plain_jpeg(&thumb_path, [200, 10, 10]);
+        let thumb = fs::read(&thumb_path).unwrap();
+        fs::write(&jpeg, jpeg_with_embedded_thumb(&full, &thumb)).unwrap();
+
+        let result = load_thumbnail(&jpeg).unwrap();
+        assert_eq!(result.source, "embedded");
+    }
+
+    #[test]
+    fn linux_thumbnail_uri_is_encoded_file_uri() {
+        let uri = linux_file_uri(Path::new("/tmp/amba photos/a b.jpg"));
+        assert!(uri.starts_with("file:///"));
+        assert!(uri.contains("%20"));
+        assert!(!uri.contains(' '));
+    }
+
+    #[test]
+    fn changed_mtime_invalidates_generated_cache_entry() {
+        let dir = temp_dir("mtime-invalidate");
+        let jpeg = dir.join("plain.jpg");
+        write_plain_jpeg(&jpeg, [4, 5, 6]);
+        let first_meta = fs::metadata(&jpeg).unwrap();
+        let first_mtime = first_meta
+            .modified()
+            .ok()
+            .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or(0);
+        let first_cache = cache_path_for(&jpeg, first_mtime, first_meta.len());
+        load_thumbnail(&jpeg).unwrap();
+        assert!(first_cache.is_file());
+
+        let later = SystemTime::now() + Duration::from_secs(5);
+        fs::File::options()
+            .write(true)
+            .open(&jpeg)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let second_meta = fs::metadata(&jpeg).unwrap();
+        let second_mtime = second_meta
+            .modified()
+            .ok()
+            .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or(0);
+        assert_ne!(first_mtime, second_mtime);
+        let second_cache = cache_path_for(&jpeg, second_mtime, second_meta.len());
+        assert_ne!(first_cache, second_cache);
+        load_thumbnail(&jpeg).unwrap();
+        assert!(second_cache.is_file());
+    }
+}

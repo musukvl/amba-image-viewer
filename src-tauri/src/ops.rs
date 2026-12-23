@@ -1,0 +1,675 @@
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::folders::{find_sidecar, io_error_message, is_jpeg_path, names_equal};
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictChoice {
+    Replace,
+    Skip,
+    KeepBoth,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileOpResult {
+    pub message: String,
+    pub partial_failure: Option<String>,
+}
+
+struct TransferUnit {
+    primary: PathBuf,
+    sidecar: Option<PathBuf>,
+}
+
+fn validate_name(name: &str) -> Result<(), String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
+        return Err("Rename failed: invalid name".into());
+    }
+    Ok(())
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    match (fs::canonicalize(left), fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
+}
+
+fn unit_for(path: &Path) -> TransferUnit {
+    TransferUnit {
+        primary: path.to_path_buf(),
+        sidecar: if is_jpeg_path(path) {
+            find_sidecar(path)
+        } else {
+            None
+        },
+    }
+}
+
+fn sidecar_name_for(new_jpeg_name: &str, old_sidecar: &Path, old_jpeg: &Path) -> String {
+    let old_sidecar_name = old_sidecar
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    let old_jpeg_name = old_jpeg
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    if names_equal(old_sidecar_name, &format!("{old_jpeg_name}.xmp")) {
+        format!("{new_jpeg_name}.xmp")
+    } else {
+        let stem = Path::new(new_jpeg_name)
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or(new_jpeg_name);
+        format!("{stem}.xmp")
+    }
+}
+
+fn split_name(name: &str) -> (String, Option<String>) {
+    let path = Path::new(name);
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or(name)
+        .to_string();
+    let ext = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(str::to_string);
+    (stem, ext)
+}
+
+pub fn numbered_name(name: &str, index: u32) -> String {
+    if index == 0 {
+        return name.to_string();
+    }
+    let (stem, ext) = split_name(name);
+    match ext {
+        Some(ext) => format!("{stem} ({index}).{ext}"),
+        None => format!("{stem} ({index})"),
+    }
+}
+
+pub fn keep_both_path(dest: &Path) -> PathBuf {
+    if !dest.exists() {
+        return dest.to_path_buf();
+    }
+    let parent = dest.parent().unwrap_or_else(|| Path::new(""));
+    let original = dest
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("file");
+    for index in 1..10_000 {
+        let candidate = parent.join(numbered_name(original, index));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dest.to_path_buf()
+}
+
+fn keep_both_primary_name(
+    dest_dir: &Path,
+    primary_name: &str,
+    sidecar_name_for_primary: impl Fn(&str) -> Option<String>,
+) -> String {
+    for index in 0..10_000 {
+        let candidate_name = numbered_name(primary_name, index);
+        let primary_dest = dest_dir.join(&candidate_name);
+        let sidecar_busy = sidecar_name_for_primary(&candidate_name)
+            .map(|sidecar_name| dest_dir.join(sidecar_name).exists())
+            .unwrap_or(false);
+        if !primary_dest.exists() && !sidecar_busy {
+            return candidate_name;
+        }
+    }
+    primary_name.to_string()
+}
+
+fn copy_one(source: &Path, dest: &Path) -> Result<(), String> {
+    if source.is_dir() {
+        copy_dir(source, dest)
+    } else {
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|err| io_error_message(err, parent))?;
+        }
+        fs::copy(source, dest)
+            .map(|_| ())
+            .map_err(|err| io_error_message(err, source))
+    }
+}
+
+fn copy_dir(source: &Path, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|err| io_error_message(err, dest))?;
+    for item in fs::read_dir(source).map_err(|err| io_error_message(err, source))? {
+        let item = item.map_err(|err| io_error_message(err, source))?;
+        copy_one(&item.path(), &dest.join(item.file_name()))?;
+    }
+    Ok(())
+}
+
+fn remove_existing(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+    if path.is_dir() {
+        fs::remove_dir_all(path).map_err(|err| io_error_message(err, path))
+    } else {
+        fs::remove_file(path).map_err(|err| io_error_message(err, path))
+    }
+}
+
+fn move_one(source: &Path, dest: &Path) -> Result<(), String> {
+    if same_path(source, dest) {
+        return Ok(());
+    }
+    if fs::rename(source, dest).is_ok() {
+        return Ok(());
+    }
+    copy_one(source, dest)?;
+    if source.is_dir() {
+        fs::remove_dir_all(source).map_err(|err| io_error_message(err, source))
+    } else {
+        fs::remove_file(source).map_err(|err| io_error_message(err, source))
+    }
+}
+
+fn folder_into_itself(source: &Path, dest_dir: &Path) -> bool {
+    if !source.is_dir() {
+        return false;
+    }
+    let source = fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+    let dest = fs::canonicalize(dest_dir).unwrap_or_else(|_| dest_dir.to_path_buf());
+    dest == source || dest.starts_with(&source)
+}
+
+pub fn rename_path(path: &Path, new_name: &str) -> Result<FileOpResult, String> {
+    validate_name(new_name)?;
+    fs::metadata(path).map_err(|err| io_error_message(err, path))?;
+    let dest = path.with_file_name(new_name);
+    if dest.exists() && !same_path(path, &dest) {
+        return Err("Rename failed: name already exists".into());
+    }
+    let sidecar = if is_jpeg_path(path) {
+        find_sidecar(path)
+    } else {
+        None
+    };
+    if let Some(sidecar) = sidecar.as_ref() {
+        let sidecar_dest = dest.with_file_name(sidecar_name_for(new_name, sidecar, path));
+        if sidecar_dest.exists() && !same_path(sidecar, &sidecar_dest) {
+            return Err("Rename failed: name already exists".into());
+        }
+    }
+    if !same_path(path, &dest) {
+        fs::rename(path, &dest).map_err(|err| io_error_message(err, path))?;
+    }
+    if let Some(sidecar) = sidecar {
+        let sidecar_dest = dest.with_file_name(sidecar_name_for(new_name, &sidecar, path));
+        if !same_path(&sidecar, &sidecar_dest) {
+            if let Err(err) = fs::rename(&sidecar, &sidecar_dest) {
+                return Ok(FileOpResult {
+                    message: format!("Renamed to {new_name}"),
+                    partial_failure: Some(format!(
+                        "Partial failure: JPEG renamed, but sidecar failed: {}",
+                        io_error_message(err, &sidecar)
+                    )),
+                });
+            }
+        }
+    }
+    Ok(FileOpResult {
+        message: format!("Renamed to {new_name}"),
+        partial_failure: None,
+    })
+}
+
+fn transfer_paths(
+    sources: &[String],
+    dest_dir: &Path,
+    conflict: ConflictChoice,
+    move_items: bool,
+) -> Result<FileOpResult, String> {
+    let dest_dir = crate::folders::canonical_directory(dest_dir)?;
+    let mut count = 0usize;
+    let mut skipped = 0usize;
+    let mut partial = None;
+
+    for source in sources {
+        let source_path = PathBuf::from(source);
+        fs::metadata(&source_path).map_err(|err| io_error_message(err, &source_path))?;
+        if folder_into_itself(&source_path, &dest_dir) {
+            return Err("Cannot move or copy a folder into itself".into());
+        }
+
+        let unit = unit_for(&source_path);
+        let primary_name = unit
+            .primary
+            .file_name()
+            .and_then(|value| value.to_str())
+            .ok_or_else(|| "Path not found".to_string())?
+            .to_string();
+        let sidecar_namer = |candidate: &str| {
+            unit.sidecar.as_ref().map(|sidecar| {
+                sidecar_name_for(candidate, sidecar, &unit.primary)
+            })
+        };
+
+        let mut dest_name = primary_name.clone();
+        let primary_dest = dest_dir.join(&dest_name);
+        let sidecar_dest_conflict = sidecar_namer(&dest_name)
+            .map(|name| dest_dir.join(name).exists())
+            .unwrap_or(false);
+        let conflict_exists = (primary_dest.exists() && !same_path(&unit.primary, &primary_dest))
+            || sidecar_dest_conflict;
+
+        if move_items && same_path(unit.primary.parent().unwrap_or(Path::new("")), &dest_dir) {
+            skipped += 1;
+            continue;
+        }
+
+        if conflict_exists {
+            match conflict {
+                ConflictChoice::Skip => {
+                    skipped += 1;
+                    continue;
+                }
+                ConflictChoice::KeepBoth => {
+                    dest_name = if unit.sidecar.is_none() {
+                        keep_both_path(&primary_dest)
+                            .file_name()
+                            .and_then(|value| value.to_str())
+                            .unwrap_or(&primary_name)
+                            .to_string()
+                    } else {
+                        keep_both_primary_name(&dest_dir, &primary_name, &sidecar_namer)
+                    };
+                }
+                ConflictChoice::Replace => {
+                    if same_path(&unit.primary, &primary_dest) {
+                        return Err("Cannot replace a file with itself".into());
+                    }
+                    remove_existing(&primary_dest)?;
+                    if let Some(sidecar_name) = sidecar_namer(&dest_name) {
+                        let sidecar_dest = dest_dir.join(sidecar_name);
+                        if unit
+                            .sidecar
+                            .as_ref()
+                            .map(|sidecar| !same_path(sidecar, &sidecar_dest))
+                            .unwrap_or(true)
+                        {
+                            remove_existing(&sidecar_dest)?;
+                        }
+                    }
+                }
+            }
+        }
+
+        let final_primary = dest_dir.join(&dest_name);
+        if move_items {
+            move_one(&unit.primary, &final_primary)?;
+        } else {
+            copy_one(&unit.primary, &final_primary)?;
+        }
+        count += 1;
+
+        if let Some(sidecar) = unit.sidecar {
+            let sidecar_dest =
+                dest_dir.join(sidecar_name_for(&dest_name, &sidecar, &unit.primary));
+            let sidecar_result = if move_items {
+                move_one(&sidecar, &sidecar_dest)
+            } else {
+                copy_one(&sidecar, &sidecar_dest)
+            };
+            if let Err(err) = sidecar_result {
+                let action = if move_items { "moved" } else { "copied" };
+                partial = Some(format!(
+                    "Partial failure: JPEG {action}, but sidecar failed: {err}"
+                ));
+            }
+        }
+    }
+
+    let verb = if move_items { "Moved" } else { "Copied" };
+    let mut message = format!("{verb} {count} items");
+    if skipped > 0 {
+        message.push_str(&format!(", skipped {skipped}"));
+    }
+    Ok(FileOpResult {
+        message,
+        partial_failure: partial,
+    })
+}
+
+fn dest_conflict_for_unit(unit: &TransferUnit, dest_dir: &Path) -> bool {
+    let Some(primary_name) = unit.primary.file_name().and_then(|value| value.to_str()) else {
+        return false;
+    };
+    let primary_dest = dest_dir.join(primary_name);
+    if primary_dest.exists() && !same_path(&unit.primary, &primary_dest) {
+        return true;
+    }
+    if let Some(sidecar) = unit.sidecar.as_ref() {
+        let sidecar_dest = dest_dir.join(sidecar_name_for(primary_name, sidecar, &unit.primary));
+        if sidecar_dest.exists() && !same_path(sidecar, &sidecar_dest) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn preview_conflicts(sources: &[String], dest_dir: &Path) -> Result<Vec<String>, String> {
+    let dest_dir = crate::folders::canonical_directory(dest_dir)?;
+    let mut conflicts = Vec::new();
+    for source in sources {
+        let source_path = PathBuf::from(source);
+        fs::metadata(&source_path).map_err(|err| io_error_message(err, &source_path))?;
+        let unit = unit_for(&source_path);
+        if dest_conflict_for_unit(&unit, &dest_dir) {
+            conflicts.push(source.clone());
+        }
+    }
+    Ok(conflicts)
+}
+
+pub fn copy_paths(
+    sources: &[String],
+    dest_dir: &Path,
+    conflict: ConflictChoice,
+) -> Result<FileOpResult, String> {
+    transfer_paths(sources, dest_dir, conflict, false)
+}
+
+pub fn move_paths(
+    sources: &[String],
+    dest_dir: &Path,
+    conflict: ConflictChoice,
+) -> Result<FileOpResult, String> {
+    transfer_paths(sources, dest_dir, conflict, true)
+}
+
+pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> {
+    validate_name(name)?;
+    let parent = crate::folders::canonical_directory(parent)?;
+    let dest = parent.join(name);
+    if dest.exists() {
+        return Err("Rename failed: name already exists".into());
+    }
+    fs::create_dir(&dest).map_err(|err| io_error_message(err, &dest))?;
+    Ok(FileOpResult {
+        message: format!("Created folder {name}"),
+        partial_failure: None,
+    })
+}
+
+pub fn trash_paths(paths: &[String]) -> Result<FileOpResult, String> {
+    let mut count = 0usize;
+    let mut partial = None;
+    for path in paths {
+        let source = PathBuf::from(path);
+        fs::metadata(&source).map_err(|err| io_error_message(err, &source))?;
+        let unit = unit_for(&source);
+        match trash::delete(&unit.primary) {
+            Ok(()) => count += 1,
+            Err(err) => return Err(format!("Could not move to Trash: {err}")),
+        }
+        if let Some(sidecar) = unit.sidecar {
+            match trash::delete(&sidecar) {
+                Ok(()) => {}
+                Err(err) => {
+                    partial = Some(format!(
+                        "Partial failure: JPEG trashed, but sidecar failed: {err}"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(FileOpResult {
+        message: format!("Moved {count} items to Trash"),
+        partial_failure: partial,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("amba-ops-{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn keep_both_adds_numeric_suffix() {
+        let dir = temp_dir("keep-both");
+        let dest = dir.join("photo.jpg");
+        File::create(&dest).unwrap();
+        let next = keep_both_path(&dest);
+        assert_eq!(next.file_name().unwrap(), "photo (1).jpg");
+        File::create(&next).unwrap();
+        let third = keep_both_path(&dest);
+        assert_eq!(third.file_name().unwrap(), "photo (2).jpg");
+    }
+
+    #[test]
+    fn keep_both_suffix_for_extensionless_names() {
+        assert_eq!(numbered_name("Album", 1), "Album (1)");
+        assert_eq!(numbered_name("photo.jpg.xmp", 1), "photo.jpg (1).xmp");
+    }
+
+    #[test]
+    fn rename_conflict_is_rejected() {
+        let dir = temp_dir("rename-conflict");
+        let source = dir.join("photo.jpg");
+        let dest = dir.join("trip.jpg");
+        File::create(&source).unwrap();
+        File::create(&dest).unwrap();
+        let err = rename_path(&source, "trip.jpg").unwrap_err();
+        assert_eq!(err, "Rename failed: name already exists");
+        assert!(source.exists());
+        assert!(dest.exists());
+    }
+
+    #[test]
+    fn rename_jpeg_also_renames_full_name_sidecar() {
+        let dir = temp_dir("rename-sidecar");
+        let jpeg = dir.join("photo.jpg");
+        File::create(&jpeg).unwrap();
+        File::create(dir.join("photo.jpg.xmp")).unwrap();
+        rename_path(&jpeg, "trip.jpg").unwrap();
+        assert!(dir.join("trip.jpg").exists());
+        assert!(dir.join("trip.jpg.xmp").exists());
+        assert!(!dir.join("photo.jpg").exists());
+        assert!(!dir.join("photo.jpg.xmp").exists());
+    }
+
+    #[test]
+    fn rename_jpeg_preserves_stem_sidecar_style() {
+        let dir = temp_dir("rename-stem-sidecar");
+        let jpeg = dir.join("photo.jpg");
+        File::create(&jpeg).unwrap();
+        File::create(dir.join("photo.xmp")).unwrap();
+        rename_path(&jpeg, "trip.jpg").unwrap();
+        assert!(dir.join("trip.jpg").exists());
+        assert!(dir.join("trip.xmp").exists());
+        assert!(!dir.join("photo.xmp").exists());
+    }
+
+    #[test]
+    fn copy_folder_into_itself_fails() {
+        let dir = temp_dir("copy-self");
+        let nested = dir.join("album");
+        fs::create_dir(&nested).unwrap();
+        let err = copy_paths(
+            &[nested.to_string_lossy().into_owned()],
+            &nested,
+            ConflictChoice::KeepBoth,
+        )
+        .unwrap_err();
+        assert_eq!(err, "Cannot move or copy a folder into itself");
+    }
+
+    fn write_pair(dir: &Path, jpeg_name: &str, sidecar_name: &str, jpeg_bytes: &[u8], xmp: &[u8]) {
+        fs::write(dir.join(jpeg_name), jpeg_bytes).unwrap();
+        fs::write(dir.join(sidecar_name), xmp).unwrap();
+    }
+
+    #[test]
+    fn copy_jpeg_also_copies_paired_sidecar() {
+        let src = temp_dir("copy-sidecar-src");
+        let dest = temp_dir("copy-sidecar-dest");
+        write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"jpeg-a", b"xmp-a");
+        copy_paths(
+            &[src.join("photo.jpg").to_string_lossy().into_owned()],
+            &dest,
+            ConflictChoice::KeepBoth,
+        )
+        .unwrap();
+        assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"jpeg-a");
+        assert_eq!(fs::read(dest.join("photo.jpg.xmp")).unwrap(), b"xmp-a");
+        assert!(src.join("photo.jpg").exists());
+        assert!(src.join("photo.jpg.xmp").exists());
+    }
+
+    #[test]
+    fn move_jpeg_also_moves_paired_sidecar() {
+        let src = temp_dir("move-sidecar-src");
+        let dest = temp_dir("move-sidecar-dest");
+        write_pair(&src, "photo.jpg", "photo.xmp", b"jpeg-b", b"xmp-b");
+        move_paths(
+            &[src.join("photo.jpg").to_string_lossy().into_owned()],
+            &dest,
+            ConflictChoice::KeepBoth,
+        )
+        .unwrap();
+        assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"jpeg-b");
+        assert_eq!(fs::read(dest.join("photo.xmp")).unwrap(), b"xmp-b");
+        assert!(!src.join("photo.jpg").exists());
+        assert!(!src.join("photo.xmp").exists());
+    }
+
+    #[test]
+    fn copy_skip_leaves_destination_unchanged() {
+        let src = temp_dir("copy-skip-src");
+        let dest = temp_dir("copy-skip-dest");
+        write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"new-jpeg", b"new-xmp");
+        write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old-jpeg", b"old-xmp");
+        let result = copy_paths(
+            &[src.join("photo.jpg").to_string_lossy().into_owned()],
+            &dest,
+            ConflictChoice::Skip,
+        )
+        .unwrap();
+        assert!(result.message.contains("skipped 1"));
+        assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"old-jpeg");
+        assert_eq!(fs::read(dest.join("photo.jpg.xmp")).unwrap(), b"old-xmp");
+    }
+
+    #[test]
+    fn copy_replace_overwrites_jpeg_and_sidecar() {
+        let src = temp_dir("copy-replace-src");
+        let dest = temp_dir("copy-replace-dest");
+        write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"new-jpeg", b"new-xmp");
+        write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old-jpeg", b"old-xmp");
+        copy_paths(
+            &[src.join("photo.jpg").to_string_lossy().into_owned()],
+            &dest,
+            ConflictChoice::Replace,
+        )
+        .unwrap();
+        assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"new-jpeg");
+        assert_eq!(fs::read(dest.join("photo.jpg.xmp")).unwrap(), b"new-xmp");
+    }
+
+    #[test]
+    fn copy_keep_both_renames_jpeg_and_sidecar() {
+        let src = temp_dir("copy-keep-src");
+        let dest = temp_dir("copy-keep-dest");
+        write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"new-jpeg", b"new-xmp");
+        write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old-jpeg", b"old-xmp");
+        copy_paths(
+            &[src.join("photo.jpg").to_string_lossy().into_owned()],
+            &dest,
+            ConflictChoice::KeepBoth,
+        )
+        .unwrap();
+        assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"old-jpeg");
+        assert_eq!(fs::read(dest.join("photo (1).jpg")).unwrap(), b"new-jpeg");
+        assert_eq!(fs::read(dest.join("photo (1).jpg.xmp")).unwrap(), b"new-xmp");
+    }
+
+    #[test]
+    fn move_skip_replace_and_keep_both_honor_sidecar_conflicts() {
+        let skip_src = temp_dir("move-skip-src");
+        let skip_dest = temp_dir("move-skip-dest");
+        write_pair(&skip_src, "photo.jpg", "photo.jpg.xmp", b"new", b"new-x");
+        write_pair(&skip_dest, "photo.jpg", "photo.jpg.xmp", b"old", b"old-x");
+        move_paths(
+            &[skip_src.join("photo.jpg").to_string_lossy().into_owned()],
+            &skip_dest,
+            ConflictChoice::Skip,
+        )
+        .unwrap();
+        assert!(skip_src.join("photo.jpg").exists());
+        assert_eq!(fs::read(skip_dest.join("photo.jpg")).unwrap(), b"old");
+
+        let replace_src = temp_dir("move-replace-src");
+        let replace_dest = temp_dir("move-replace-dest");
+        write_pair(&replace_src, "photo.jpg", "photo.jpg.xmp", b"new", b"new-x");
+        write_pair(&replace_dest, "photo.jpg", "photo.jpg.xmp", b"old", b"old-x");
+        move_paths(
+            &[replace_src.join("photo.jpg").to_string_lossy().into_owned()],
+            &replace_dest,
+            ConflictChoice::Replace,
+        )
+        .unwrap();
+        assert!(!replace_src.join("photo.jpg").exists());
+        assert_eq!(fs::read(replace_dest.join("photo.jpg")).unwrap(), b"new");
+        assert_eq!(fs::read(replace_dest.join("photo.jpg.xmp")).unwrap(), b"new-x");
+
+        let keep_src = temp_dir("move-keep-src");
+        let keep_dest = temp_dir("move-keep-dest");
+        write_pair(&keep_src, "photo.jpg", "photo.jpg.xmp", b"new", b"new-x");
+        write_pair(&keep_dest, "photo.jpg", "photo.jpg.xmp", b"old", b"old-x");
+        move_paths(
+            &[keep_src.join("photo.jpg").to_string_lossy().into_owned()],
+            &keep_dest,
+            ConflictChoice::KeepBoth,
+        )
+        .unwrap();
+        assert!(!keep_src.join("photo.jpg").exists());
+        assert_eq!(fs::read(keep_dest.join("photo.jpg")).unwrap(), b"old");
+        assert_eq!(fs::read(keep_dest.join("photo (1).jpg")).unwrap(), b"new");
+        assert_eq!(fs::read(keep_dest.join("photo (1).jpg.xmp")).unwrap(), b"new-x");
+    }
+
+    #[test]
+    fn preview_conflicts_includes_sidecar_destination() {
+        let src = temp_dir("preview-src");
+        let dest = temp_dir("preview-dest");
+        write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"jpeg", b"xmp");
+        fs::write(dest.join("photo.jpg.xmp"), b"existing-xmp").unwrap();
+        let conflicts = preview_conflicts(
+            &[src.join("photo.jpg").to_string_lossy().into_owned()],
+            &dest,
+        )
+        .unwrap();
+        assert_eq!(conflicts, vec![src.join("photo.jpg").to_string_lossy().into_owned()]);
+    }
+}
