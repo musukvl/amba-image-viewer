@@ -1,0 +1,216 @@
+import {
+  PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+  type WheelEvent as ReactWheelEvent,
+} from "react";
+import { Application, Sprite, Texture } from "pixi.js";
+
+type JpegViewerProps = {
+  src: string | null;
+  error: string | null;
+};
+
+export function JpegViewer({ src, error }: JpegViewerProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const appRef = useRef<Application | null>(null);
+  const spriteRef = useRef<Sprite | null>(null);
+  const [scale, setScale] = useState(1);
+  const [appReady, setAppReady] = useState(false);
+  const [decodeError, setDecodeError] = useState<string | null>(null);
+  const scaleRef = useRef(1);
+  const panRef = useRef({ x: 0, y: 0 });
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) {
+      return;
+    }
+    let disposed = false;
+    const app = new Application();
+    setAppReady(false);
+    void app
+      .init({
+        backgroundAlpha: 0,
+        antialias: true,
+        resizeTo: host,
+      })
+      .then(() => {
+        if (disposed) {
+          app.destroy(true);
+          return;
+        }
+        host.appendChild(app.canvas);
+        appRef.current = app;
+        setAppReady(true);
+      });
+    return () => {
+      disposed = true;
+      setAppReady(false);
+      destroySprite();
+      appRef.current = null;
+      app.destroy(true);
+      host.replaceChildren();
+    };
+  }, []);
+
+  useEffect(() => {
+    const app = appRef.current;
+    if (!appReady || !app) {
+      return;
+    }
+    if (!src) {
+      destroySprite(app);
+      setDecodeError(null);
+      return;
+    }
+    let cancelled = false;
+    setDecodeError(null);
+    const image = new Image();
+    image.onload = () => {
+      if (cancelled || !appRef.current) {
+        return;
+      }
+      destroySprite(appRef.current);
+      const texture = Texture.from(image);
+      const sprite = new Sprite(texture);
+      sprite.anchor.set(0.5);
+      appRef.current.stage.addChild(sprite);
+      spriteRef.current = sprite;
+      fitSprite(appRef.current, sprite);
+      scaleRef.current = sprite.scale.x;
+      setScale(sprite.scale.x);
+      panRef.current = {
+        x: appRef.current.screen.width / 2,
+        y: appRef.current.screen.height / 2,
+      };
+      sprite.position.set(panRef.current.x, panRef.current.y);
+    };
+    image.onerror = () => {
+      if (!cancelled) {
+        destroySprite(appRef.current);
+        setDecodeError("JPEG cannot be decoded.");
+      }
+    };
+    image.src = src;
+    return () => {
+      cancelled = true;
+    };
+  }, [appReady, src]);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+        return;
+      }
+      const app = appRef.current;
+      const sprite = spriteRef.current;
+      if (!app || !sprite || error || decodeError) {
+        return;
+      }
+      if (event.key === "+" || event.key === "=") {
+        event.preventDefault();
+        zoomBy(1.15);
+      } else if (event.key === "-" || event.key === "_") {
+        event.preventDefault();
+        zoomBy(1 / 1.15);
+      } else if (event.key === "0") {
+        event.preventDefault();
+        fitSprite(app, sprite);
+        scaleRef.current = sprite.scale.x;
+        setScale(sprite.scale.x);
+        panRef.current = { x: app.screen.width / 2, y: app.screen.height / 2 };
+        sprite.position.set(panRef.current.x, panRef.current.y);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [decodeError, error]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) {
+      return;
+    }
+    function onWheel(event: WheelEvent) {
+      event.preventDefault();
+      zoomBy(event.deltaY < 0 ? 1.1 : 1 / 1.1);
+    }
+    host.addEventListener("wheel", onWheel, { passive: false });
+    return () => host.removeEventListener("wheel", onWheel);
+  }, [appReady]);
+
+  function destroySprite(app = appRef.current) {
+    const sprite = spriteRef.current;
+    if (!sprite) {
+      return;
+    }
+    if (app) {
+      app.stage.removeChild(sprite);
+    }
+    sprite.destroy({ texture: true, textureSource: true });
+    spriteRef.current = null;
+  }
+
+  function zoomBy(factor: number) {
+    const sprite = spriteRef.current;
+    if (!sprite) {
+      return;
+    }
+    const next = Math.min(16, Math.max(0.05, scaleRef.current * factor));
+    scaleRef.current = next;
+    sprite.scale.set(next);
+    setScale(next);
+  }
+
+  function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    const start = { x: event.clientX, y: event.clientY };
+    const origin = { ...panRef.current };
+    function move(moveEvent: PointerEvent) {
+      const sprite = spriteRef.current;
+      if (!sprite) {
+        return;
+      }
+      panRef.current = {
+        x: origin.x + (moveEvent.clientX - start.x),
+        y: origin.y + (moveEvent.clientY - start.y),
+      };
+      sprite.position.set(panRef.current.x, panRef.current.y);
+    }
+    function up() {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    }
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
+  function onWheel(event: ReactWheelEvent<HTMLDivElement>) {
+    event.preventDefault();
+  }
+
+  const shownError = error ?? decodeError;
+
+  return (
+    <div
+      className="jpeg-viewer"
+      ref={hostRef}
+      onPointerDown={shownError ? undefined : onPointerDown}
+      onWheel={onWheel}
+    >
+      {shownError ? <div className="viewer-error">{shownError}</div> : null}
+      {!shownError && src ? (
+        <div className="viewer-zoom">{Math.round(scale * 100)}%</div>
+      ) : null}
+    </div>
+  );
+}
+
+function fitSprite(app: Application, sprite: Sprite) {
+  const width = sprite.texture.width || 1;
+  const height = sprite.texture.height || 1;
+  const nextScale = Math.min(app.screen.width / width, app.screen.height / height);
+  sprite.scale.set(nextScale);
+}

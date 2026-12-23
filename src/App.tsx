@@ -8,30 +8,70 @@ import {
 } from "react";
 import {
   DEFAULT_PANE_SIZES,
-  FolderEntry,
   PaneSizes,
+  copyPaths,
+  createFolder,
   desktopAvailable,
   errorMessage,
+  folderGeoPoints,
+  listDir,
   loadAppInfo,
   loadStartupState,
+  loadThumbnail,
+  movePaths,
+  onFolderChanged,
+  onFolderWatchError,
   openFolder,
-  pingBackend,
+  parentFolder,
+  pathExists,
+  previewConflicts,
+  readImageDataUrl,
+  readMetadata,
+  renamePath,
   saveShellState,
+  trashPaths,
+  watchFolder,
 } from "./backend";
+import { FileInfo } from "./components/FileInfo";
+import { FileTree } from "./components/FileTree";
+import { FolderGrid } from "./components/FolderGrid";
+import { JpegViewer } from "./components/JpegViewer";
+import { MapPanel } from "./components/MapPanel";
+import { MetadataPanel } from "./components/MetadataPanel";
+import { parentPath } from "./format";
+import type {
+  ConflictChoice,
+  FileMetadata,
+  FolderEntry,
+  GeoPoint,
+  SelectionItem,
+  ThumbnailResult,
+} from "./types";
 import "./App.css";
 
 const MIN_PANE_WIDTH = 140;
 const MIN_CENTER_WIDTH = 220;
 const SPLITTER_WIDTH = 5;
+const THUMB_CONCURRENCY = 4;
 
-type Selection =
-  | { kind: "folder"; path: string }
-  | { kind: "file"; path: string; name: string };
+type ClipboardState = {
+  mode: "copy" | "cut";
+  paths: string[];
+} | null;
 
-function clampPaneSizes(
-  sizes: PaneSizes,
-  windowWidth: number,
-): PaneSizes {
+type CenterMode = "auto" | "folder";
+
+type TransferState = {
+  destDir: string;
+  mode: "copy" | "cut";
+  remaining: string[];
+  applyRest: ConflictChoice | null;
+  moved: number;
+  skipped: number;
+  partialFailure: string | null;
+};
+
+function clampPaneSizes(sizes: PaneSizes, windowWidth: number): PaneSizes {
   const available = Math.max(
     MIN_PANE_WIDTH * 2,
     windowWidth - MIN_CENTER_WIDTH - SPLITTER_WIDTH * 2,
@@ -42,24 +82,80 @@ function clampPaneSizes(
     const overflow = fileTreeWidth + infoPanelWidth - available;
     const treeShare = fileTreeWidth / (fileTreeWidth + infoPanelWidth);
     fileTreeWidth = Math.max(MIN_PANE_WIDTH, fileTreeWidth - overflow * treeShare);
-    infoPanelWidth = Math.max(
-      MIN_PANE_WIDTH,
-      available - fileTreeWidth,
-    );
+    infoPanelWidth = Math.max(MIN_PANE_WIDTH, available - fileTreeWidth);
   }
   return { fileTreeWidth, infoPanelWidth };
+}
+
+function toSelection(entry: FolderEntry): SelectionItem {
+  return {
+    path: entry.path,
+    name: entry.name,
+    isDir: entry.isDir,
+    isJpeg: entry.isJpeg,
+  };
+}
+
+function fileName(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+function nextUntitledName(existing: string[]): string {
+  const names = new Set(existing.map((name) => name.toLowerCase()));
+  if (!names.has("untitled folder")) {
+    return "Untitled Folder";
+  }
+  for (let index = 2; index < 10_000; index += 1) {
+    const candidate = `Untitled Folder ${index}`;
+    if (!names.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return `Untitled Folder ${Date.now()}`;
+}
+
+async function detectConflicts(sources: string[], destDir: string): Promise<string[]> {
+  try {
+    return await previewConflicts(sources, destDir);
+  } catch {
+    const destEntries = await listDir(destDir, true);
+    const names = new Set(destEntries.map((entry) => entry.name));
+    return sources.filter((source) => {
+      const name = fileName(source);
+      const destPath = destDir.endsWith("/") || destDir.endsWith("\\")
+        ? `${destDir}${name}`
+        : `${destDir}/${name}`;
+      return names.has(name) && source !== destPath && parentPath(source) !== destDir;
+    });
+  }
 }
 
 function App() {
   const [ready, setReady] = useState(false);
   const [appLabel, setAppLabel] = useState("Amba");
+  const [homeFolder, setHomeFolder] = useState("");
   const [currentFolder, setCurrentFolder] = useState("");
   const [addressValue, setAddressValue] = useState("");
   const [entries, setEntries] = useState<FolderEntry[]>([]);
-  const [selection, setSelection] = useState<Selection | null>(null);
+  const [selected, setSelected] = useState<SelectionItem[]>([]);
+  const [centerMode, setCenterMode] = useState<CenterMode>("auto");
+  const [showHidden, setShowHidden] = useState(false);
   const [status, setStatus] = useState("Starting…");
   const [statusKind, setStatusKind] = useState<"info" | "error">("info");
   const [paneSizes, setPaneSizes] = useState<PaneSizes>(DEFAULT_PANE_SIZES);
+  const [metadata, setMetadata] = useState<FileMetadata | null>(null);
+  const [geoPoints, setGeoPoints] = useState<GeoPoint[]>([]);
+  const [thumbnails, setThumbnails] = useState<Record<string, ThumbnailResult>>({});
+  const [imageSrc, setImageSrc] = useState<string | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [clipboard, setClipboard] = useState<ClipboardState>(null);
+  const [renameValue, setRenameValue] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<SelectionItem | null>(null);
+  const [conflictName, setConflictName] = useState<string | null>(null);
+  const [applyConflictToRest, setApplyConflictToRest] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [treeRefreshKey, setTreeRefreshKey] = useState(0);
   const persistReady = useRef(false);
   const lastFolderRef = useRef<string | null>(null);
   const paneSizesRef = useRef(paneSizes);
@@ -69,13 +165,40 @@ function App() {
     startTree: number;
     startInfo: number;
   } | null>(null);
+  const lastClickedPath = useRef<string | null>(null);
+  const transferRef = useRef<TransferState | null>(null);
+  const thumbnailsRef = useRef(thumbnails);
+  const selectedRef = useRef(selected);
+  const currentFolderRef = useRef(currentFolder);
+  const watchTimer = useRef<number | null>(null);
+  const watchedPath = useRef<string | null>(null);
 
   paneSizesRef.current = paneSizes;
+  thumbnailsRef.current = thumbnails;
+  selectedRef.current = selected;
+  currentFolderRef.current = currentFolder;
 
-  const jpegCount = useMemo(
-    () => entries.filter((entry) => entry.isJpeg).length,
+  const selectedPaths = useMemo(
+    () => new Set(selected.map((item) => item.path)),
+    [selected],
+  );
+  const jpegEntries = useMemo(
+    () => entries.filter((entry) => entry.isJpeg),
     [entries],
   );
+  const primary = selected.length === 1 ? selected[0] : null;
+  const folderView =
+    selected.length !== 1 || Boolean(primary?.isDir) || centerMode === "folder";
+  const treeRoot =
+    homeFolder &&
+    currentFolder &&
+    currentFolder !== homeFolder &&
+    !currentFolder.startsWith(`${homeFolder}/`) &&
+    !currentFolder.startsWith(`${homeFolder}\\`)
+      ? currentFolder.startsWith("/")
+        ? "/"
+        : homeFolder
+      : homeFolder || currentFolder;
 
   const persistState = useCallback(async () => {
     if (!persistReady.current || !desktopAvailable()) {
@@ -89,28 +212,52 @@ function App() {
     }
   }, []);
 
-  const showFolderStatus = useCallback(
-    (path: string, itemCount: number, jpegs: number) => {
-      setStatusKind("info");
-      setStatus(`${itemCount} items, ${jpegs} JPEGs · ${path}`);
+  const refreshFolder = useCallback(
+    async (path: string, keepSelection = true) => {
+      const opened = await openFolder(path, showHidden);
+      setCurrentFolder(opened.path);
+      setAddressValue(opened.path);
+      setEntries(opened.entries);
+      lastFolderRef.current = opened.path;
+      setTreeRefreshKey((value) => value + 1);
+      if (watchedPath.current !== opened.path) {
+        try {
+          await watchFolder(opened.path);
+          watchedPath.current = opened.path;
+        } catch (err: unknown) {
+          setStatusKind("error");
+          setStatus(errorMessage(err));
+        }
+      }
+      if (!keepSelection) {
+        setSelected([{ path: opened.path, name: opened.path, isDir: true, isJpeg: false }]);
+        setCenterMode("auto");
+      } else {
+        setSelected((current) =>
+          current.filter(
+            (item) =>
+              item.isDir && item.path === opened.path
+                ? true
+                : opened.entries.some((entry) => entry.path === item.path) ||
+                  item.path === opened.path,
+          ),
+        );
+      }
+      return opened;
     },
-    [],
+    [showHidden],
   );
 
   const navigateTo = useCallback(
-    async (path: string, persist: boolean) => {
+    async (path: string) => {
       try {
-        const opened = await openFolder(path);
-        setCurrentFolder(opened.path);
-        setAddressValue(opened.path);
-        setEntries(opened.entries);
-        setSelection({ kind: "folder", path: opened.path });
-        lastFolderRef.current = opened.path;
-        showFolderStatus(opened.path, opened.itemCount, opened.jpegCount);
-        if (persist) {
-          persistReady.current = true;
-          await persistState();
-        }
+        const opened = await refreshFolder(path, false);
+        setSelected([{ path: opened.path, name: opened.path, isDir: true, isJpeg: false }]);
+        setCenterMode("auto");
+        setStatusKind("info");
+        setStatus(`${opened.itemCount} items, ${opened.jpegCount} JPEGs`);
+        persistReady.current = true;
+        await persistState();
         return true;
       } catch (err: unknown) {
         setAddressValue(currentFolder || path);
@@ -119,12 +266,11 @@ function App() {
         return false;
       }
     },
-    [currentFolder, persistState, showFolderStatus],
+    [currentFolder, persistState, refreshFolder],
   );
 
   useEffect(() => {
     let cancelled = false;
-
     async function boot() {
       if (!desktopAvailable()) {
         setStatusKind("error");
@@ -132,43 +278,17 @@ function App() {
         setReady(true);
         return;
       }
-
       try {
-        const [info, pong, startup] = await Promise.all([
-          loadAppInfo(),
-          pingBackend(),
-          loadStartupState(),
-        ]);
+        const [info, startup] = await Promise.all([loadAppInfo(), loadStartupState()]);
         if (cancelled) {
           return;
         }
         setAppLabel(`${info.name} ${info.version}`);
+        setHomeFolder(startup.homeFolder);
         setPaneSizes(clampPaneSizes(startup.paneSizes, window.innerWidth));
+        await navigateTo(startup.currentFolder);
         if (startup.lastFolderMissing) {
-          setStatusKind("info");
           setStatus("Last folder is unavailable; opened home folder");
-        }
-        const opened = await openFolder(startup.currentFolder);
-        if (cancelled) {
-          return;
-        }
-        setCurrentFolder(opened.path);
-        setAddressValue(opened.path);
-        setEntries(opened.entries);
-        setSelection({ kind: "folder", path: opened.path });
-        lastFolderRef.current = opened.path;
-        persistReady.current = true;
-        await persistState();
-        if (startup.lastFolderMissing) {
-          setStatus(
-            `Last folder is unavailable; opened home folder · ${opened.itemCount} items, ${opened.jpegCount} JPEGs`,
-          );
-        } else {
-          showFolderStatus(opened.path, opened.itemCount, opened.jpegCount);
-        }
-        if (pong !== "pong") {
-          setStatusKind("error");
-          setStatus("Backend ping failed");
         }
         setReady(true);
       } catch (err: unknown) {
@@ -179,12 +299,72 @@ function App() {
         }
       }
     }
-
     void boot();
     return () => {
       cancelled = true;
     };
-  }, [persistState, showFolderStatus]);
+    // Boot once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!ready || !currentFolderRef.current) {
+      return;
+    }
+    void refreshFolder(currentFolderRef.current, true).catch((err: unknown) => {
+      setStatusKind("error");
+      setStatus(errorMessage(err));
+    });
+  }, [ready, refreshFolder, showHidden]);
+
+  useEffect(() => {
+    if (!desktopAvailable()) {
+      return;
+    }
+    let unlistenChanged: (() => void) | undefined;
+    let unlistenWatchError: (() => void) | undefined;
+    void onFolderChanged(() => {
+      if (watchTimer.current != null) {
+        window.clearTimeout(watchTimer.current);
+      }
+      watchTimer.current = window.setTimeout(() => {
+        const folder = currentFolderRef.current;
+        if (!folder) {
+          return;
+        }
+        void refreshFolder(folder, true)
+          .then(async () => {
+            for (const item of selectedRef.current) {
+              if (!(await pathExists(item.path))) {
+                setSelected([]);
+                setCenterMode("auto");
+                setStatus("Selection cleared");
+                break;
+              }
+            }
+          })
+          .catch((err: unknown) => {
+            setStatusKind("error");
+            setStatus(errorMessage(err));
+          });
+      }, 120);
+    }).then((fn) => {
+      unlistenChanged = fn;
+    });
+    void onFolderWatchError((message) => {
+      setStatusKind("error");
+      setStatus(message || "Could not watch folder");
+    }).then((fn) => {
+      unlistenWatchError = fn;
+    });
+    return () => {
+      unlistenChanged?.();
+      unlistenWatchError?.();
+      if (watchTimer.current != null) {
+        window.clearTimeout(watchTimer.current);
+      }
+    };
+  }, [refreshFolder]);
 
   useEffect(() => {
     function onResize() {
@@ -203,6 +383,225 @@ function App() {
     }, 250);
     return () => window.clearTimeout(handle);
   }, [paneSizes, persistState, ready]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadSideData() {
+      if (!currentFolder) {
+        return;
+      }
+      try {
+        if (selected.length > 1) {
+          const jpegPaths = selected.filter((item) => item.isJpeg);
+          const points: GeoPoint[] = [];
+          for (const item of jpegPaths) {
+            const next = await readMetadata(item.path);
+            if (next.latitude != null && next.longitude != null) {
+              points.push({
+                path: next.path,
+                name: next.name,
+                latitude: next.latitude,
+                longitude: next.longitude,
+              });
+            }
+          }
+          if (!cancelled) {
+            setGeoPoints(points);
+            setMetadata(null);
+          }
+          return;
+        }
+        if (primary && !primary.isDir) {
+          const next = await readMetadata(primary.path);
+          const folderPoints = folderView
+            ? await folderGeoPoints(currentFolder, showHidden)
+            : next.latitude != null && next.longitude != null
+              ? [
+                  {
+                    path: next.path,
+                    name: next.name,
+                    latitude: next.latitude,
+                    longitude: next.longitude,
+                  },
+                ]
+              : [];
+          if (!cancelled) {
+            setMetadata(next);
+            setGeoPoints(folderPoints);
+          }
+          return;
+        }
+        if (folderView) {
+          const points = await folderGeoPoints(currentFolder, showHidden);
+          const folderMeta = await readMetadata(currentFolder);
+          if (!cancelled) {
+            setGeoPoints(points);
+            setMetadata(folderMeta);
+          }
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setStatusKind("error");
+          setStatus(errorMessage(err));
+        }
+      }
+    }
+    void loadSideData();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentFolder, folderView, primary, selected, showHidden]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadImage() {
+      if (!primary?.isJpeg || folderView) {
+        setImageSrc(null);
+        setImageError(null);
+        return;
+      }
+      try {
+        const src = await readImageDataUrl(primary.path);
+        if (!cancelled) {
+          setImageSrc(src);
+          setImageError(null);
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setImageSrc(null);
+          setImageError(errorMessage(err));
+        }
+      }
+    }
+    void loadImage();
+    return () => {
+      cancelled = true;
+    };
+  }, [folderView, primary]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadThumbs() {
+      if (!folderView) {
+        return;
+      }
+      const pending = jpegEntries.filter((entry) => !thumbnailsRef.current[entry.path]);
+      let index = 0;
+      async function worker() {
+        while (!cancelled && index < pending.length) {
+          const entry = pending[index];
+          index += 1;
+          try {
+            const thumb = await loadThumbnail(entry.path);
+            if (!cancelled) {
+              setThumbnails((current) => ({ ...current, [entry.path]: thumb }));
+            }
+          } catch (err: unknown) {
+            if (!cancelled) {
+              setThumbnails((current) => ({
+                ...current,
+                [entry.path]: {
+                  path: entry.path,
+                  dataUrl: null,
+                  source: "missing",
+                  error: errorMessage(err),
+                },
+              }));
+            }
+          }
+        }
+      }
+      await Promise.all(
+        Array.from({ length: Math.min(THUMB_CONCURRENCY, pending.length) }, () => worker()),
+      );
+    }
+    void loadThumbs();
+    return () => {
+      cancelled = true;
+    };
+  }, [folderView, jpegEntries]);
+
+  const loadChildren = useCallback(
+    (path: string) => listDir(path, showHidden),
+    [showHidden],
+  );
+
+  function updateStatusForSelection(next: SelectionItem[]) {
+    setStatusKind("info");
+    if (next.length > 1) {
+      setStatus(`${next.length} selected`);
+    } else if (next.length === 1 && !next[0].isDir) {
+      const jpeg = jpegEntries.find((entry) => entry.path === next[0].path);
+      setStatus(
+        jpeg && metadata?.path === jpeg.path && metadata.width && metadata.height
+          ? `${next[0].name}  ${metadata.width}×${metadata.height}`
+          : next[0].name,
+      );
+    } else {
+      const jpegCount = entries.filter((entry) => entry.isJpeg).length;
+      setStatus(`${entries.length} items, ${jpegCount} JPEGs`);
+    }
+  }
+
+  async function ensureCurrentFolderFor(item: SelectionItem) {
+    if (item.isDir) {
+      return;
+    }
+    const parent = parentPath(item.path);
+    if (parent && parent !== currentFolder) {
+      await refreshFolder(parent, true);
+    }
+  }
+
+  function applySelection(
+    item: SelectionItem,
+    event: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean },
+    ordered: SelectionItem[],
+    stayInFolder = false,
+  ) {
+    const additive = event.ctrlKey || event.metaKey;
+    if (event.shiftKey && lastClickedPath.current) {
+      const start = ordered.findIndex((entry) => entry.path === lastClickedPath.current);
+      const end = ordered.findIndex((entry) => entry.path === item.path);
+      if (start >= 0 && end >= 0) {
+        const [from, to] = start < end ? [start, end] : [end, start];
+        const range = ordered.slice(from, to + 1);
+        setSelected(range);
+        setCenterMode(stayInFolder || range.length !== 1 ? "folder" : "auto");
+        updateStatusForSelection(range);
+        return;
+      }
+    }
+    lastClickedPath.current = item.path;
+    if (additive) {
+      setSelected((current) => {
+        const exists = current.some((entry) => entry.path === item.path);
+        const next = exists
+          ? current.filter((entry) => entry.path !== item.path)
+          : [...current, item];
+        setCenterMode(next.length === 1 && next[0].isJpeg && !stayInFolder ? "auto" : "folder");
+        updateStatusForSelection(next);
+        return next;
+      });
+      return;
+    }
+    setSelected([item]);
+    setCenterMode(stayInFolder ? "folder" : "auto");
+    updateStatusForSelection([item]);
+  }
+
+  async function openItem(item: SelectionItem) {
+    if (item.isDir) {
+      await navigateTo(item.path);
+      return;
+    }
+    await ensureCurrentFolderFor(item);
+    if (item.isJpeg) {
+      setSelected([item]);
+      setCenterMode("auto");
+      setStatus(item.name);
+    }
+  }
 
   function onSplitterPointerDown(
     pane: "tree" | "info",
@@ -248,29 +647,245 @@ function App() {
     void persistState();
   }
 
-  async function onAddressSubmit() {
-    const typed = addressValue.trim();
-    if (!typed) {
-      setAddressValue(currentFolder);
+  async function finishTransfer(state: TransferState) {
+    transferRef.current = null;
+    setConflictName(null);
+    const verb = state.mode === "copy" ? "Copied" : "Moved";
+    let message = `${verb} ${state.moved} items`;
+    if (state.skipped > 0) {
+      message += `, skipped ${state.skipped}`;
+    }
+    setStatusKind(state.partialFailure ? "error" : "info");
+    setStatus(state.partialFailure ?? message);
+    if (state.mode === "cut") {
+      setClipboard(null);
+    }
+    await refreshFolder(currentFolderRef.current, true);
+  }
+
+  async function continueTransfer(choice?: ConflictChoice) {
+    const state = transferRef.current;
+    if (!state) {
+      return;
+    }
+    if (choice && applyConflictToRest) {
+      state.applyRest = choice;
+    }
+    while (state.remaining.length > 0) {
+      const source = state.remaining[0];
+      const conflicts = await detectConflicts([source], state.destDir);
+      let itemChoice: ConflictChoice = "keepBoth";
+      if (conflicts.length > 0) {
+        if (state.applyRest) {
+          itemChoice = state.applyRest;
+        } else if (choice) {
+          itemChoice = choice;
+          choice = undefined;
+        } else {
+          setConflictName(fileName(source));
+          setApplyConflictToRest(false);
+          return;
+        }
+      }
+      state.remaining.shift();
+      try {
+        const result =
+          state.mode === "copy"
+            ? await copyPaths([source], state.destDir, itemChoice)
+            : await movePaths([source], state.destDir, itemChoice);
+        if (result.message.toLowerCase().includes("skipped")) {
+          state.skipped += 1;
+        } else {
+          state.moved += 1;
+        }
+        if (result.partialFailure) {
+          state.partialFailure = result.partialFailure;
+        }
+      } catch (err: unknown) {
+        transferRef.current = null;
+        setConflictName(null);
+        setStatusKind("error");
+        setStatus(errorMessage(err));
+        return;
+      }
+    }
+    await finishTransfer(state);
+  }
+
+  async function startTransfer(sources: string[], destDir: string, mode: "copy" | "cut") {
+    if (sources.length === 0) {
+      return;
+    }
+    transferRef.current = {
+      destDir,
+      mode,
+      remaining: [...sources],
+      applyRest: null,
+      moved: 0,
+      skipped: 0,
+      partialFailure: null,
+    };
+    await continueTransfer();
+  }
+
+  async function pasteInto(destDir: string) {
+    if (!clipboard) {
+      return;
+    }
+    await startTransfer(clipboard.paths, destDir, clipboard.mode);
+  }
+
+  async function runTrash() {
+    if (selected.length === 0) {
+      return;
+    }
+    if (!window.confirm(`Move ${selected.length} item(s) to Trash?`)) {
+      return;
+    }
+    try {
+      const result = await trashPaths(selected.map((item) => item.path));
+      setStatusKind(result.partialFailure ? "error" : "info");
+      setStatus(result.partialFailure ?? result.message);
+      setSelected([]);
+      await refreshFolder(currentFolder, false);
+    } catch (err: unknown) {
       setStatusKind("error");
-      setStatus("Path not found");
-      return;
+      setStatus(errorMessage(err));
     }
-    await navigateTo(typed, true);
   }
 
-  function selectEntry(entry: FolderEntry) {
-    if (entry.isDir) {
-      void navigateTo(entry.path, true);
+  async function beginRename(item: SelectionItem | null = primary) {
+    if (!item || (item.isDir && item.path === currentFolder)) {
       return;
     }
-    setSelection({ kind: "file", path: entry.path, name: entry.name });
-    setStatusKind("info");
-    setStatus(entry.name);
+    setRenameTarget(item);
+    setRenameValue(item.name);
   }
 
-  const selectedLabel =
-    selection?.kind === "file" ? selection.name : currentFolder || "No folder";
+  async function commitRename() {
+    if (!renameTarget || renameValue == null) {
+      return;
+    }
+    try {
+      const result = await renamePath(renameTarget.path, renameValue);
+      setRenameValue(null);
+      setRenameTarget(null);
+      setStatusKind(result.partialFailure ? "error" : "info");
+      setStatus(result.partialFailure ?? result.message);
+      await refreshFolder(currentFolder, true);
+    } catch (err: unknown) {
+      setStatusKind("error");
+      setStatus(errorMessage(err));
+    }
+  }
+
+  async function beginNewFolder() {
+    try {
+      const listing = await listDir(currentFolder, true);
+      const name = nextUntitledName(listing.map((entry) => entry.name));
+      const result = await createFolder(currentFolder, name);
+      setStatus(result.message);
+      const opened = await refreshFolder(currentFolder, true);
+      const created = opened.entries.find((entry) => entry.name === name);
+      if (created) {
+        const item = toSelection(created);
+        setSelected([item]);
+        setCenterMode("auto");
+        await beginRename(item);
+      }
+    } catch (err: unknown) {
+      setStatusKind("error");
+      setStatus(errorMessage(err));
+    }
+  }
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+        return;
+      }
+      const mod = event.ctrlKey || event.metaKey;
+      if (event.key === "h" && mod) {
+        event.preventDefault();
+        setShowHidden((value) => !value);
+      } else if (event.key === "a" && mod) {
+        event.preventDefault();
+        const items = folderView ? jpegEntries.map(toSelection) : entries.map(toSelection);
+        setSelected(items);
+        setCenterMode("folder");
+        setStatus(`${items.length} selected`);
+      } else if (event.key === "c" && mod) {
+        setClipboard({ mode: "copy", paths: selected.map((item) => item.path) });
+      } else if (event.key === "x" && mod) {
+        setClipboard({ mode: "cut", paths: selected.map((item) => item.path) });
+      } else if (event.key === "v" && mod) {
+        void pasteInto(currentFolder);
+      } else if (event.key === "Delete") {
+        void runTrash();
+      } else if (event.key === "F2") {
+        void beginRename();
+      } else if (event.key === "Enter" && primary) {
+        void openItem(primary);
+      } else if (event.key === "Backspace" || (event.altKey && event.key === "ArrowUp")) {
+        event.preventDefault();
+        void parentFolder(currentFolder).then((parent) => navigateTo(parent));
+      } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        if (!primary?.isJpeg || folderView) {
+          return;
+        }
+        const index = jpegEntries.findIndex((entry) => entry.path === primary.path);
+        const nextIndex = event.key === "ArrowRight" ? index + 1 : index - 1;
+        const next = jpegEntries[nextIndex];
+        if (next) {
+          const item = toSelection(next);
+          setSelected([item]);
+          setCenterMode("auto");
+          setStatus(item.name);
+        }
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const ungeotagged = jpegEntries.filter(
+    (entry) => !geoPoints.some((point) => point.path === entry.path),
+  );
+  const selectedGeoCount = geoPoints.length;
+  const treeProps = {
+    rootPath: currentFolder,
+    treeRoot,
+    currentFolder,
+    refreshKey: treeRefreshKey,
+    showHidden,
+    selectedPaths,
+    loadChildren,
+    onSelect: (item: SelectionItem, event: React.MouseEvent) => {
+      void (async () => {
+        if (item.isDir && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          await navigateTo(item.path);
+          return;
+        }
+        let ordered = entries.map(toSelection);
+        if (!item.isDir) {
+          const parent = parentPath(item.path);
+          if (parent && parent !== currentFolder) {
+            const opened = await refreshFolder(parent, true);
+            ordered = opened.entries.map(toSelection);
+          }
+        }
+        applySelection(item, event, ordered);
+      })();
+    },
+    onOpenFolder: (path: string) => void navigateTo(path),
+    onDropOnFolder: (sourcePath: string, destFolder: string, copy: boolean) => {
+      const sources = selectedPaths.has(sourcePath)
+        ? selected.map((item) => item.path)
+        : [sourcePath];
+      void startTransfer(sources, destFolder, copy ? "copy" : "cut");
+    },
+  };
 
   return (
     <div className="shell">
@@ -285,50 +900,49 @@ function App() {
           onKeyDown={(event) => {
             if (event.key === "Enter") {
               event.preventDefault();
-              void onAddressSubmit();
+              void navigateTo(addressValue.trim());
             }
             if (event.key === "Escape") {
               setAddressValue(currentFolder);
             }
           }}
         />
+        <label className="show-hidden">
+          <input
+            type="checkbox"
+            checked={showHidden}
+            onChange={(event) => setShowHidden(event.target.checked)}
+          />
+          Show hidden
+        </label>
       </header>
 
-      <div className="main-row">
+      <div
+        className="main-row"
+        onContextMenu={(event) => {
+          event.preventDefault();
+          setMenu({ x: event.clientX, y: event.clientY });
+        }}
+        onClick={() => setMenu(null)}
+      >
         <aside
           className="pane file-tree"
           style={{ width: paneSizes.fileTreeWidth }}
           aria-label="File tree"
         >
           <div className="pane-header">Files</div>
-          <div className="pane-body">
-            {entries.length === 0 ? (
-              <p className="placeholder">This folder is empty.</p>
-            ) : (
-              <ul className="tree-list">
-                {entries.map((entry) => {
-                  const selected =
-                    selection?.kind === "file"
-                      ? selection.path === entry.path
-                      : false;
-                  return (
-                    <li key={entry.path}>
-                      <button
-                        type="button"
-                        className={`tree-item${selected ? " selected" : ""}${entry.isDir ? " folder" : ""}`}
-                        onClick={() => selectEntry(entry)}
-                      >
-                        <span className="tree-icon" aria-hidden="true">
-                          {entry.isDir ? "▸" : entry.isJpeg ? "▣" : "·"}
-                        </span>
-                        <span className="tree-name">{entry.name}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
+          <FileTree
+            rootPath={currentFolder}
+            treeRoot={treeRoot}
+            currentFolder={currentFolder}
+            refreshKey={treeRefreshKey}
+            showHidden={showHidden}
+            selectedPaths={selectedPaths}
+            loadChildren={loadChildren}
+            onSelect={treeProps.onSelect}
+            onOpenFolder={treeProps.onOpenFolder}
+            onDropOnFolder={treeProps.onDropOnFolder}
+          />
         </aside>
 
         <div
@@ -341,29 +955,72 @@ function App() {
           onPointerUp={onSplitterPointerUp}
         />
 
-        <section className="pane center-pane" aria-label="Viewer and folder grid">
+        <section
+          className="pane center-pane"
+          aria-label="Viewer and folder grid"
+          onDragOver={(event) => {
+            if (currentFolder) {
+              event.preventDefault();
+            }
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            const source = event.dataTransfer.getData("text/plain");
+            if (!source || !currentFolder) {
+              return;
+            }
+            const sources = selectedPaths.has(source)
+              ? selected.map((item) => item.path)
+              : [source];
+            void startTransfer(
+              sources,
+              currentFolder,
+              event.ctrlKey || event.metaKey ? "copy" : "cut",
+            );
+          }}
+        >
           <div className="pane-header">
-            {selection?.kind === "file" ? "Viewer" : "Folder"}
+            {selected.length > 1
+              ? "Selection"
+              : primary?.isJpeg && !folderView
+                ? "Viewer"
+                : primary && !primary.isDir
+                  ? "File"
+                  : "Folder"}
           </div>
           <div className="pane-body center-body">
-            {selection?.kind === "file" ? (
+            {selected.length > 1 ? (
               <div className="placeholder-card">
-                <h2>{selection.name}</h2>
-                <p>{selection.path}</p>
-                <p className="placeholder">
-                  JPEG viewing and file details will appear in this pane.
-                </p>
+                <h2>{selected.length} selected</h2>
+                <p>Copy, move, or trash the current selection.</p>
               </div>
+            ) : primary?.isJpeg && !folderView ? (
+              <JpegViewer src={imageSrc} error={imageError} />
+            ) : primary && !primary.isDir ? (
+              <FileInfo
+                metadata={metadata}
+                fallbackName={primary.name}
+                fallbackPath={primary.path}
+              />
             ) : (
-              <div className="placeholder-card">
-                <h2>Folder grid</h2>
-                <p>{currentFolder || "No folder open"}</p>
-                <p className="placeholder">
-                  {entries.length === 0
-                    ? "No items in this folder."
-                    : `${jpegCount} JPEG thumbnails will appear here.`}
-                </p>
-              </div>
+              <FolderGrid
+                entries={entries}
+                selectedPaths={selectedPaths}
+                thumbnails={thumbnails}
+                onSelect={(entry, event) => {
+                  if (event.ctrlKey || event.metaKey || event.shiftKey) {
+                    applySelection(
+                      toSelection(entry),
+                      event,
+                      jpegEntries.map(toSelection),
+                      true,
+                    );
+                    return;
+                  }
+                  void openItem(toSelection(entry));
+                }}
+                onOpen={(entry) => void openItem(toSelection(entry))}
+              />
             )}
           </div>
         </section>
@@ -386,22 +1043,41 @@ function App() {
           <div className="info-stack">
             <div className="pane-header">Image info</div>
             <div className="pane-body info-body">
-              <p className="placeholder">
-                Metadata for the current selection will appear here.
-              </p>
-              <dl className="meta-list">
-                <div>
-                  <dt>Selection</dt>
-                  <dd>{selectedLabel}</dd>
-                </div>
-              </dl>
+              <MetadataPanel
+                metadata={metadata}
+                selectionCount={selected.length}
+                folderSummary={currentFolder}
+                selectedGeoCount={selectedGeoCount}
+              />
             </div>
             <div className="pane-header">Map</div>
             <div className="pane-body map-body">
-              <div className="map-placeholder" aria-hidden="true" />
-              <p className="placeholder">
-                OpenStreetMap tiles will load here when a location is available.
-              </p>
+              <MapPanel
+                points={geoPoints}
+                selectedPath={primary?.path ?? selected[0]?.path ?? null}
+                emptyLabel={
+                  primary?.isJpeg && !folderView
+                    ? "This photo has no GPS location."
+                    : selected.length > 1
+                      ? "No geotagged JPEGs in this selection."
+                      : "No geotagged JPEGs in this folder."
+                }
+                onSelectPoint={(path) => {
+                  const entry = jpegEntries.find((item) => item.path === path);
+                  if (entry) {
+                    const item = toSelection(entry);
+                    setSelected([item]);
+                    setCenterMode("folder");
+                    setStatus(item.name);
+                    lastClickedPath.current = item.path;
+                  }
+                }}
+              />
+              {folderView && selected.length <= 1 && ungeotagged.length > 0 ? (
+                <p className="placeholder">
+                  No GPS: {ungeotagged.map((entry) => entry.name).join(", ")}
+                </p>
+              ) : null}
             </div>
           </div>
         </aside>
@@ -414,6 +1090,131 @@ function App() {
         <span className="status-text">{status}</span>
         <span className="status-app">{appLabel}</span>
       </footer>
+
+      {menu ? (
+        <div className="context-menu" style={{ left: menu.x, top: menu.y }}>
+          <button
+            type="button"
+            onClick={() => {
+              setClipboard({ mode: "copy", paths: selected.map((item) => item.path) });
+              setMenu(null);
+            }}
+          >
+            Copy
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setClipboard({ mode: "cut", paths: selected.map((item) => item.path) });
+              setMenu(null);
+            }}
+          >
+            Cut
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void pasteInto(currentFolder);
+              setMenu(null);
+            }}
+          >
+            Paste
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void beginRename();
+              setMenu(null);
+            }}
+          >
+            Rename
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void beginNewFolder();
+              setMenu(null);
+            }}
+          >
+            New folder
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void runTrash();
+              setMenu(null);
+            }}
+          >
+            Move to Trash
+          </button>
+        </div>
+      ) : null}
+
+      {renameValue != null && renameTarget ? (
+        <div className="dialog-backdrop">
+          <div className="dialog">
+            <p>Rename</p>
+            <input
+              autoFocus
+              value={renameValue}
+              onChange={(event) => setRenameValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  void commitRename();
+                }
+                if (event.key === "Escape") {
+                  setRenameValue(null);
+                  setRenameTarget(null);
+                }
+              }}
+            />
+            <div className="dialog-actions">
+              <button type="button" onClick={() => void commitRename()}>
+                Rename
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRenameValue(null);
+                  setRenameTarget(null);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {conflictName ? (
+        <div className="dialog-backdrop">
+          <div className="dialog">
+            <p>A file named {conflictName} already exists.</p>
+            <label>
+              <input
+                type="checkbox"
+                checked={applyConflictToRest}
+                onChange={(event) => setApplyConflictToRest(event.target.checked)}
+              />
+              Apply to remaining conflicts
+            </label>
+            <div className="dialog-actions">
+              {(["replace", "skip", "keepBoth"] as ConflictChoice[]).map((choice) => (
+                <button
+                  key={choice}
+                  type="button"
+                  onClick={() => {
+                    setConflictName(null);
+                    void continueTransfer(choice);
+                  }}
+                >
+                  {choice === "keepBoth" ? "Keep both" : choice === "replace" ? "Replace" : "Skip"}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

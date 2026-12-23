@@ -1,4 +1,13 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  ConflictChoice,
+  FileMetadata,
+  FileOpResult,
+  FolderEntry,
+  GeoPoint,
+  ThumbnailResult,
+} from "./types";
 
 export type AppInfo = {
   name: string;
@@ -16,13 +25,6 @@ export type StartupState = {
   homeFolder: string;
   lastFolderMissing: boolean;
   paneSizes: PaneSizes;
-};
-
-export type FolderEntry = {
-  name: string;
-  path: string;
-  isDir: boolean;
-  isJpeg: boolean;
 };
 
 export type OpenFolderResult = {
@@ -60,8 +62,93 @@ export async function saveShellState(
   await invoke("save_shell_state", { lastFolder, paneSizes });
 }
 
-export async function openFolder(path: string): Promise<OpenFolderResult> {
-  return invoke<OpenFolderResult>("open_folder", { path });
+export async function openFolder(
+  path: string,
+  showHidden: boolean,
+): Promise<OpenFolderResult> {
+  return invoke<OpenFolderResult>("open_folder", { path, showHidden });
+}
+
+export async function listDir(path: string, showHidden: boolean): Promise<FolderEntry[]> {
+  return invoke<FolderEntry[]>("list_dir", { path, showHidden });
+}
+
+export async function parentFolder(path: string): Promise<string> {
+  return invoke<string>("parent_folder", { path });
+}
+
+export async function readMetadata(path: string): Promise<FileMetadata> {
+  return invoke<FileMetadata>("read_metadata", { path });
+}
+
+export async function folderGeoPoints(
+  path: string,
+  showHidden: boolean,
+): Promise<GeoPoint[]> {
+  return invoke<GeoPoint[]>("folder_geo_points", { path, showHidden });
+}
+
+export async function loadThumbnail(path: string): Promise<ThumbnailResult> {
+  return invoke<ThumbnailResult>("load_thumbnail", { path });
+}
+
+export async function readImageDataUrl(path: string): Promise<string> {
+  return invoke<string>("read_image_data_url", { path });
+}
+
+export async function renamePath(path: string, newName: string): Promise<FileOpResult> {
+  return invoke<FileOpResult>("rename_path", { path, newName });
+}
+
+export async function copyPaths(
+  sources: string[],
+  destDir: string,
+  conflict: ConflictChoice,
+): Promise<FileOpResult> {
+  return invoke<FileOpResult>("copy_paths", { sources, destDir, conflict });
+}
+
+export async function movePaths(
+  sources: string[],
+  destDir: string,
+  conflict: ConflictChoice,
+): Promise<FileOpResult> {
+  return invoke<FileOpResult>("move_paths", { sources, destDir, conflict });
+}
+
+export async function createFolder(parent: string, name: string): Promise<FileOpResult> {
+  return invoke<FileOpResult>("create_folder", { parent, name });
+}
+
+export async function trashPaths(paths: string[]): Promise<FileOpResult> {
+  return invoke<FileOpResult>("trash_paths", { paths });
+}
+
+export async function watchFolder(path: string): Promise<void> {
+  await invoke("watch_folder", { path });
+}
+
+export async function previewConflicts(
+  sources: string[],
+  destDir: string,
+): Promise<string[]> {
+  return invoke<string[]>("preview_conflicts", { sources, destDir });
+}
+
+export async function pathExists(path: string): Promise<boolean> {
+  return invoke<boolean>("path_exists", { path });
+}
+
+export async function onFolderChanged(
+  handler: (path: string) => void,
+): Promise<UnlistenFn> {
+  return listen<string>("folder-changed", (event) => handler(event.payload));
+}
+
+export async function onFolderWatchError(
+  handler: (message: string) => void,
+): Promise<UnlistenFn> {
+  return listen<string>("folder-watch-error", (event) => handler(event.payload));
 }
 
 export function errorMessage(err: unknown): string {

@@ -1,0 +1,360 @@
+import { MouseEvent, useEffect, useRef, useState } from "react";
+import type { FolderEntry, SelectionItem } from "../types";
+
+type FileTreeProps = {
+  rootPath: string;
+  showHidden: boolean;
+  selectedPaths: Set<string>;
+  loadChildren: (path: string) => Promise<FolderEntry[]>;
+  onSelect: (item: SelectionItem, event: MouseEvent) => void;
+  onOpenFolder: (path: string) => void;
+  onDropOnFolder?: (sourcePath: string, destFolder: string, copy: boolean) => void;
+  treeRoot?: string;
+  currentFolder?: string;
+  refreshKey?: number;
+};
+
+type TreeNodeState = {
+  expanded: boolean;
+  loading: boolean;
+  children: FolderEntry[] | null;
+};
+
+function stripTrailingSeparators(path: string): string {
+  if (!path) {
+    return path;
+  }
+  if (path === "/" || /^[A-Za-z]:[\\/]?$/.test(path)) {
+    return path.endsWith("\\") || path.endsWith("/") ? path : path;
+  }
+  const stripped = path.replace(/[\\/]+$/, "");
+  return stripped || path;
+}
+
+function pathsEqual(left: string, right: string): boolean {
+  return stripTrailingSeparators(left) === stripTrailingSeparators(right);
+}
+
+function displayName(path: string): string {
+  const trimmed = stripTrailingSeparators(path);
+  if (!trimmed || trimmed === "/" || /^[A-Za-z]:[\\/]?$/.test(trimmed)) {
+    return path || trimmed || "/";
+  }
+  const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return index >= 0 ? trimmed.slice(index + 1) : trimmed;
+}
+
+function parentPath(path: string): string | null {
+  const trimmed = stripTrailingSeparators(path);
+  if (!trimmed || trimmed === "/") {
+    return null;
+  }
+  if (/^[A-Za-z]:$/.test(trimmed) || /^[A-Za-z]:[\\/]$/.test(path)) {
+    return null;
+  }
+  const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (index < 0) {
+    return null;
+  }
+  if (index === 0) {
+    return "/";
+  }
+  const parent = trimmed.slice(0, index);
+  if (/^[A-Za-z]:$/.test(parent)) {
+    return `${parent}\\`;
+  }
+  return parent;
+}
+
+function isUnderOrEqual(root: string, path: string): boolean {
+  const normalizedRoot = stripTrailingSeparators(root);
+  const normalizedPath = stripTrailingSeparators(path);
+  if (pathsEqual(normalizedRoot, normalizedPath)) {
+    return true;
+  }
+  if (normalizedRoot === "/") {
+    return normalizedPath.startsWith("/");
+  }
+  if (/^[A-Za-z]:$/.test(normalizedRoot) || /^[A-Za-z]:[\\/]$/.test(root)) {
+    return normalizedPath.toLowerCase().startsWith(normalizedRoot.slice(0, 2).toLowerCase());
+  }
+  return (
+    normalizedPath.startsWith(`${normalizedRoot}/`) ||
+    normalizedPath.startsWith(`${normalizedRoot}\\`)
+  );
+}
+
+function ancestorChain(treeRoot: string, current: string): string[] {
+  if (!treeRoot || !current || !isUnderOrEqual(treeRoot, current)) {
+    return treeRoot ? [treeRoot] : [];
+  }
+  const chain: string[] = [];
+  let cursor: string | null = current;
+  const seen = new Set<string>();
+  while (cursor && !seen.has(stripTrailingSeparators(cursor))) {
+    seen.add(stripTrailingSeparators(cursor));
+    chain.push(cursor);
+    if (pathsEqual(cursor, treeRoot)) {
+      break;
+    }
+    cursor = parentPath(cursor);
+  }
+  if (chain.length === 0 || !pathsEqual(chain[chain.length - 1], treeRoot)) {
+    chain.push(treeRoot);
+  }
+  return chain.reverse();
+}
+
+function sortEntries(entries: FolderEntry[]): FolderEntry[] {
+  return entries
+    .map((entry, index) => ({ entry, index }))
+    .sort((left, right) => {
+      if (left.entry.isDir !== right.entry.isDir) {
+        return left.entry.isDir ? -1 : 1;
+      }
+      const byName = left.entry.name.localeCompare(right.entry.name, undefined, {
+        sensitivity: "accent",
+      });
+      return byName !== 0 ? byName : left.index - right.index;
+    })
+    .map((item) => item.entry);
+}
+
+function rootEntry(path: string): FolderEntry {
+  return {
+    name: displayName(path),
+    path,
+    isDir: true,
+    isJpeg: false,
+    isHidden: false,
+    size: 0,
+    modifiedMs: null,
+    createdMs: null,
+  };
+}
+
+export function FileTree({
+  rootPath,
+  showHidden,
+  selectedPaths,
+  loadChildren,
+  onSelect,
+  onOpenFolder,
+  onDropOnFolder,
+  treeRoot,
+  currentFolder,
+  refreshKey = 0,
+}: FileTreeProps) {
+  const treeRootPath = treeRoot || rootPath;
+  const folderPath = currentFolder || rootPath;
+  const [nodes, setNodes] = useState<Record<string, TreeNodeState>>({});
+  const nodesRef = useRef(nodes);
+  const loadSeqRef = useRef(0);
+  const previousRootRef = useRef(treeRootPath);
+  nodesRef.current = nodes;
+
+  useEffect(() => {
+    const seq = ++loadSeqRef.current;
+    let cancelled = false;
+
+    async function loadPath(path: string, expanded: boolean): Promise<FolderEntry[]> {
+      setNodes((prev) => ({
+        ...prev,
+        [path]: {
+          expanded: expanded || prev[path]?.expanded || false,
+          loading: true,
+          children: prev[path]?.children ?? null,
+        },
+      }));
+      try {
+        const children = sortEntries(await loadChildren(path));
+        if (cancelled || seq !== loadSeqRef.current) {
+          return children;
+        }
+        setNodes((prev) => ({
+          ...prev,
+          [path]: {
+            expanded: expanded || prev[path]?.expanded || false,
+            loading: false,
+            children,
+          },
+        }));
+        return children;
+      } catch {
+        if (!cancelled && seq === loadSeqRef.current) {
+          setNodes((prev) => ({
+            ...prev,
+            [path]: {
+              expanded: expanded || prev[path]?.expanded || false,
+              loading: false,
+              children: prev[path]?.children ?? [],
+            },
+          }));
+        }
+        return [];
+      }
+    }
+
+    async function syncTree() {
+      if (!treeRootPath) {
+        setNodes({});
+        return;
+      }
+
+      const rootChanged = previousRootRef.current !== treeRootPath;
+      previousRootRef.current = treeRootPath;
+      if (rootChanged) {
+        setNodes({
+          [treeRootPath]: { expanded: true, loading: true, children: null },
+        });
+      }
+
+      const chain = ancestorChain(treeRootPath, folderPath);
+      const expanded = new Set<string>(chain);
+      if (!rootChanged) {
+        for (const [path, node] of Object.entries(nodesRef.current)) {
+          if (node.expanded) {
+            expanded.add(path);
+          }
+        }
+      }
+
+      for (const path of expanded) {
+        if (cancelled || seq !== loadSeqRef.current) {
+          return;
+        }
+        await loadPath(path, true);
+      }
+    }
+
+    void syncTree();
+    return () => {
+      cancelled = true;
+    };
+  }, [treeRootPath, folderPath, refreshKey, showHidden, loadChildren]);
+
+  async function toggleFolder(path: string) {
+    const current = nodesRef.current[path];
+    if (current?.expanded) {
+      setNodes((prev) => ({
+        ...prev,
+        [path]: { ...(prev[path] ?? { loading: false, children: null }), expanded: false },
+      }));
+      return;
+    }
+    setNodes((prev) => ({
+      ...prev,
+      [path]: {
+        expanded: true,
+        loading: true,
+        children: prev[path]?.children ?? null,
+      },
+    }));
+    try {
+      const children = sortEntries(await loadChildren(path));
+      setNodes((prev) => ({
+        ...prev,
+        [path]: { expanded: true, loading: false, children },
+      }));
+    } catch {
+      setNodes((prev) => ({
+        ...prev,
+        [path]: { expanded: true, loading: false, children: [] },
+      }));
+    }
+  }
+
+  function renderEntries(entries: FolderEntry[], depth: number) {
+    return entries.map((entry) => {
+      const node = nodes[entry.path];
+      const selected = selectedPaths.has(entry.path);
+      const isCurrentFolder = entry.isDir && folderPath !== "" && pathsEqual(entry.path, folderPath);
+      return (
+        <li key={entry.path}>
+          <div
+            className={`tree-item${selected ? " selected" : ""}${entry.isDir ? " folder" : ""}${
+              isCurrentFolder ? " current-folder" : ""
+            }`}
+            style={{ paddingLeft: 8 + depth * 12 }}
+            onDragOver={(event) => {
+              if (entry.isDir) {
+                event.preventDefault();
+              }
+            }}
+            onDrop={(event) => {
+              if (!entry.isDir) {
+                return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+              const source = event.dataTransfer.getData("text/plain");
+              if (source) {
+                onDropOnFolder?.(source, entry.path, event.ctrlKey || event.metaKey);
+              }
+            }}
+          >
+            {entry.isDir ? (
+              <button
+                type="button"
+                className="tree-twist"
+                aria-label={node?.expanded ? "Collapse folder" : "Expand folder"}
+                onClick={() => void toggleFolder(entry.path)}
+              >
+                {node?.expanded ? "▾" : "▸"}
+              </button>
+            ) : (
+              <span className="tree-twist" />
+            )}
+            <button
+              type="button"
+              className="tree-label"
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.setData("text/plain", entry.path);
+                event.dataTransfer.effectAllowed = "copyMove";
+              }}
+              onClick={(event) =>
+                onSelect(
+                  {
+                    path: entry.path,
+                    name: entry.name,
+                    isDir: entry.isDir,
+                    isJpeg: entry.isJpeg,
+                  },
+                  event,
+                )
+              }
+              onDoubleClick={() => {
+                if (entry.isDir) {
+                  onOpenFolder(entry.path);
+                }
+              }}
+            >
+              <span className="tree-name">{entry.name}</span>
+            </button>
+          </div>
+          {entry.isDir && node?.expanded ? (
+            node.loading && node.children == null ? (
+              <p className="placeholder tree-loading">Loading…</p>
+            ) : (
+              <ul className="tree-list">{renderEntries(node.children ?? [], depth + 1)}</ul>
+            )
+          ) : null}
+        </li>
+      );
+    });
+  }
+
+  const root = treeRootPath ? rootEntry(treeRootPath) : null;
+  const rootNode = treeRootPath ? nodes[treeRootPath] : undefined;
+
+  return (
+    <div className="pane-body">
+      {!treeRootPath ? <p className="placeholder">No folder loaded.</p> : null}
+      {treeRootPath && rootNode?.loading && rootNode.children == null ? (
+        <p className="placeholder">Loading…</p>
+      ) : null}
+      {root ? <ul className="tree-list">{renderEntries([root], 0)}</ul> : null}
+    </div>
+  );
+}
