@@ -2,20 +2,20 @@
 
 Amba is a cross-platform image-first file manager for macOS, Windows, and Ubuntu. It browses the live filesystem, shows JPEG metadata and maps, and uses XMP sidecars. It does not import photos and does not use a database.
 
-Implementation has not started. The product and architecture contract lives in [SPEC.md](SPEC.md).
+Implementation has not started. The product and architecture contract lives in [spec/SPEC.md](spec/SPEC.md).
 
 ## Repository structure
 
 ```mermaid
 flowchart TB
   Repo[amba-image-viewer]
-  Spec[SPEC.md]
+  Spec[spec/SPEC.md]
   Readme[README.md]
   Repo --> Spec
   Repo --> Readme
 ```
 
-- [SPEC.md](SPEC.md) — v1 specification
+- [spec/SPEC.md](spec/SPEC.md) — v1 specification
 - [README.md](README.md) — repository overview
 
 ## Intended stack
