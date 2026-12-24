@@ -18,19 +18,19 @@ jobs:
           - os: ubuntu-latest
             artifact: amba-linux-x64
             rust_target: ""
-            builder_args: "--linux AppImage deb --x64"
+            builder_args: "--linux AppImage deb --x64 --publish never"
           - os: windows-latest
             artifact: amba-win-x64
             rust_target: ""
-            builder_args: "--win nsis --x64"
+            builder_args: "--win nsis --x64 --publish never"
           - os: macos-latest
             artifact: amba-mac-arm64
             rust_target: ""
-            builder_args: "--mac dmg --arm64"
+            builder_args: "--mac dmg --arm64 --publish never"
           - os: macos-latest
             artifact: amba-mac-x64
             rust_target: "x86_64-apple-darwin"
-            builder_args: "--mac dmg --x64"
+            builder_args: "--mac dmg --x64 --publish never"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
