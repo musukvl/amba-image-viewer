@@ -35,6 +35,10 @@ fn absolute_path(path: &Path) -> PathBuf {
     )
 }
 
+pub fn cache_key_for(path: &Path, modified_ms: i64, size: u64) -> String {
+    cache_key(path, modified_ms, size)
+}
+
 fn cache_key(path: &Path, modified_ms: i64, size: u64) -> String {
     let mut hasher = Sha256::new();
     #[cfg(unix)]
@@ -589,8 +593,16 @@ fn generated_thumbnail(
 }
 
 pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
+    let viewable = match crate::photoshot::resolve_viewable_path(path) {
+        Ok(viewable) => viewable,
+        Err(err) => return Ok(missing_thumbnail(path, err)),
+    };
+    load_jpeg_thumbnail(path, &viewable)
+}
+
+fn load_jpeg_thumbnail(request_path: &Path, path: &Path) -> Result<ThumbnailResult, String> {
     if !is_jpeg_path(path) {
-        return Ok(missing_thumbnail(path, "Not a JPEG"));
+        return Ok(missing_thumbnail(request_path, "Not a JPEG"));
     }
     let metadata = fs::metadata(path).map_err(|err| io_error_message(err, path))?;
     let modified_ms = metadata
@@ -604,29 +616,43 @@ pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
     if let Some(embedded) = embedded_jpeg_thumbnail(&headers) {
         let oriented = oriented_jpeg_bytes(&embedded).unwrap_or(embedded);
         let file_path = write_embedded_thumbnail(path, &oriented)?;
-        return Ok(thumbnail_file_result(path, &file_path, "image/jpeg", "embedded"));
+        return Ok(thumbnail_file_result(
+            request_path,
+            &file_path,
+            "image/jpeg",
+            "embedded",
+        ));
     }
     if let Some(os_path) = os_thumbnail(path) {
-        return Ok(thumbnail_file_result(path, &os_path, "image/png", "os"));
+        return Ok(thumbnail_file_result(request_path, &os_path, "image/png", "os"));
     }
     if cache_path.is_file() {
-        return Ok(thumbnail_file_result(path, &cache_path, "image/jpeg", "generated"));
+        return Ok(thumbnail_file_result(
+            request_path,
+            &cache_path,
+            "image/jpeg",
+            "generated",
+        ));
     }
     let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
     if let Some(os_path) = store_linux_os_thumbnail(path, &bytes) {
-        return Ok(thumbnail_file_result(path, &os_path, "image/png", "os"));
+        return Ok(thumbnail_file_result(request_path, &os_path, "image/png", "os"));
     }
-    generated_thumbnail(path, &bytes, &cache_path)
+    generated_thumbnail(request_path, &bytes, &cache_path)
 }
 
 pub fn try_embedded_thumbnail(path: &Path) -> Result<Option<ThumbnailResult>, String> {
-    if !is_jpeg_path(path) {
+    let display = crate::photoshot::display_image_path(path);
+    if crate::photoshot::is_arw_path(&display) {
         return Ok(None);
     }
-    let bytes = read_jpeg_header_bytes(path)?;
+    if !is_jpeg_path(&display) {
+        return Ok(None);
+    }
+    let bytes = read_jpeg_header_bytes(&display)?;
     if let Some(embedded) = embedded_jpeg_thumbnail(&bytes) {
         let oriented = oriented_jpeg_bytes(&embedded).unwrap_or(embedded);
-        let file_path = write_embedded_thumbnail(path, &oriented)?;
+        let file_path = write_embedded_thumbnail(&display, &oriented)?;
         return Ok(Some(thumbnail_file_result(
             path,
             &file_path,
@@ -641,9 +667,16 @@ pub fn read_image_path(path: &Path) -> Result<String, String> {
     if !path.is_file() {
         return Err("File disappeared during open".into());
     }
-    let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
-    image::load_from_memory(&bytes).map_err(|err| format!("JPEG cannot be decoded: {err}"))?;
-    Ok(crate::folders::local_fs_ui_path(&absolute_path(path)))
+    let viewable = crate::photoshot::resolve_viewable_path(path)?;
+    let bytes = fs::read(&viewable).map_err(|err| io_error_message(err, &viewable))?;
+    image::load_from_memory(&bytes).map_err(|err| {
+        if crate::photoshot::is_arw_path(path) {
+            format!("ARW cannot be rendered: {err}")
+        } else {
+            format!("JPEG cannot be decoded: {err}")
+        }
+    })?;
+    Ok(crate::folders::local_fs_ui_path(&absolute_path(&viewable)))
 }
 
 #[cfg(test)]

@@ -467,42 +467,138 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
         xmp_error: None,
     };
 
+    if is_dir {
+        return Ok(result);
+    }
+
+    if let Some(shot) = crate::photoshot::shot_for_path(path) {
+        let rendering = shot
+            .renderings
+            .iter()
+            .any(|member| paths_equal(&member.path, path));
+        if rendering {
+            fill_image_metadata(&mut result, path)?;
+            return Ok(result);
+        }
+        if paths_equal(&shot.path, path)
+            || shot
+                .arw
+                .as_ref()
+                .map(|member| paths_equal(&member.path, path))
+                .unwrap_or(false)
+            || shot
+                .preview_jpeg
+                .as_ref()
+                .map(|member| paths_equal(&member.path, path))
+                .unwrap_or(false)
+        {
+            return Ok(shot_metadata(result, &shot));
+        }
+    }
+
     if !is_jpeg {
         return Ok(result);
     }
 
-    let jpeg_bytes = fs::read(path).map_err(|err| jpeg_open_error(err, path))?;
-    if let Ok((width, height)) = image::image_dimensions(path) {
-        result.width = Some(width);
-        result.height = Some(height);
-    }
+    fill_image_metadata(&mut result, path)?;
+    Ok(result)
+}
 
-    if let Ok(exif) = Reader::new().read_from_container(&mut BufReader::new(Cursor::new(&jpeg_bytes)))
-    {
-        result.date_time_original = field_text(&exif, Tag::DateTimeOriginal);
-        result.camera_make = field_text(&exif, Tag::Make);
-        result.camera_model = field_text(&exif, Tag::Model);
-        result.lens_model = field_text(&exif, Tag::LensModel);
-        result.exposure_time = field_text(&exif, Tag::ExposureTime);
-        result.f_number = field_text(&exif, Tag::FNumber);
-        result.iso = field_text(&exif, Tag::PhotographicSensitivity);
-        result.focal_length = field_text(&exif, Tag::FocalLength);
-        result.orientation = field_text(&exif, Tag::Orientation);
-        result.software = field_text(&exif, Tag::Software);
-        result.color_space = field_text(&exif, Tag::ColorSpace);
+fn paths_equal(left: &Path, right: &Path) -> bool {
+    crate::folders::simplify_path(left.to_path_buf())
+        == crate::folders::simplify_path(right.to_path_buf())
+        || left == right
+}
+
+fn fill_if_empty(target: &mut Option<String>, value: Option<String>) {
+    if target.as_ref().map(|text| text.is_empty()).unwrap_or(true) {
+        *target = value;
+    }
+}
+
+fn apply_exif(result: &mut FileMetadata, bytes: &[u8], fill_missing: bool) {
+    let Ok(exif) = Reader::new().read_from_container(&mut BufReader::new(Cursor::new(bytes))) else {
+        return;
+    };
+    let assign = |slot: &mut Option<String>, value: Option<String>| {
+        if fill_missing {
+            fill_if_empty(slot, value);
+        } else if slot.is_none() {
+            *slot = value;
+        } else {
+            *slot = value;
+        }
+    };
+    if !fill_missing || result.date_time_original.is_none() {
+        assign(&mut result.date_time_original, field_text(&exif, Tag::DateTimeOriginal));
+    }
+    if !fill_missing || result.camera_make.is_none() {
+        assign(&mut result.camera_make, field_text(&exif, Tag::Make));
+    }
+    if !fill_missing || result.camera_model.is_none() {
+        assign(&mut result.camera_model, field_text(&exif, Tag::Model));
+    }
+    if !fill_missing || result.lens_model.is_none() {
+        assign(&mut result.lens_model, field_text(&exif, Tag::LensModel));
+    }
+    if !fill_missing || result.exposure_time.is_none() {
+        assign(&mut result.exposure_time, field_text(&exif, Tag::ExposureTime));
+    }
+    if !fill_missing || result.f_number.is_none() {
+        assign(&mut result.f_number, field_text(&exif, Tag::FNumber));
+    }
+    if !fill_missing || result.iso.is_none() {
+        assign(
+            &mut result.iso,
+            field_text(&exif, Tag::PhotographicSensitivity),
+        );
+    }
+    if !fill_missing || result.focal_length.is_none() {
+        assign(&mut result.focal_length, field_text(&exif, Tag::FocalLength));
+    }
+    if !fill_missing || result.orientation.is_none() {
+        assign(&mut result.orientation, field_text(&exif, Tag::Orientation));
+    }
+    if !fill_missing || result.software.is_none() {
+        assign(&mut result.software, field_text(&exif, Tag::Software));
+    }
+    if !fill_missing || result.color_space.is_none() {
+        assign(&mut result.color_space, field_text(&exif, Tag::ColorSpace));
+    }
+    if result.bit_depth.is_none() {
         result.bit_depth = exif
             .get_field(Tag::BitsPerSample, In::PRIMARY)
             .and_then(|field| field.value.get_uint(0));
+    }
+    if result.latitude.is_none() {
         result.latitude = gps_coord(&exif, Tag::GPSLatitude, Tag::GPSLatitudeRef);
+    }
+    if result.longitude.is_none() {
         result.longitude = gps_coord(&exif, Tag::GPSLongitude, Tag::GPSLongitudeRef);
+    }
+    if result.altitude.is_none() {
         result.altitude = gps_altitude(&exif);
     }
-
-    if result.bit_depth.is_none() {
-        result.bit_depth = jpeg_sof_bit_depth(&jpeg_bytes).or_else(|| decoder_bit_depth(&jpeg_bytes));
+    if result.width.is_none() {
+        result.width = exif
+            .get_field(Tag::PixelXDimension, In::PRIMARY)
+            .or_else(|| exif.get_field(Tag::ImageWidth, In::PRIMARY))
+            .and_then(|field| field.value.get_uint(0));
     }
+    if result.height.is_none() {
+        result.height = exif
+            .get_field(Tag::PixelYDimension, In::PRIMARY)
+            .or_else(|| exif.get_field(Tag::ImageLength, In::PRIMARY))
+            .and_then(|field| field.value.get_uint(0));
+    }
+}
 
-    let (sidecar, xml, error) = read_xmp_for_jpeg(path);
+fn apply_xmp(
+    result: &mut FileMetadata,
+    sidecar: Option<std::path::PathBuf>,
+    xml: Option<String>,
+    error: Option<String>,
+) {
     result.sidecar_path = sidecar.map(|value| {
         crate::folders::simplify_path(value)
             .to_string_lossy()
@@ -525,11 +621,103 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
             Err(err) => result.xmp_error = Some(err),
         }
     }
-
-    Ok(result)
 }
 
-fn jpeg_gps(path: &Path) -> Option<(f64, f64)> {
+fn fill_image_metadata(result: &mut FileMetadata, path: &Path) -> Result<(), String> {
+    let jpeg_bytes = fs::read(path).map_err(|err| jpeg_open_error(err, path))?;
+    if let Ok((width, height)) = image::image_dimensions(path) {
+        result.width = Some(width);
+        result.height = Some(height);
+    }
+    apply_exif(result, &jpeg_bytes, false);
+    if result.bit_depth.is_none() {
+        result.bit_depth = jpeg_sof_bit_depth(&jpeg_bytes).or_else(|| decoder_bit_depth(&jpeg_bytes));
+    }
+    let (sidecar, xml, error) = read_xmp_for_jpeg(path);
+    apply_xmp(result, sidecar, xml, error);
+    Ok(())
+}
+
+fn read_sidecar_file(path: &Path) -> (Option<std::path::PathBuf>, Option<String>, Option<String>) {
+    match fs::read_to_string(path) {
+        Ok(contents) => {
+            if !contents.contains('<') {
+                return (
+                    Some(path.to_path_buf()),
+                    None,
+                    Some("XMP could not be read: sidecar is not valid XML".into()),
+                );
+            }
+            (Some(path.to_path_buf()), Some(contents), None)
+        }
+        Err(err) => (
+            Some(path.to_path_buf()),
+            None,
+            Some(format!("XMP could not be read: {err}")),
+        ),
+    }
+}
+
+fn shot_metadata(mut result: FileMetadata, shot: &crate::photoshot::Photoshot) -> FileMetadata {
+    result.is_jpeg = true;
+    result.name = shot.name.clone();
+    result.path = crate::folders::ui_path(&shot.path);
+    let mut size = 0u64;
+    if let Some(arw) = shot.arw.as_ref() {
+        size += fs::metadata(&arw.path).map(|meta| meta.len()).unwrap_or(0);
+    }
+    if let Some(jpeg) = shot.preview_jpeg.as_ref() {
+        size += fs::metadata(&jpeg.path).map(|meta| meta.len()).unwrap_or(0);
+    }
+    for sidecar in &shot.sidecars {
+        size += fs::metadata(&sidecar.path).map(|meta| meta.len()).unwrap_or(0);
+    }
+    if size > 0 {
+        result.size = size;
+    }
+
+    if let Some(jpeg) = shot.preview_jpeg.as_ref() {
+        if let Ok(bytes) = fs::read(&jpeg.path) {
+            if let Ok((width, height)) = image::image_dimensions(&jpeg.path) {
+                result.width = Some(width);
+                result.height = Some(height);
+            }
+            apply_exif(&mut result, &bytes, false);
+            if result.bit_depth.is_none() {
+                result.bit_depth =
+                    jpeg_sof_bit_depth(&bytes).or_else(|| decoder_bit_depth(&bytes));
+            }
+        }
+    }
+    if let Some(arw) = shot.arw.as_ref() {
+        if let Ok(bytes) = fs::read(&arw.path) {
+            apply_exif(&mut result, &bytes, shot.preview_jpeg.is_some());
+        }
+    }
+    if result.width.is_none() || result.height.is_none() {
+        if let Ok(viewable) = crate::photoshot::resolve_viewable_path(&shot.path) {
+            if let Ok((width, height)) = image::image_dimensions(&viewable) {
+                result.width = result.width.or(Some(width));
+                result.height = result.height.or(Some(height));
+            }
+        }
+    }
+
+    if let Some(sidecar) = shot.sidecars.first() {
+        let (path, xml, error) = read_sidecar_file(&sidecar.path);
+        apply_xmp(&mut result, path, xml, error);
+    } else if let Some(jpeg) = shot.preview_jpeg.as_ref() {
+        let (sidecar, xml, error) = read_xmp_for_jpeg(&jpeg.path);
+        apply_xmp(&mut result, sidecar, xml, error);
+    } else if let Some(arw) = shot.arw.as_ref() {
+        if let Ok(bytes) = fs::read(&arw.path) {
+            apply_xmp(&mut result, None, extract_xmp_packet(&bytes), None);
+        }
+    }
+    result
+}
+
+fn image_gps(path: &Path) -> Option<(f64, f64)> {
     let file = fs::File::open(path).ok()?;
     let exif = Reader::new()
         .read_from_container(&mut BufReader::new(file))
@@ -539,12 +727,32 @@ fn jpeg_gps(path: &Path) -> Option<(f64, f64)> {
     Some((latitude, longitude))
 }
 
+fn shot_gps(path: &Path) -> Option<(f64, f64)> {
+    let display = crate::photoshot::display_image_path(path);
+    if crate::folders::is_jpeg_path(&display) {
+        if let Some(coords) = image_gps(&display) {
+            return Some(coords);
+        }
+    }
+    if crate::photoshot::is_arw_path(path) {
+        return image_gps(path);
+    }
+    if let Some(shot) = crate::photoshot::shot_for_path(path) {
+        if let Some(arw) = shot.arw {
+            return image_gps(&arw.path);
+        }
+    }
+    None
+}
+
 pub fn folder_geo_points(folder: &Path, show_hidden: bool) -> Result<Vec<GeoPoint>, String> {
-    let entries = crate::folders::list_directory(folder, show_hidden)?;
+    let canonical = crate::folders::canonical_directory(folder)?;
+    let entries = crate::folders::list_directory(&canonical, show_hidden)?;
+    let shots = crate::photoshot::folder_view_items(&canonical, &entries);
     let mut points = Vec::new();
-    for entry in entries.into_iter().filter(|entry| entry.is_jpeg) {
-        let jpeg_path = crate::folders::decode_ui_path(&entry.path);
-        let Some((latitude, longitude)) = jpeg_gps(&jpeg_path) else {
+    for entry in shots {
+        let shot_path = crate::folders::decode_ui_path(&entry.path);
+        let Some((latitude, longitude)) = shot_gps(&shot_path) else {
             continue;
         };
         points.push(GeoPoint {
@@ -835,5 +1043,33 @@ mod tests {
                 "golden light".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn arw_only_metadata_reads_camera_fields() {
+        let dir = temp_dir("arw-only-meta");
+        let sample = Path::new("/home/musuk/Pictures/2026-12-13-lennusadam/DSC01260.ARW");
+        if !sample.is_file() {
+            return;
+        }
+        let dest = dir.join("ONLY.ARW");
+        fs::copy(sample, &dest).unwrap();
+        let metadata = read_metadata(&dest).unwrap();
+        assert!(metadata.is_jpeg);
+        assert_eq!(metadata.camera_make.as_deref(), Some("SONY"));
+        assert!(metadata.camera_model.is_some());
+        assert!(metadata.width.unwrap_or(0) > 0);
+    }
+
+    #[test]
+    fn lennusadam_shot_reads_sidecar_keywords() {
+        let path = Path::new("/home/musuk/Pictures/2026-12-13-lennusadam/DSC01260.ARW");
+        if !path.is_file() {
+            return;
+        }
+        let metadata = read_metadata(path).unwrap();
+        assert!(metadata.is_jpeg);
+        assert_eq!(metadata.camera_make.as_deref(), Some("SONY"));
+        assert!(metadata.sidecar_path.as_deref().unwrap_or("").ends_with("DSC01260.xmp"));
     }
 }

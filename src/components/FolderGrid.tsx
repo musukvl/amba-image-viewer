@@ -103,7 +103,7 @@ export function FolderGrid({
   }, [columns, jpegs, rowHeight, selectedPaths]);
 
   if (jpegs.length === 0) {
-    return <p className="placeholder">This folder has no JPEG files.</p>;
+    return <p className="placeholder">This folder has no photoshots.</p>;
   }
 
   const cardWidth =

@@ -19,11 +19,14 @@ import {
   listRoots,
   loadAppInfo,
   loadStartupState,
+  imageHistogram,
   loadThumbnail,
   movePaths,
   onFolderChanged,
   onFolderWatchError,
+  onPositionSaved,
   openFolder,
+  openPositionEditor,
   parentFolder,
   pathExists,
   readImageUrl,
@@ -55,7 +58,17 @@ import {
   selectionFromItems,
   type SelectionState,
 } from "./selection";
-import { folderStatus, selectionStatus } from "./status";
+import {
+  folderName,
+  folderStatus,
+  gpsScanStatus,
+  loadingHistogramStatus,
+  loadingImageStatus,
+  openingFolderStatus,
+  operationsStatus,
+  readingMetadataStatus,
+  selectionStatus,
+} from "./status";
 import {
   detectConflicts,
   fileName,
@@ -68,6 +81,7 @@ import type {
   FileMetadata,
   FolderEntry,
   GeoPoint,
+  Histogram,
   SelectionItem,
   ThumbnailResult,
 } from "./types";
@@ -118,6 +132,19 @@ function toSelection(entry: FolderEntry): SelectionItem {
   };
 }
 
+function viewItemForTree(item: SelectionItem, shots: FolderEntry[]): SelectionItem {
+  if (item.isDir) {
+    return item;
+  }
+  const shot = shots.find(
+    (entry) =>
+      entry.path === item.path ||
+      entry.displayPath === item.path ||
+      (entry.members ?? []).includes(item.path),
+  );
+  return shot ? toSelection(shot) : item;
+}
+
 function App() {
   const [ready, setReady] = useState(false);
   const [appLabel, setAppLabel] = useState("Amba");
@@ -127,14 +154,22 @@ function App() {
   const [currentFolder, setCurrentFolder] = useState("");
   const [addressValue, setAddressValue] = useState("");
   const [entries, setEntries] = useState<FolderEntry[]>([]);
+  const [shots, setShots] = useState<FolderEntry[]>([]);
+  const [shotCount, setShotCount] = useState(0);
+  const [histogram, setHistogram] = useState<Histogram | null>(null);
+  const [histogramError, setHistogramError] = useState<string | null>(null);
+  const [histogramLoading, setHistogramLoading] = useState(false);
   const [selection, setSelection] = useState<SelectionState>(emptySelection());
   const [showHidden, setShowHidden] = useState(false);
   const [status, setStatus] = useState("Starting…");
   const [statusKind, setStatusKind] = useState<"info" | "error">("info");
+  const [operations, setOperations] = useState<Record<string, string>>({
+    startup: "starting",
+  });
   const [paneSizes, setPaneSizes] = useState<PaneSizes>(DEFAULT_PANE_SIZES);
   const [metadata, setMetadata] = useState<FileMetadata | null>(null);
   const [geoPoints, setGeoPoints] = useState<GeoPoint[]>([]);
-  const [geoLoading, setGeoLoading] = useState(false);
+  const [geoEpoch, setGeoEpoch] = useState(0);
   const [thumbnails, setThumbnails] = useState<Record<string, ThumbnailResult>>({});
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
@@ -147,6 +182,7 @@ function App() {
   const [trashTargets, setTrashTargets] = useState<SelectionItem[] | null>(null);
   const [treeRefreshKey, setTreeRefreshKey] = useState(0);
   const folderRequest = useRef(0);
+  const folderGeoCache = useRef(new Map<string, GeoPoint[]>());
   const watchErrorRef = useRef<string | null>(null);
   const persistReady = useRef(false);
   const lastFolderRef = useRef<string | null>(null);
@@ -161,6 +197,22 @@ function App() {
   const transferRef = useRef<TransferState | null>(null);
   const thumbnailsRef = useRef(thumbnails);
   const selected = selectedItems(selection);
+  const setOperation = useCallback((id: string, message: string | null) => {
+    setOperations((current) => {
+      if (message == null) {
+        if (!(id in current)) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[id];
+        return next;
+      }
+      if (current[id] === message) {
+        return current;
+      }
+      return { ...current, [id]: message };
+    });
+  }, []);
   const selectedRef = useRef(selected);
   const currentFolderRef = useRef(currentFolder);
   const watchTimer = useRef<number | null>(null);
@@ -175,10 +227,7 @@ function App() {
     () => new Set(selected.map((item) => item.path)),
     [selected],
   );
-  const jpegEntries = useMemo(
-    () => entries.filter((entry) => entry.isJpeg),
-    [entries],
-  );
+  const jpegEntries = useMemo(() => shots.filter((entry) => entry.isJpeg), [shots]);
   const jpegScanKey = useMemo(
     () =>
       jpegEntries
@@ -227,15 +276,22 @@ function App() {
     async (path: string, keepSelection = true) => {
       const requestId = folderRequest.current + 1;
       folderRequest.current = requestId;
+      setOperation("folder", openingFolderStatus(path));
+      try {
       const opened = await openFolder(path, showHidden);
       if (requestId !== folderRequest.current) {
         return opened;
       }
+      const folderChanged = opened.path !== currentFolderRef.current;
       setCurrentFolder(opened.path);
       setAddressValue(opened.path);
       setEntries(opened.entries);
+      setShots(opened.shots ?? []);
+      setShotCount(opened.shotCount ?? 0);
       setMetadata(null);
-      setGeoPoints([]);
+      if (folderChanged) {
+        setGeoPoints([]);
+      }
       lastFolderRef.current = opened.path;
       setTreeRefreshKey((value) => value + 1);
       if (watchedPath.current !== opened.path) {
@@ -254,7 +310,8 @@ function App() {
       } else {
         setSelection((current) => {
           const remaining = selectedItems(current).filter((item) =>
-            opened.entries.some((entry) => entry.path === item.path),
+            opened.entries.some((entry) => entry.path === item.path) ||
+            (opened.shots ?? []).some((entry) => entry.path === item.path),
           );
           return remaining.length === 0
             ? emptySelection()
@@ -262,8 +319,13 @@ function App() {
         });
       }
       return opened;
+      } finally {
+        if (requestId === folderRequest.current) {
+          setOperation("folder", null);
+        }
+      }
     },
-    [showHidden],
+    [setOperation, showHidden],
   );
 
   const navigateTo = useCallback(
@@ -280,7 +342,7 @@ function App() {
           setStatus(watchErrorRef.current);
         } else {
           setStatusKind("info");
-          setStatus(folderStatus(opened.entries));
+          setStatus(folderStatus(opened.entries, opened.shotCount));
         }
         persistReady.current = true;
         await persistState();
@@ -301,6 +363,7 @@ function App() {
       if (!desktopAvailable()) {
         setStatusKind("error");
         setStatus("Desktop backend unavailable");
+        setOperation("startup", null);
         setReady(true);
         return;
       }
@@ -323,11 +386,13 @@ function App() {
         if (startup.lastFolderMissing) {
           setStatus("Last folder is unavailable; opened home folder");
         }
+        setOperation("startup", null);
         setReady(true);
       } catch (err: unknown) {
         if (!cancelled) {
           setStatusKind("error");
           setStatus(errorMessage(err));
+          setOperation("startup", null);
           setReady(true);
         }
       }
@@ -356,6 +421,7 @@ function App() {
     }
     let unlistenChanged: (() => void) | undefined;
     let unlistenWatchError: (() => void) | undefined;
+    let unlistenPositionSaved: (() => void) | undefined;
     void onFolderChanged(() => {
       if (watchTimer.current != null) {
         window.clearTimeout(watchTimer.current);
@@ -365,11 +431,13 @@ function App() {
         if (!folder) {
           return;
         }
+        folderGeoCache.current.clear();
+        setGeoEpoch((value) => value + 1);
         void refreshFolder(folder, true)
           .then(async (opened) => {
             if (selectedRef.current.length === 0) {
               setStatusKind("info");
-              setStatus(folderStatus(opened.entries));
+              setStatus(folderStatus(opened.entries, opened.shotCount));
               return;
             }
             for (const item of selectedRef.current) {
@@ -388,6 +456,25 @@ function App() {
     }).then((fn) => {
       unlistenChanged = fn;
     });
+    void onPositionSaved((message) => {
+      folderGeoCache.current.clear();
+      setGeoEpoch((value) => value + 1);
+      const folder = currentFolderRef.current;
+      if (!folder) {
+        return;
+      }
+      void refreshFolder(folder, true)
+        .then(() => {
+          setStatusKind("info");
+          setStatus(message || "Position saved");
+        })
+        .catch((err: unknown) => {
+          setStatusKind("error");
+          setStatus(errorMessage(err));
+        });
+    }).then((fn) => {
+      unlistenPositionSaved = fn;
+    });
     void onFolderWatchError((message) => {
       setStatusKind("error");
       setStatus(message || "Could not watch folder");
@@ -397,6 +484,7 @@ function App() {
     return () => {
       unlistenChanged?.();
       unlistenWatchError?.();
+      unlistenPositionSaved?.();
       if (watchTimer.current != null) {
         window.clearTimeout(watchTimer.current);
       }
@@ -423,50 +511,61 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
+    async function scanFolderGps() {
+      if (!currentFolder) {
+        return;
+      }
+      const cacheKey = `${currentFolder}\n${showHidden}\n${jpegScanKey}\n${geoEpoch}`;
+      const cached = folderGeoCache.current.get(cacheKey);
+      if (cached) {
+        setGeoPoints(cached);
+        setOperation("gps", null);
+        return;
+      }
+      setOperation("gps", gpsScanStatus(currentFolder));
+      try {
+        const points = await folderGeoPoints(currentFolder, showHidden);
+        if (!cancelled) {
+          folderGeoCache.current.set(cacheKey, points);
+          setGeoPoints(points);
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setStatusKind("error");
+          setStatus(errorMessage(err));
+        }
+      } finally {
+        if (!cancelled) {
+          setOperation("gps", null);
+        }
+      }
+    }
+    void scanFolderGps();
+    return () => {
+      cancelled = true;
+      setOperation("gps", null);
+    };
+  }, [currentFolder, geoEpoch, jpegScanKey, setOperation, showHidden]);
+
+  useEffect(() => {
+    let cancelled = false;
     async function loadSideData() {
       if (!currentFolder) {
         return;
       }
       setMetadata(null);
-      setGeoPoints([]);
-      setGeoLoading(true);
       try {
         if (selected.length > 1) {
-          const jpegPaths = selected.filter((item) => item.isJpeg);
-          const points: GeoPoint[] = [];
-          for (const item of jpegPaths) {
-            const next = await readMetadata(item.path);
-            if (next.latitude != null && next.longitude != null) {
-              points.push({
-                path: next.path,
-                name: next.name,
-                latitude: next.latitude,
-                longitude: next.longitude,
-              });
-            }
-          }
           if (!cancelled) {
-            setGeoPoints(points);
             setMetadata(null);
           }
           return;
         }
         if (primary && !primary.isDir) {
+          setOperation("metadata", readingMetadataStatus(primary.name));
           const next = await readMetadata(primary.path);
-          const folderPoints =
-            next.latitude != null && next.longitude != null
-              ? [
-                  {
-                    path: next.path,
-                    name: next.name,
-                    latitude: next.latitude,
-                    longitude: next.longitude,
-                  },
-                ]
-              : [];
           if (!cancelled) {
             setMetadata(next);
-            setGeoPoints(folderPoints);
             if (!folderView && next.width && next.height) {
               setStatusKind("info");
               setStatus(`${next.name}  ${next.width}×${next.height}`);
@@ -475,13 +574,10 @@ function App() {
           return;
         }
         if (folderView) {
+          setOperation("metadata", readingMetadataStatus(folderName(currentFolder)));
           const folderMeta = await readMetadata(currentFolder);
           if (!cancelled) {
             setMetadata(folderMeta);
-          }
-          const points = await folderGeoPoints(currentFolder, showHidden);
-          if (!cancelled) {
-            setGeoPoints(points);
           }
         }
       } catch (err: unknown) {
@@ -491,15 +587,16 @@ function App() {
         }
       } finally {
         if (!cancelled) {
-          setGeoLoading(false);
+          setOperation("metadata", null);
         }
       }
     }
     void loadSideData();
     return () => {
       cancelled = true;
+      setOperation("metadata", null);
     };
-  }, [currentFolder, folderView, jpegScanKey, primary, selected, showHidden]);
+  }, [currentFolder, folderView, primary, selected, setOperation, showHidden]);
 
   useEffect(() => {
     let cancelled = false;
@@ -507,10 +604,12 @@ function App() {
       if (!primary?.isJpeg || folderView) {
         setImageSrc(null);
         setImageError(null);
+        setOperation("image", null);
         return;
       }
       setImageSrc(null);
       setImageError(null);
+      setOperation("image", loadingImageStatus(primary.name));
       try {
         const src = await readImageUrl(primary.path);
         if (!cancelled) {
@@ -522,18 +621,63 @@ function App() {
           setImageSrc(null);
           setImageError(errorMessage(err));
         }
+      } finally {
+        if (!cancelled) {
+          setOperation("image", null);
+        }
       }
     }
     void loadImage();
     return () => {
       cancelled = true;
+      setOperation("image", null);
     };
-  }, [folderView, jpegScanKey, primary]);
+  }, [folderView, jpegScanKey, primary, setOperation]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadHistogram() {
+      if (selected.length !== 1 || !primary?.isJpeg) {
+        setHistogram(null);
+        setHistogramError(null);
+        setHistogramLoading(false);
+        setOperation("histogram", null);
+        return;
+      }
+      setHistogram(null);
+      setHistogramError(null);
+      setHistogramLoading(true);
+      setOperation("histogram", loadingHistogramStatus(primary.name));
+      try {
+        const next = await imageHistogram(primary.path);
+        if (!cancelled) {
+          setHistogram(next);
+          setHistogramError(null);
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setHistogram(null);
+          setHistogramError(errorMessage(err));
+        }
+      } finally {
+        if (!cancelled) {
+          setHistogramLoading(false);
+          setOperation("histogram", null);
+        }
+      }
+    }
+    void loadHistogram();
+    return () => {
+      cancelled = true;
+      setOperation("histogram", null);
+    };
+  }, [primary, selected.length, setOperation]);
 
   useEffect(() => {
     let cancelled = false;
     async function loadThumbs() {
       if (!folderView) {
+        setOperation("thumbnails", null);
         return;
       }
       const pending = jpegEntries.filter((entry) => {
@@ -543,6 +687,11 @@ function App() {
         }
         return thumb.path !== `${entry.path}:${entry.modifiedMs ?? ""}:${entry.size}`;
       });
+      if (pending.length === 0) {
+        setOperation("thumbnails", null);
+        return;
+      }
+      setOperation("thumbnails", "loading thumbnails");
       let index = 0;
       const batch: Record<string, ThumbnailResult> = {};
       let flushTimer: number | null = null;
@@ -593,12 +742,16 @@ function App() {
         window.clearTimeout(flushTimer);
       }
       flushBatch();
+      if (!cancelled) {
+        setOperation("thumbnails", null);
+      }
     }
     void loadThumbs();
     return () => {
       cancelled = true;
+      setOperation("thumbnails", null);
     };
-  }, [folderView, jpegEntries, jpegScanKey]);
+  }, [folderView, jpegEntries, jpegScanKey, setOperation]);
 
   const loadChildren = useCallback(
     (path: string) => listDir(path, showHidden),
@@ -613,6 +766,7 @@ function App() {
         entries,
         jpegEntries,
         metadata,
+        shotCount,
       }),
     );
   }
@@ -839,7 +993,9 @@ function App() {
       setStatus(result.partialFailure ?? result.message);
       const opened = await refreshFolder(currentFolder, true);
       if (wasPrimary) {
-        const renamed = opened.entries.find((entry) => entry.name === nextName);
+        const renamed =
+          opened.shots.find((entry) => entry.name === nextName) ??
+          opened.entries.find((entry) => entry.name === nextName);
         if (renamed) {
           setSelection(selectionFromItems([toSelection(renamed)], stayInFolder));
         }
@@ -908,6 +1064,15 @@ function App() {
         void runTrash();
       } else if (event.key === "F2") {
         void beginRename();
+      } else if (key === "p" && mod && event.shiftKey) {
+        event.preventDefault();
+        const paths = selected.filter((item) => item.isJpeg).map((item) => item.path);
+        if (paths.length > 0) {
+          void openPositionEditor(paths).catch((err: unknown) => {
+            setStatusKind("error");
+            setStatus(errorMessage(err));
+          });
+        }
       } else if (event.key === "Enter" && primary) {
         void openItem(primary);
       } else if (event.key === "Backspace" || (event.altKey && event.key === "ArrowUp")) {
@@ -939,7 +1104,9 @@ function App() {
   const selectedJpegIndex = primary
     ? jpegEntries.findIndex((entry) => entry.path === primary.path)
     : -1;
-  const selectedGeoCount = geoPoints.length;
+  const selectedGeoCount = selected.filter((item) =>
+    geoPoints.some((point) => point.path === item.path),
+  ).length;
   const treeProps = {
     rootPath: currentFolder,
     treeRoot,
@@ -960,17 +1127,30 @@ function App() {
           if (parent && parent !== currentFolder) {
             const opened = await refreshFolder(parent, true);
             ordered = opened.entries.map(toSelection);
+            applySelection(viewItemForTree(item, opened.shots ?? []), event, [
+              ...ordered,
+              ...(opened.shots ?? []).map(toSelection),
+            ], true);
+            return;
           }
         }
-        applySelection(item, event, ordered, true);
+        applySelection(viewItemForTree(item, shots), event, [
+          ...ordered,
+          ...shots.map(toSelection),
+        ], true);
       })();
     },
             onContextSelect: (item: SelectionItem, event: React.MouseEvent) => {
-      applySelection(item, { ctrlKey: false, metaKey: false, shiftKey: false }, entries.map(toSelection), true);
+      applySelection(
+        viewItemForTree(item, shots),
+        { ctrlKey: false, metaKey: false, shiftKey: false },
+        [...entries.map(toSelection), ...shots.map(toSelection)],
+        true,
+      );
       setMenu({ x: event.clientX, y: event.clientY });
     },
     onOpenFolder: (path: string) => void navigateTo(path),
-    onOpenItem: (item: SelectionItem) => void openItem(item),
+    onOpenItem: (item: SelectionItem) => void openItem(viewItemForTree(item, shots)),
             onLoadError: (message: string) => {
               setStatusKind("error");
               setStatus(message);
@@ -1070,7 +1250,7 @@ function App() {
           <div className="pane-body center-body">
             {folderView ? (
               <FolderGrid
-                entries={entries}
+                entries={jpegEntries}
                 selectedPaths={selectedPaths}
                 thumbnails={thumbnails}
                 onSelect={(entry, event) => {
@@ -1142,7 +1322,10 @@ function App() {
                 folderSummary={currentFolder}
                 selectedGeoCount={selectedGeoCount}
                 folderItemCount={entries.length}
-                folderJpegCount={jpegEntries.length}
+                folderJpegCount={shotCount}
+                histogram={histogram}
+                histogramError={histogramError}
+                histogramLoading={histogramLoading}
               />
             </div>
             <div className="pane-header">Map</div>
@@ -1160,15 +1343,18 @@ function App() {
                   }
                 }}
               />
-              {geoLoading ? (
-                <p className="placeholder">Scanning folder for GPS…</p>
-              ) : null}
             </div>
           </div>
         </aside>
       </div>
 
-      <StatusBar status={status} statusKind={statusKind} appLabel={appLabel} />
+      <StatusBar
+        status={
+          statusKind === "error" ? status : (operationsStatus(operations) ?? status)
+        }
+        statusKind={statusKind}
+        appLabel={appLabel}
+      />
 
       {menu ? (
         <ContextMenu
@@ -1203,6 +1389,18 @@ function App() {
           onTrash={() => {
             void runTrash();
             setMenu(null);
+          }}
+          canSetPosition={selected.some((item) => item.isJpeg)}
+          onSetPosition={() => {
+            const paths = selected.filter((item) => item.isJpeg).map((item) => item.path);
+            setMenu(null);
+            if (paths.length === 0) {
+              return;
+            }
+            void openPositionEditor(paths).catch((err: unknown) => {
+              setStatusKind("error");
+              setStatus(errorMessage(err));
+            });
           }}
         />
       ) : null}

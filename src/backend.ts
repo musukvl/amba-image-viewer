@@ -4,6 +4,7 @@ import type {
   FileOpResult,
   FolderEntry,
   GeoPoint,
+  Histogram,
   ThumbnailResult,
 } from "./types";
 
@@ -28,8 +29,10 @@ export type StartupState = {
 export type OpenFolderResult = {
   path: string;
   entries: FolderEntry[];
+  shots: FolderEntry[];
   itemCount: number;
   jpegCount: number;
+  shotCount: number;
 };
 
 export const DEFAULT_PANE_SIZES: PaneSizes = {
@@ -109,6 +112,10 @@ export async function readImageUrl(path: string): Promise<string> {
   return invoke<string>("read_image_url", { path });
 }
 
+export async function imageHistogram(path: string): Promise<Histogram> {
+  return invoke<Histogram>("image_histogram", { path });
+}
+
 export async function renamePath(path: string, newName: string): Promise<FileOpResult> {
   return invoke<FileOpResult>("rename_path", { path, newName });
 }
@@ -150,6 +157,16 @@ export async function previewConflicts(
 
 export async function pathExists(path: string): Promise<boolean> {
   return invoke<boolean>("path_exists", { path });
+}
+
+export async function openPositionEditor(paths: string[]): Promise<void> {
+  await invoke("open_position_editor", { paths });
+}
+
+export async function onPositionSaved(
+  handler: (message: string) => void,
+): Promise<() => void> {
+  return bridge().on("position-saved", (payload) => handler(String(payload ?? "")));
 }
 
 export async function onFolderChanged(

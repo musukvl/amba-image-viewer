@@ -21,6 +21,8 @@ type OsmMapProps = {
   points: GeoPoint[];
   selectedPath: string | null;
   onSelectPoint?: (path: string) => void;
+  onPick?: (latitude: number, longitude: number) => void;
+  picked?: { latitude: number; longitude: number } | null;
   onTileErrorChange?: (failed: boolean) => void;
 };
 
@@ -36,8 +38,11 @@ export function OsmMap({
   points,
   selectedPath,
   onSelectPoint,
+  onPick,
+  picked,
   onTileErrorChange,
 }: OsmMapProps) {
+  const pointerStart = useRef<{ x: number; y: number } | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ x: number; y: number; view: MapView } | null>(null);
   const fittedKeyRef = useRef<string>("");
@@ -123,6 +128,7 @@ export function OsmMap({
     }
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = { x: event.clientX, y: event.clientY, view };
+    pointerStart.current = { x: event.clientX, y: event.clientY };
   }
 
   function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
@@ -134,10 +140,24 @@ export function OsmMap({
   }
 
   function onPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const start = pointerStart.current;
     dragRef.current = null;
+    pointerStart.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    if (!onPick || !start) {
+      return;
+    }
+    const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+    if (moved > 4) {
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const worldX = origin.originX + (event.clientX - rect.left);
+    const worldY = origin.originY + (event.clientY - rect.top);
+    const next = worldToLonLat(worldX, worldY, zoom);
+    onPick(next.lat, next.lon);
   }
 
   return (
@@ -194,6 +214,19 @@ export function OsmMap({
         ))}
       </div>
 
+      {picked ? (
+        (() => {
+          const world = lonLatToWorld(picked.longitude, picked.latitude, zoom);
+          const left = world.x - origin.originX;
+          const top = world.y - origin.originY;
+          return (
+            <span
+              className="osm-map-marker selected osm-map-pick"
+              style={{ left, top }}
+            />
+          );
+        })()
+      ) : null}
       {points.map((point) => {
         const world = lonLatToWorld(point.longitude, point.latitude, zoom);
         const left = world.x - origin.originX;

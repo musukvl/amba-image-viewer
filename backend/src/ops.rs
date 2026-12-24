@@ -6,7 +6,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::folders::{find_sidecar, io_error_message, is_jpeg_path, names_equal};
+use crate::folders::{io_error_message, is_jpeg_path, names_equal};
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,7 +25,7 @@ pub struct FileOpResult {
 
 struct TransferUnit {
     primary: PathBuf,
-    sidecar: Option<PathBuf>,
+    extras: Vec<PathBuf>,
 }
 
 fn validate_name(name: &str) -> Result<&str, String> {
@@ -127,13 +127,48 @@ fn rename_on_disk(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 fn unit_for(path: &Path) -> TransferUnit {
-    TransferUnit {
-        primary: path.to_path_buf(),
-        sidecar: if is_jpeg_path(path) {
-            find_sidecar(path)
+    let members = crate::photoshot::shot_members_for_ops(path);
+    let primary = if crate::photoshot::is_rendering_path(path) {
+        path.to_path_buf()
+    } else if let Some(shot) = crate::photoshot::shot_for_path(path) {
+        if members.len() > 1 || shot.arw.is_some() {
+            shot.path
         } else {
-            None
-        },
+            path.to_path_buf()
+        }
+    } else {
+        path.to_path_buf()
+    };
+    let extras = members
+        .into_iter()
+        .filter(|member| !same_path(member, &primary))
+        .collect();
+    TransferUnit { primary, extras }
+}
+
+fn extra_dest_name(extra: &Path, old_primary: &Path, new_primary_name: &str) -> String {
+    let extra_name = extra
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    if is_jpeg_path(old_primary) && extra_name.to_ascii_lowercase().ends_with(".xmp") {
+        return sidecar_name_for(new_primary_name, extra, old_primary);
+    }
+    let old_stem = old_primary
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    let new_stem = Path::new(new_primary_name)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or(new_primary_name);
+    if extra_name.len() >= old_stem.len()
+        && (extra_name.starts_with(old_stem)
+            || (cfg!(windows) && extra_name.to_ascii_lowercase().starts_with(&old_stem.to_ascii_lowercase())))
+    {
+        format!("{new_stem}{}", &extra_name[old_stem.len()..])
+    } else {
+        extra_name.to_string()
     }
 }
 
@@ -215,16 +250,16 @@ pub fn keep_both_path(dest: &Path) -> PathBuf {
 fn keep_both_primary_name(
     dest_dir: &Path,
     primary_name: &str,
-    sidecar_name_for_primary: impl Fn(&str) -> Option<String>,
+    extra_names_for_primary: impl Fn(&str) -> Vec<String>,
 ) -> String {
     let is_dir = dest_dir.join(primary_name).is_dir();
     for index in 0..10_000 {
         let candidate_name = numbered_name_for(primary_name, index, is_dir);
         let primary_dest = dest_dir.join(&candidate_name);
-        let sidecar_busy = sidecar_name_for_primary(&candidate_name)
-            .map(|sidecar_name| dest_dir.join(sidecar_name).exists())
-            .unwrap_or(false);
-        if !primary_dest.exists() && !sidecar_busy {
+        let extra_busy = extra_names_for_primary(&candidate_name)
+            .into_iter()
+            .any(|extra_name| dest_dir.join(extra_name).exists());
+        if !primary_dest.exists() && !extra_busy {
             return candidate_name;
         }
     }
@@ -410,36 +445,32 @@ fn folder_into_itself(source: &Path, dest_dir: &Path) -> bool {
 pub fn rename_path(path: &Path, new_name: &str) -> Result<FileOpResult, String> {
     let new_name = validate_name(new_name)?;
     fs::metadata(path).map_err(|err| io_error_message(err, path))?;
-    let dest = path.with_file_name(new_name);
-    if dest.exists() && !same_file(path, &dest) {
+    let unit = unit_for(path);
+    let dest = unit.primary.with_file_name(new_name);
+    if dest.exists() && !same_file(&unit.primary, &dest) {
         return Err("Rename failed: name already exists".into());
     }
-    let sidecar = if is_jpeg_path(path) {
-        find_sidecar(path)
-    } else {
-        None
-    };
-    if let Some(sidecar) = sidecar.as_ref() {
-        let sidecar_dest = dest.with_file_name(sidecar_name_for(new_name, sidecar, path));
-        if sidecar_dest.exists() && !same_file(sidecar, &sidecar_dest) {
+    for extra in &unit.extras {
+        let extra_dest = dest.with_file_name(extra_dest_name(extra, &unit.primary, new_name));
+        if extra_dest.exists() && !same_file(extra, &extra_dest) {
             return Err("Rename failed: name already exists".into());
         }
     }
-    if stored_file_name(path).as_deref() != Some(new_name) {
-        rename_on_disk(path, &dest)?;
+    if stored_file_name(&unit.primary).as_deref() != Some(new_name) {
+        rename_on_disk(&unit.primary, &dest)?;
     }
-    if let Some(sidecar) = sidecar {
-        let sidecar_dest = dest.with_file_name(sidecar_name_for(new_name, &sidecar, path));
-        let wanted_sidecar = sidecar_dest
+    for extra in unit.extras {
+        let extra_dest = dest.with_file_name(extra_dest_name(&extra, &unit.primary, new_name));
+        let wanted = extra_dest
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("");
-        if stored_file_name(&sidecar).as_deref() != Some(wanted_sidecar) {
-            if let Err(err) = rename_on_disk(&sidecar, &sidecar_dest) {
+        if stored_file_name(&extra).as_deref() != Some(wanted) {
+            if let Err(err) = rename_on_disk(&extra, &extra_dest) {
                 return Ok(FileOpResult {
                     message: format!("Renamed to {new_name}"),
                     partial_failure: Some(format!(
-                        "Partial failure: JPEG renamed, but sidecar failed: {err}"
+                        "Partial failure: photoshot renamed, but a paired file failed: {err}"
                     )),
                 });
             }
@@ -461,31 +492,43 @@ fn independent_sources(sources: &[String]) -> Vec<String> {
         .map(|source| crate::folders::decode_ui_path(source))
         .collect();
     let selected: HashSet<PathBuf> = paths.iter().map(|path| canonical_key(path)).collect();
-    let mut covered_sidecars = HashSet::new();
-    for path in &paths {
-        if is_jpeg_path(path) {
-            if let Some(sidecar) = find_sidecar(path) {
-                covered_sidecars.insert(canonical_key(&sidecar));
-            }
-        }
-    }
     let selected_dirs: Vec<PathBuf> = paths
         .iter()
         .filter(|path| path.is_dir())
         .map(|path| canonical_key(path))
         .collect();
+    let mut covered_extras = HashSet::new();
+    for path in &paths {
+        for extra in unit_for(path).extras {
+            covered_extras.insert(canonical_key(&extra));
+        }
+    }
 
+    let mut seen_primaries = HashSet::new();
     sources
         .iter()
         .filter(|source| {
             let path = crate::folders::decode_ui_path(source);
             let key = canonical_key(&path);
-            if covered_sidecars.contains(&key) {
-                return false;
-            }
-            !selected_dirs
+            if selected_dirs
                 .iter()
                 .any(|dir| key != *dir && key.starts_with(dir) && selected.contains(dir))
+            {
+                return false;
+            }
+            if covered_extras.contains(&key)
+                && paths.iter().any(|other| {
+                    !same_path(other, &path)
+                        && unit_for(other)
+                            .extras
+                            .iter()
+                            .any(|extra| canonical_key(extra) == key)
+                })
+            {
+                return false;
+            }
+            let primary = canonical_key(&unit_for(&path).primary);
+            seen_primaries.insert(primary)
         })
         .cloned()
         .collect()
@@ -517,22 +560,23 @@ fn transfer_paths(
             .and_then(|value| value.to_str())
             .ok_or_else(|| "Path not found".to_string())?
             .to_string();
-        let sidecar_namer = |candidate: &str| {
-            unit.sidecar.as_ref().map(|sidecar| {
-                sidecar_name_for(candidate, sidecar, &unit.primary)
-            })
+        let extra_namer = |candidate: &str| {
+            unit.extras
+                .iter()
+                .map(|extra| extra_dest_name(extra, &unit.primary, candidate))
+                .collect::<Vec<_>>()
         };
 
         let mut dest_name = primary_name.clone();
         let primary_dest = dest_dir.join(&dest_name);
-        let sidecar_dest_conflict = sidecar_namer(&dest_name)
-            .map(|name| dest_dir.join(name).exists())
-            .unwrap_or(false);
+        let extra_dest_conflict = extra_namer(&dest_name)
+            .into_iter()
+            .any(|name| dest_dir.join(name).exists());
         let copying_onto_self =
             !move_items && same_path(&unit.primary, &primary_dest);
         let conflict_exists = copying_onto_self
             || (primary_dest.exists() && !same_path(&unit.primary, &primary_dest))
-            || sidecar_dest_conflict;
+            || extra_dest_conflict;
 
         if move_items && same_path(unit.primary.parent().unwrap_or(Path::new("")), &dest_dir) {
             skipped += 1;
@@ -551,14 +595,14 @@ fn transfer_paths(
                     continue;
                 }
                 ConflictChoice::KeepBoth => {
-                    dest_name = if unit.sidecar.is_none() {
+                    dest_name = if unit.extras.is_empty() {
                         keep_both_path(&primary_dest)
                             .file_name()
                             .and_then(|value| value.to_str())
                             .unwrap_or(&primary_name)
                             .to_string()
                     } else {
-                        keep_both_primary_name(&dest_dir, &primary_name, &sidecar_namer)
+                        keep_both_primary_name(&dest_dir, &primary_name, &extra_namer)
                     };
                 }
                 ConflictChoice::Replace => {
@@ -577,10 +621,10 @@ fn transfer_paths(
         }
 
         let final_primary = dest_dir.join(&dest_name);
-        let previous_sidecar = if replacing {
-            find_sidecar(&final_primary)
+        let previous_extras = if replacing {
+            unit_for(&final_primary).extras
         } else {
-            None
+            Vec::new()
         };
         if replacing {
             replace_path(&unit.primary, &final_primary, move_items)?;
@@ -591,29 +635,32 @@ fn transfer_paths(
         }
         count += 1;
 
-        if let Some(sidecar) = unit.sidecar.as_ref() {
-            let sidecar_dest =
-                dest_dir.join(sidecar_name_for(&dest_name, sidecar, &unit.primary));
-            let sidecar_result = if replacing {
-                replace_path(sidecar, &sidecar_dest, move_items)
+        let mut new_extra_dests = Vec::new();
+        for extra in &unit.extras {
+            let extra_dest = dest_dir.join(extra_dest_name(extra, &unit.primary, &dest_name));
+            new_extra_dests.push(extra_dest.clone());
+            let extra_result = if replacing {
+                replace_path(extra, &extra_dest, move_items)
             } else if move_items {
-                move_one(sidecar, &sidecar_dest)
+                move_one(extra, &extra_dest)
             } else {
-                copy_one(sidecar, &sidecar_dest)
+                copy_one(extra, &extra_dest)
             };
-            if let Err(err) = sidecar_result {
+            if let Err(err) = extra_result {
                 let action = if move_items { "moved" } else { "copied" };
                 partial = Some(format!(
-                    "Partial failure: JPEG {action}, but sidecar failed: {err}"
+                    "Partial failure: photoshot {action}, but a paired file failed: {err}"
                 ));
             }
-            if let Some(old_sidecar) = previous_sidecar {
-                if !same_path(&old_sidecar, &sidecar_dest) && old_sidecar.exists() {
-                    let _ = trash_existing(&old_sidecar);
+        }
+        if replacing {
+            for old_extra in previous_extras {
+                if !new_extra_dests.iter().any(|dest| same_path(&old_extra, dest))
+                    && old_extra.exists()
+                {
+                    let _ = trash_existing(&old_extra);
                 }
             }
-        } else if let Some(old_sidecar) = previous_sidecar {
-            trash_existing(&old_sidecar)?;
         }
     }
 
@@ -636,9 +683,9 @@ fn dest_conflict_for_unit(unit: &TransferUnit, dest_dir: &Path) -> bool {
     if primary_dest.exists() && !same_path(&unit.primary, &primary_dest) {
         return true;
     }
-    if let Some(sidecar) = unit.sidecar.as_ref() {
-        let sidecar_dest = dest_dir.join(sidecar_name_for(primary_name, sidecar, &unit.primary));
-        if sidecar_dest.exists() && !same_path(sidecar, &sidecar_dest) {
+    for extra in &unit.extras {
+        let extra_dest = dest_dir.join(extra_dest_name(extra, &unit.primary, primary_name));
+        if extra_dest.exists() && !same_path(extra, &extra_dest) {
             return true;
         }
     }
@@ -702,12 +749,12 @@ pub fn trash_paths(paths: &[String]) -> Result<FileOpResult, String> {
             Ok(()) => count += 1,
             Err(err) => return Err(format!("Could not move to Trash: {err}")),
         }
-        if let Some(sidecar) = unit.sidecar {
-            match trash::delete(&sidecar) {
+        for extra in unit.extras {
+            match trash::delete(&extra) {
                 Ok(()) => {}
                 Err(err) => {
                     partial = Some(format!(
-                        "Partial failure: JPEG trashed, but sidecar failed: {err}"
+                        "Partial failure: photoshot trashed, but a paired file failed: {err}"
                     ));
                 }
             }
@@ -1120,5 +1167,69 @@ mod tests {
         trash_paths(&[dir.join("photo.jpg").to_string_lossy().into_owned()]).unwrap();
         assert!(!dir.join("photo.jpg").exists());
         assert!(!dir.join("photo.jpg.xmp").exists());
+    }
+
+    #[test]
+    fn copy_photoshot_keeps_arw_jpeg_and_sidecar_together() {
+        let src = temp_dir("copy-shot-src");
+        let dest = temp_dir("copy-shot-dest");
+        fs::write(src.join("AAAA.arw"), b"arw-bytes").unwrap();
+        fs::write(src.join("AAAA.jpg"), b"jpeg-bytes").unwrap();
+        fs::write(src.join("AAAA.xmp"), b"<x:xmpmeta></x:xmpmeta>").unwrap();
+        copy_paths(
+            &[src.join("AAAA.arw").to_string_lossy().into_owned()],
+            &dest,
+            ConflictChoice::KeepBoth,
+        )
+        .unwrap();
+        assert_eq!(fs::read(dest.join("AAAA.arw")).unwrap(), b"arw-bytes");
+        assert_eq!(fs::read(dest.join("AAAA.jpg")).unwrap(), b"jpeg-bytes");
+        assert!(dest.join("AAAA.xmp").is_file());
+    }
+
+    #[test]
+    fn rename_photoshot_renames_paired_members() {
+        let dir = temp_dir("rename-shot");
+        fs::write(dir.join("AAAA.arw"), b"arw").unwrap();
+        fs::write(dir.join("AAAA.arw.jpg"), b"jpeg").unwrap();
+        fs::write(dir.join("AAAA.xmp"), b"<x/>").unwrap();
+        rename_path(&dir.join("AAAA.arw"), "BBBB.arw").unwrap();
+        assert!(dir.join("BBBB.arw").is_file());
+        assert!(dir.join("BBBB.arw.jpg").is_file());
+        assert!(dir.join("BBBB.xmp").is_file());
+        assert!(!dir.join("AAAA.arw").exists());
+    }
+
+    #[test]
+    fn move_photoshot_keeps_arw_jpeg_and_sidecar_together() {
+        let src = temp_dir("move-shot-src");
+        let dest = temp_dir("move-shot-dest");
+        fs::write(src.join("AAAA.arw"), b"arw-bytes").unwrap();
+        fs::write(src.join("AAAA.jpg"), b"jpeg-bytes").unwrap();
+        fs::write(src.join("AAAA.xmp"), b"<x:xmpmeta></x:xmpmeta>").unwrap();
+        move_paths(
+            &[src.join("AAAA.arw").to_string_lossy().into_owned()],
+            &dest,
+            ConflictChoice::KeepBoth,
+        )
+        .unwrap();
+        assert!(!src.join("AAAA.arw").exists());
+        assert!(!src.join("AAAA.jpg").exists());
+        assert!(!src.join("AAAA.xmp").exists());
+        assert_eq!(fs::read(dest.join("AAAA.arw")).unwrap(), b"arw-bytes");
+        assert_eq!(fs::read(dest.join("AAAA.jpg")).unwrap(), b"jpeg-bytes");
+        assert!(dest.join("AAAA.xmp").is_file());
+    }
+
+    #[test]
+    fn trash_photoshot_removes_arw_jpeg_and_sidecar() {
+        let dir = temp_dir("trash-shot");
+        fs::write(dir.join("AAAA.arw"), b"arw-bytes").unwrap();
+        fs::write(dir.join("AAAA.jpg"), b"jpeg-bytes").unwrap();
+        fs::write(dir.join("AAAA.xmp"), b"<x:xmpmeta></x:xmpmeta>").unwrap();
+        trash_paths(&[dir.join("AAAA.arw").to_string_lossy().into_owned()]).unwrap();
+        assert!(!dir.join("AAAA.arw").exists());
+        assert!(!dir.join("AAAA.jpg").exists());
+        assert!(!dir.join("AAAA.xmp").exists());
     }
 }

@@ -1,7 +1,10 @@
 mod folders;
+mod gps_write;
+mod histogram;
 mod metadata;
 mod network;
 mod ops;
+mod photoshot;
 mod state;
 mod thumbnails;
 mod watch;
@@ -176,6 +179,26 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
             let image_path =
                 thumbnails::read_image_path(arg_path(args, "path")?.as_path())?;
             Ok(Value::String(image_path))
+        }
+        "image_histogram" => {
+            let histogram = histogram::image_histogram(arg_path(args, "path")?.as_path())?;
+            Ok(serde_json::to_value(histogram).unwrap())
+        }
+        "set_photo_positions" => {
+            let latitude = args
+                .get("latitude")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| "Missing argument: latitude".to_string())?;
+            let longitude = args
+                .get("longitude")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| "Missing argument: longitude".to_string())?;
+            let message = gps_write::set_photo_positions(
+                &arg_strings(args, "paths")?,
+                latitude,
+                longitude,
+            )?;
+            Ok(Value::String(message))
         }
         "rename_path" => {
             let result: FileOpResult = ops::rename_path(

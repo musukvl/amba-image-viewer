@@ -183,12 +183,19 @@ pub fn list_smb_server(raw: &str) -> Result<OpenFolderResult, String> {
             created_ms: None,
             path: smb_url(&host, Some(&share), &[]),
             name: share,
+            is_arw: false,
+            is_photoshot: false,
+            is_rendering: false,
+            display_path: None,
+            members: Vec::new(),
         })
         .collect::<Vec<_>>();
     Ok(OpenFolderResult {
         path: smb_url(&host, None, &[]),
         item_count: entries.len(),
         jpeg_count: 0,
+        shot_count: 0,
+        shots: Vec::new(),
         entries,
     })
 }
@@ -672,13 +679,11 @@ pub fn open_network_folder(raw: &str, show_hidden: bool) -> Result<Option<OpenFo
     let local = resolve_local_path(raw)?;
     let canonical = folders::canonical_directory(&local)?;
     let entries = folders::list_directory(&canonical, show_hidden)?;
-    let jpeg_count = entries.iter().filter(|entry| entry.is_jpeg).count();
-    Ok(Some(OpenFolderResult {
-        path: folders::ui_path(&canonical),
-        item_count: entries.len(),
-        jpeg_count,
+    Ok(Some(folders::folder_result(
+        folders::ui_path(&canonical),
+        &canonical,
         entries,
-    }))
+    )))
 }
 
 pub fn list_network_folder(raw: &str, show_hidden: bool) -> Result<Option<Vec<FolderEntry>>, String> {

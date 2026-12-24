@@ -1,6 +1,7 @@
 import { Children, type ReactNode } from "react";
 import { formatBytes, formatTime } from "../format";
-import type { FileMetadata } from "../types";
+import type { FileMetadata, Histogram } from "../types";
+import { HistogramView } from "./HistogramView";
 
 type MetadataPanelProps = {
   metadata: FileMetadata | null;
@@ -9,6 +10,9 @@ type MetadataPanelProps = {
   selectedGeoCount?: number;
   folderItemCount?: number;
   folderJpegCount?: number;
+  histogram?: Histogram | null;
+  histogramError?: string | null;
+  histogramLoading?: boolean;
 };
 
 function Row({
@@ -60,6 +64,9 @@ export function MetadataPanel({
   selectedGeoCount,
   folderItemCount,
   folderJpegCount,
+  histogram,
+  histogramError,
+  histogramLoading,
 }: MetadataPanelProps) {
   if (selectionCount > 1) {
     return (
@@ -109,7 +116,7 @@ export function MetadataPanel({
               value={folderItemCount != null ? String(folderItemCount) : null}
             />
             <Row
-              label="JPEGs"
+              label="Photoshots"
               value={folderJpegCount != null ? String(folderJpegCount) : null}
             />
           </>
@@ -150,6 +157,15 @@ export function MetadataPanel({
         ) : null}
         {metadata.xmpError ? <Row label="XMP" value={metadata.xmpError} /> : null}
       </Section>
+      {metadata.isJpeg && selectionCount === 1 ? (
+        <Section>
+          <HistogramView
+            histogram={histogram ?? null}
+            error={histogramError ?? null}
+            loading={Boolean(histogramLoading)}
+          />
+        </Section>
+      ) : null}
       {metadata.isJpeg ? (
         <>
           <Section>

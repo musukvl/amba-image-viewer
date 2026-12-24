@@ -38,6 +38,9 @@ function appIcon(): Electron.NativeImage | undefined {
   return icon.isEmpty() ? undefined : icon;
 }
 
+let mainWindow: BrowserWindow | null = null;
+let positionWindow: BrowserWindow | null = null;
+
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
     title: "Amba",
@@ -89,6 +92,58 @@ app.whenReady().then(() => {
       const resolved = String(await backend.invoke("read_image_path", { path: filePath }));
       return allowMediaPath(resolved);
     }
+    if (cmd === "open_position_editor") {
+      const paths = Array.isArray(args.paths) ? args.paths.map(String) : [];
+      if (positionWindow && !positionWindow.isDestroyed()) {
+        positionWindow.focus();
+        return null;
+      }
+      positionWindow = new BrowserWindow({
+        title: "Set position",
+        width: 900,
+        height: 680,
+        minWidth: 640,
+        minHeight: 420,
+        backgroundColor: "#1b1b1b",
+        autoHideMenuBar: true,
+        parent: mainWindow ?? undefined,
+        icon: appIcon(),
+        webPreferences: {
+          preload: path.join(here, "preload.js"),
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: false,
+          webgl: true,
+        },
+      });
+      const query = `editor=position&paths=${encodeURIComponent(JSON.stringify(paths))}`;
+      const devServer = process.env.VITE_DEV_SERVER_URL;
+      if (devServer) {
+        void positionWindow.loadURL(`${devServer}?${query}`);
+      } else {
+        void positionWindow.loadFile(path.join(here, "../dist/index.html"), {
+          query: {
+            editor: "position",
+            paths: JSON.stringify(paths),
+          },
+        });
+      }
+      positionWindow.on("closed", () => {
+        positionWindow = null;
+      });
+      return null;
+    }
+    if (cmd === "position_editor_done") {
+      const saved = Boolean(args.saved);
+      const message = typeof args.message === "string" ? args.message : "";
+      if (saved) {
+        broadcast("position-saved", message);
+      }
+      if (positionWindow && !positionWindow.isDestroyed()) {
+        positionWindow.close();
+      }
+      return null;
+    }
     if (cmd === "gpu_status") {
       return {
         hardwareAcceleration: !app.commandLine.hasSwitch("disable-gpu"),
@@ -101,6 +156,7 @@ app.whenReady().then(() => {
 
   Menu.setApplicationMenu(null);
   const window = createWindow();
+  mainWindow = window;
   window.webContents.once("did-finish-load", () => {
     console.log("Amba GPU status", app.getGPUFeatureStatus());
     console.log(

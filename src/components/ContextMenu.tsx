@@ -7,6 +7,8 @@ type ContextMenuProps = {
   onRename: () => void;
   onNewFolder: () => void;
   onTrash: () => void;
+  onSetPosition?: () => void;
+  canSetPosition?: boolean;
 };
 
 export function ContextMenu({
@@ -18,6 +20,8 @@ export function ContextMenu({
   onRename,
   onNewFolder,
   onTrash,
+  onSetPosition,
+  canSetPosition = false,
 }: ContextMenuProps) {
   return (
     <div className="context-menu" style={{ left: x, top: y }}>
@@ -38,6 +42,9 @@ export function ContextMenu({
       </button>
       <button type="button" onClick={onTrash}>
         Move to Trash
+      </button>
+      <button type="button" onClick={onSetPosition} disabled={!canSetPosition}>
+        Set position
       </button>
     </div>
   );

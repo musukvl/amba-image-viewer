@@ -18,6 +18,9 @@ function fileType(metadata: FileMetadata | null, path: string): string {
   if (name.endsWith(".xmp")) {
     return "XMP sidecar";
   }
+  if (name.endsWith(".arw")) {
+    return "ARW image";
+  }
   return "File";
 }
 

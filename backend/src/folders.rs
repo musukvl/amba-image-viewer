@@ -19,6 +19,16 @@ pub struct FolderEntry {
     pub size: u64,
     pub modified_ms: Option<i64>,
     pub created_ms: Option<i64>,
+    #[serde(default)]
+    pub is_arw: bool,
+    #[serde(default)]
+    pub is_photoshot: bool,
+    #[serde(default)]
+    pub is_rendering: bool,
+    #[serde(default)]
+    pub display_path: Option<String>,
+    #[serde(default)]
+    pub members: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -26,8 +36,10 @@ pub struct FolderEntry {
 pub struct OpenFolderResult {
     pub path: String,
     pub entries: Vec<FolderEntry>,
+    pub shots: Vec<FolderEntry>,
     pub item_count: usize,
     pub jpeg_count: usize,
+    pub shot_count: usize,
 }
 
 pub fn io_error_message(err: io::Error, path: &Path) -> String {
@@ -284,7 +296,12 @@ fn entry_from_path(path: &Path) -> Result<FolderEntry, String> {
         modified_ms: system_time_ms(metadata.modified()),
         created_ms: system_time_ms(metadata.created()),
         path: ui_path(&simplify_path(path.to_path_buf())),
-        name,
+        name: name.clone(),
+        is_arw: !is_dir && crate::photoshot::is_arw_name(&name),
+        is_photoshot: false,
+        is_rendering: false,
+        display_path: None,
+        members: Vec::new(),
     })
 }
 
@@ -350,13 +367,21 @@ pub fn open_folder_path(raw_path: &str, show_hidden: bool) -> Result<OpenFolderR
     };
     let canonical = canonical_directory(&expanded)?;
     let entries = list_directory(&canonical, show_hidden)?;
-    let jpeg_count = entries.iter().filter(|entry| entry.is_jpeg).count();
-    Ok(OpenFolderResult {
-        path: ui_path(&canonical),
+    Ok(folder_result(ui_path(&canonical), &canonical, entries))
+}
+
+pub fn folder_result(path: String, local: &Path, entries: Vec<FolderEntry>) -> OpenFolderResult {
+    let shots = crate::photoshot::folder_view_items(local, &entries);
+    let jpeg_count = shots.len();
+    let shot_count = crate::photoshot::shot_count(&shots);
+    OpenFolderResult {
+        path,
         item_count: entries.len(),
         jpeg_count,
+        shot_count,
+        shots,
         entries,
-    })
+    }
 }
 
 /// Prefer `name.jpg.xmp` over `name.xmp`. Matching follows platform case rules and
@@ -407,6 +432,11 @@ mod tests {
             size: if is_dir { 0 } else { 1 },
             modified_ms: None,
             created_ms: None,
+            is_arw: !is_dir && crate::photoshot::is_arw_name(name),
+            is_photoshot: false,
+            is_rendering: false,
+            display_path: None,
+            members: Vec::new(),
         }
     }
 

@@ -7,6 +7,18 @@ export type FolderEntry = {
   size: number;
   modifiedMs: number | null;
   createdMs: number | null;
+  isArw?: boolean;
+  isPhotoshot?: boolean;
+  isRendering?: boolean;
+  displayPath?: string | null;
+  members?: string[];
+};
+
+export type Histogram = {
+  red: number[];
+  green: number[];
+  blue: number[];
+  luminance: number[];
 };
 
 export type SelectionItem = {
