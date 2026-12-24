@@ -39,6 +39,10 @@ import { JpegViewer } from "./components/JpegViewer";
 import { MapPanel } from "./components/MapPanel";
 import { MetadataPanel } from "./components/MetadataPanel";
 import { AMBA_DRAG_TYPE, parentPath } from "./format";
+import {
+  actionableSelection as actionableSelectionItems,
+  nextSelection,
+} from "./selection";
 import type {
   ConflictChoice,
   FileMetadata,
@@ -617,35 +621,21 @@ function App() {
     ordered: SelectionItem[],
     stayInFolder = false,
   ) {
-    const additive = event.ctrlKey || event.metaKey;
-    if (event.shiftKey && lastClickedPath.current) {
-      const start = ordered.findIndex((entry) => entry.path === lastClickedPath.current);
-      const end = ordered.findIndex((entry) => entry.path === item.path);
-      if (start >= 0 && end >= 0) {
-        const [from, to] = start < end ? [start, end] : [end, start];
-        const range = ordered.slice(from, to + 1);
-        setSelected(range);
-        setCenterMode(stayInFolder || range.length !== 1 ? "folder" : "auto");
-        updateStatusForSelection(range);
-        return;
-      }
-    }
-    lastClickedPath.current = item.path;
-    if (additive) {
-      setSelected((current) => {
-        const exists = current.some((entry) => entry.path === item.path);
-        const next = exists
-          ? current.filter((entry) => entry.path !== item.path)
-          : [...current, item];
-        setCenterMode(next.length === 1 && next[0].isJpeg && !stayInFolder ? "auto" : "folder");
-        updateStatusForSelection(next);
-        return next;
-      });
-      return;
-    }
-    setSelected([item]);
-    setCenterMode(stayInFolder ? "folder" : "auto");
-    updateStatusForSelection([item]);
+    const next = nextSelection({
+      item,
+      current: selected,
+      ordered,
+      modifiers: event,
+      lastClickedPath: lastClickedPath.current,
+    });
+    lastClickedPath.current = next.lastClickedPath;
+    setSelected(next.selected);
+    setCenterMode(
+      stayInFolder || next.selected.length !== 1 || !next.selected[0]?.isJpeg
+        ? "folder"
+        : "auto",
+    );
+    updateStatusForSelection(next.selected);
   }
 
   async function openItem(item: SelectionItem) {
@@ -794,7 +784,7 @@ function App() {
   }
 
   function actionableSelection(items: SelectionItem[] = selected): SelectionItem[] {
-    return items.filter((item) => item.path !== currentFolder);
+    return actionableSelectionItems(items, currentFolder);
   }
 
   function runTrash() {

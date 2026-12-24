@@ -967,4 +967,13 @@ mod tests {
         assert!(!src.join("photo.jpg").exists());
         assert!(!src.join("photo.jpg.xmp").exists());
     }
+
+    #[test]
+    fn trash_jpeg_also_trashes_paired_sidecar() {
+        let dir = temp_dir("trash-sidecar");
+        write_pair(&dir, "photo.jpg", "photo.jpg.xmp", b"jpeg-trash", b"xmp-trash");
+        trash_paths(&[dir.join("photo.jpg").to_string_lossy().into_owned()]).unwrap();
+        assert!(!dir.join("photo.jpg").exists());
+        assert!(!dir.join("photo.jpg.xmp").exists());
+    }
 }

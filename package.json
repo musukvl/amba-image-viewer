@@ -11,6 +11,8 @@
     "start": "electron . --no-sandbox",
     "backend": "cargo build --manifest-path backend/Cargo.toml",
     "backend:test": "cargo test --manifest-path backend/Cargo.toml",
+    "test": "vitest run",
+    "smoke": "node scripts/smoke-release.mjs",
     "perf": "node scripts/perf-backend.mjs"
   },
   "dependencies": {
@@ -25,6 +27,7 @@
     "@vitejs/plugin-react": "^6.0.2",
     "electron": "^39.2.7",
     "typescript": "~6.0.3",
-    "vite": "^8.0.16"
+    "vite": "^8.0.16",
+    "vitest": "^5.1.2"
   }
 }

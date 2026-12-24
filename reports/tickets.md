@@ -35,6 +35,7 @@ Amba now runs as an Electron app. Earlier P0 file-loss, viewer, and watcher defe
 | [#70](https://github.com/musukvl/amba-image-viewer/issues/70) | Skip full JPEG reads when a fresh generated thumbnail exists | Done |
 | [#72](https://github.com/musukvl/amba-image-viewer/issues/72) | Serve viewer images and thumbnails without base64 data URLs | Done |
 | [#73](https://github.com/musukvl/amba-image-viewer/issues/73) | Batch thumbnail state updates and virtualize large grids | Done |
+| [#61](https://github.com/musukvl/amba-image-viewer/issues/61) | Add regression tests for destructive actions and a release smoke test | Done |
 | [#79](https://github.com/musukvl/amba-image-viewer/issues/79) | Improve viewer resizing, HiDPI sharpness and oversized images | Done |
 | [#88](https://github.com/musukvl/amba-image-viewer/issues/88) | Automatically fit the open photo when the viewer is resized | Done |
 | [#89](https://github.com/musukvl/amba-image-viewer/issues/89) | Migrate the desktop shell from Tauri to Electron | Done on this Ubuntu machine |
@@ -44,11 +45,11 @@ Amba now runs as an Electron app. Earlier P0 file-loss, viewer, and watcher defe
 | Issue | Ticket | Status |
 | --- | --- | --- |
 | [#54](https://github.com/musukvl/amba-image-viewer/issues/54) | Populate the OS thumbnail cache and generate thumbnails through OS APIs | Reads OS thumbnails: Electron `nativeImage.createThumbnailFromPath` on macOS/Windows, freedesktop cache on Ubuntu. Does not yet write the shared OS cache. |
+
 ## Still open
 
 | Issue | Ticket |
 | --- | --- |
-| [#61](https://github.com/musukvl/amba-image-viewer/issues/61) | Add regression tests for destructive actions and a release smoke test |
 | [#67](https://github.com/musukvl/amba-image-viewer/issues/67) | Normalize Windows paths and show all drives in the tree |
 | [#74](https://github.com/musukvl/amba-image-viewer/issues/74) | Split App.tsx around an explicit selection model |
 | [#85](https://github.com/musukvl/amba-image-viewer/issues/85) | Support case-only renames on Windows and macOS |

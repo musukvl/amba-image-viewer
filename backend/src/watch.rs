@@ -79,3 +79,52 @@ pub fn stop_watch(state: &WatchState) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        sync::atomic::{AtomicUsize, Ordering},
+        thread,
+        time::Duration,
+    };
+
+    #[test]
+    fn reading_a_watched_folder_does_not_emit_folder_changed() {
+        let dir = std::env::temp_dir().join("amba-watch-self-read");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let jpeg = dir.join("photo.jpg");
+        fs::write(&jpeg, b"jpeg-bytes").unwrap();
+
+        let changes = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&changes);
+        let state = WatchState::default();
+        watch_folder(
+            Arc::new(move |event, _| {
+                if event == "folder-changed" {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+            }),
+            &state,
+            dir.clone(),
+        )
+        .unwrap();
+
+        thread::sleep(Duration::from_millis(200));
+        changes.store(0, Ordering::SeqCst);
+        let _ = fs::read(&jpeg).unwrap();
+        let _ = fs::read_dir(&dir).unwrap().count();
+        thread::sleep(Duration::from_millis(400));
+        assert_eq!(changes.load(Ordering::SeqCst), 0);
+
+        fs::write(dir.join("photo2.jpg"), b"new-bytes").unwrap();
+        let started = std::time::Instant::now();
+        while changes.load(Ordering::SeqCst) == 0 && started.elapsed() < Duration::from_secs(3) {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(changes.load(Ordering::SeqCst) > 0);
+        stop_watch(&state).unwrap();
+    }
+}
