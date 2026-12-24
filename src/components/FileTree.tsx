@@ -13,6 +13,7 @@ type FileTreeProps = {
   onDropOnFolder?: (sourcePath: string, destFolder: string, copy: boolean) => void;
   onLoadError?: (message: string) => void;
   treeRoot?: string;
+  roots?: string[];
   currentFolder?: string;
   refreshKey?: number;
 };
@@ -34,8 +35,16 @@ function stripTrailingSeparators(path: string): string {
   return stripped || path;
 }
 
+function normalizeComparable(path: string): string {
+  const stripped = stripTrailingSeparators(path);
+  if (/^[A-Za-z]:/.test(stripped)) {
+    return stripped.replace(/\//g, "\\").toLowerCase();
+  }
+  return stripped;
+}
+
 function pathsEqual(left: string, right: string): boolean {
-  return stripTrailingSeparators(left) === stripTrailingSeparators(right);
+  return normalizeComparable(left) === normalizeComparable(right);
 }
 
 function displayName(path: string): string {
@@ -70,16 +79,16 @@ function parentPath(path: string): string | null {
 }
 
 function isUnderOrEqual(root: string, path: string): boolean {
-  const normalizedRoot = stripTrailingSeparators(root);
-  const normalizedPath = stripTrailingSeparators(path);
-  if (pathsEqual(normalizedRoot, normalizedPath)) {
+  const normalizedRoot = normalizeComparable(root);
+  const normalizedPath = normalizeComparable(path);
+  if (normalizedRoot === normalizedPath) {
     return true;
   }
   if (normalizedRoot === "/") {
     return normalizedPath.startsWith("/");
   }
-  if (/^[A-Za-z]:$/.test(normalizedRoot) || /^[A-Za-z]:[\\/]$/.test(root)) {
-    return normalizedPath.toLowerCase().startsWith(normalizedRoot.slice(0, 2).toLowerCase());
+  if (/^[a-z]:$/.test(normalizedRoot) || /^[a-z]:\\$/.test(normalizedRoot)) {
+    return normalizedPath.startsWith(normalizedRoot.slice(0, 2));
   }
   return (
     normalizedPath.startsWith(`${normalizedRoot}/`) ||
@@ -147,15 +156,18 @@ export function FileTree({
   onDropOnFolder,
   onLoadError,
   treeRoot,
+  roots,
   currentFolder,
   refreshKey = 0,
 }: FileTreeProps) {
   const treeRootPath = treeRoot || rootPath;
   const folderPath = currentFolder || rootPath;
+  const rootPaths = roots && roots.length > 0 ? roots : treeRootPath ? [treeRootPath] : [];
+  const rootsKey = rootPaths.join("|");
   const [nodes, setNodes] = useState<Record<string, TreeNodeState>>({});
   const nodesRef = useRef(nodes);
   const loadSeqRef = useRef(0);
-  const previousRootRef = useRef(treeRootPath);
+  const previousRootRef = useRef(rootsKey);
   nodesRef.current = nodes;
 
   useEffect(() => {
@@ -202,21 +214,25 @@ export function FileTree({
     }
 
     async function syncTree() {
-      if (!treeRootPath) {
+      if (rootPaths.length === 0) {
         setNodes({});
         return;
       }
 
-      const rootChanged = previousRootRef.current !== treeRootPath;
-      previousRootRef.current = treeRootPath;
+      const rootChanged = previousRootRef.current !== rootsKey;
+      previousRootRef.current = rootsKey;
       if (rootChanged) {
-        setNodes({
-          [treeRootPath]: { expanded: true, loading: true, children: null },
-        });
+        setNodes(
+          Object.fromEntries(
+            rootPaths.map((path) => [path, { expanded: true, loading: true, children: null }]),
+          ),
+        );
       }
 
-      const chain = ancestorChain(treeRootPath, folderPath);
-      const expanded = new Set<string>(chain);
+      const activeRoot =
+        rootPaths.find((path) => folderPath && isUnderOrEqual(path, folderPath)) ?? rootPaths[0];
+      const chain = ancestorChain(activeRoot, folderPath);
+      const expanded = new Set<string>([...rootPaths, ...chain]);
       if (!rootChanged) {
         for (const [path, node] of Object.entries(nodesRef.current)) {
           if (node.expanded) {
@@ -237,7 +253,7 @@ export function FileTree({
     return () => {
       cancelled = true;
     };
-  }, [treeRootPath, folderPath, refreshKey, showHidden, loadChildren]);
+  }, [rootsKey, folderPath, refreshKey, showHidden, loadChildren]);
 
   async function toggleFolder(path: string) {
     const current = nodesRef.current[path];
@@ -365,16 +381,17 @@ export function FileTree({
     });
   }
 
-  const root = treeRootPath ? rootEntry(treeRootPath) : null;
-  const rootNode = treeRootPath ? nodes[treeRootPath] : undefined;
+  const loadingRoots =
+    rootPaths.length > 0 &&
+    rootPaths.every((path) => nodes[path]?.loading && nodes[path]?.children == null);
 
   return (
     <div className="pane-body">
-      {!treeRootPath ? <p className="placeholder">No folder loaded.</p> : null}
-      {treeRootPath && rootNode?.loading && rootNode.children == null ? (
-        <p className="placeholder">Loading…</p>
+      {rootPaths.length === 0 ? <p className="placeholder">No folder loaded.</p> : null}
+      {loadingRoots ? <p className="placeholder">Loading…</p> : null}
+      {rootPaths.length > 0 ? (
+        <ul className="tree-list">{renderEntries(rootPaths.map(rootEntry), 0)}</ul>
       ) : null}
-      {root ? <ul className="tree-list">{renderEntries([root], 0)}</ul> : null}
     </div>
   );
 }

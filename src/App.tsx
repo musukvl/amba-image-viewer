@@ -15,6 +15,7 @@ import {
   errorMessage,
   folderGeoPoints,
   listDir,
+  listRoots,
   loadAppInfo,
   loadStartupState,
   loadThumbnail,
@@ -139,6 +140,7 @@ function App() {
   const [ready, setReady] = useState(false);
   const [appLabel, setAppLabel] = useState("Amba");
   const [homeFolder, setHomeFolder] = useState("");
+  const [filesystemRoots, setFilesystemRoots] = useState<string[]>([]);
   const [currentFolder, setCurrentFolder] = useState("");
   const [addressValue, setAddressValue] = useState("");
   const [entries, setEntries] = useState<FolderEntry[]>([]);
@@ -204,16 +206,22 @@ function App() {
   const primary = selected.length === 1 ? selected[0] : null;
   const folderView =
     selected.length !== 1 || Boolean(primary?.isDir) || centerMode === "folder";
+  const windowsDrives = filesystemRoots.filter((root) => /^[A-Za-z]:[\\/]?$/.test(root));
   const treeRoot =
-    homeFolder &&
-    currentFolder &&
-    currentFolder !== homeFolder &&
-    !currentFolder.startsWith(`${homeFolder}/`) &&
-    !currentFolder.startsWith(`${homeFolder}\\`)
-      ? currentFolder.startsWith("/")
-        ? "/"
-        : homeFolder
-      : homeFolder || currentFolder;
+    windowsDrives.length > 0
+      ? windowsDrives.find(
+          (root) =>
+            currentFolder.toLowerCase().startsWith(root.slice(0, 2).toLowerCase()),
+        ) || windowsDrives[0]
+      : homeFolder &&
+          currentFolder &&
+          currentFolder !== homeFolder &&
+          !currentFolder.startsWith(`${homeFolder}/`) &&
+          !currentFolder.startsWith(`${homeFolder}\\`)
+        ? currentFolder.startsWith("/")
+          ? "/"
+          : homeFolder
+        : homeFolder || currentFolder;
 
   const persistState = useCallback(async () => {
     if (!persistReady.current || !desktopAvailable()) {
@@ -306,12 +314,17 @@ function App() {
         return;
       }
       try {
-        const [info, startup] = await Promise.all([loadAppInfo(), loadStartupState()]);
+        const [info, startup, roots] = await Promise.all([
+          loadAppInfo(),
+          loadStartupState(),
+          listRoots(),
+        ]);
         if (cancelled) {
           return;
         }
         setAppLabel(`${info.name} ${info.version}`);
         setHomeFolder(startup.homeFolder);
+        setFilesystemRoots(roots);
         setPaneSizes(clampPaneSizes(startup.paneSizes, window.innerWidth));
         await navigateTo(startup.currentFolder);
         if (startup.lastFolderMissing) {
@@ -1019,6 +1032,7 @@ function App() {
           <FileTree
             rootPath={currentFolder}
             treeRoot={treeRoot}
+            roots={windowsDrives.length > 0 ? windowsDrives : undefined}
             currentFolder={currentFolder}
             refreshKey={treeRefreshKey}
             showHidden={showHidden}

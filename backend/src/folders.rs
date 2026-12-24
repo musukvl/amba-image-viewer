@@ -103,6 +103,72 @@ pub fn simplify_path(path: PathBuf) -> PathBuf {
     path
 }
 
+pub fn list_filesystem_roots() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let mut roots = Vec::new();
+        for letter in b'A'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if Path::new(&root).is_dir() {
+                roots.push(root);
+            }
+        }
+        roots
+    }
+    #[cfg(not(windows))]
+    {
+        vec!["/".to_string()]
+    }
+}
+
+fn looks_like_windows_path(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.starts_with(r"\\")
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+}
+
+fn is_windows_drive_root_text(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    (bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+        || (bytes.len() == 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/'))
+}
+
+fn is_windows_drive_root(path: &Path) -> bool {
+    is_windows_drive_root_text(&path.to_string_lossy())
+}
+
+pub fn parent_of_normalized(path: &Path) -> PathBuf {
+    let simplified = simplify_path(path.to_path_buf());
+    let text = simplified.to_string_lossy();
+    if looks_like_windows_path(&text) {
+        let trimmed = text.trim_end_matches(['\\', '/']);
+        if is_windows_drive_root_text(trimmed) {
+            return PathBuf::from(format!(r"{}\", &trimmed[..2]));
+        }
+        if let Some(index) = trimmed.rfind(['\\', '/']) {
+            let parent = &trimmed[..index];
+            if parent.len() == 2 && parent.as_bytes()[1] == b':' {
+                return PathBuf::from(format!(r"{parent}\"));
+            }
+            if parent.is_empty() {
+                return simplified;
+            }
+            return PathBuf::from(parent);
+        }
+        return simplified;
+    }
+    if simplified.as_os_str() == "/" {
+        return simplified;
+    }
+    match simplified.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => simplified,
+    }
+}
+
 pub fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
     let metadata = fs::metadata(path).map_err(|err| io_error_message(err, path))?;
     if !metadata.is_dir() {
@@ -116,10 +182,10 @@ pub fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
 pub fn parent_directory(path: &Path) -> Result<PathBuf, String> {
     fs::metadata(path).map_err(|err| io_error_message(err, path))?;
     let canonical = simplify_path(fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
-    match canonical.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => Ok(simplify_path(parent.to_path_buf())),
-        _ => Ok(canonical),
+    if is_windows_drive_root(&canonical) {
+        return Ok(canonical);
     }
+    Ok(parent_of_normalized(&canonical))
 }
 
 fn entry_from_path(path: &Path) -> Result<FolderEntry, String> {
@@ -355,6 +421,52 @@ mod tests {
         File::create(&on_disk).unwrap();
         let sidecar = find_sidecar(&jpeg).unwrap();
         assert_eq!(sidecar.file_name().unwrap(), on_disk.file_name().unwrap());
+    }
+
+    #[test]
+    fn simplify_path_strips_windows_verbatim_prefixes() {
+        assert_eq!(
+            simplify_path(PathBuf::from(r"\\?\C:\Users\me\Pictures")),
+            PathBuf::from(r"C:\Users\me\Pictures")
+        );
+        assert_eq!(
+            simplify_path(PathBuf::from(r"\\?\UNC\server\share\album")),
+            PathBuf::from(r"\\server\share\album")
+        );
+        assert_eq!(
+            simplify_path(PathBuf::from("/home/musuk/Pictures")),
+            PathBuf::from("/home/musuk/Pictures")
+        );
+    }
+
+    #[test]
+    fn parent_of_drive_root_file_is_the_drive_root() {
+        assert_eq!(
+            parent_of_normalized(Path::new(r"C:\photo.jpg")),
+            PathBuf::from(r"C:\")
+        );
+        assert_eq!(
+            parent_of_normalized(Path::new(r"\\?\C:\photo.jpg")),
+            PathBuf::from(r"C:\")
+        );
+        assert_eq!(
+            parent_of_normalized(Path::new(r"C:\")),
+            PathBuf::from(r"C:\")
+        );
+        assert_eq!(
+            parent_of_normalized(Path::new("/home/musuk/photo.jpg")),
+            PathBuf::from("/home/musuk")
+        );
+    }
+
+    #[test]
+    fn filesystem_roots_are_usable_directories() {
+        let roots = list_filesystem_roots();
+        assert!(!roots.is_empty());
+        for root in roots {
+            assert!(Path::new(&root).is_dir(), "{root} should be a directory");
+            assert!(!root.contains(r"\\?\"), "{root} should not use a verbatim prefix");
+        }
     }
 
     #[test]

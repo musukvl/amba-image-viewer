@@ -162,6 +162,8 @@ pub fn startup_state() -> Result<StartupState, String> {
     let stored = load_shell_state().unwrap_or_default();
     let (current, last_folder_missing) =
         resolve_startup_folder(stored.last_folder.as_deref(), &home);
+    let current = crate::folders::simplify_path(current);
+    let home = crate::folders::simplify_path(home);
     Ok(StartupState {
         current_folder: current.to_string_lossy().into_owned(),
         home_folder: home.to_string_lossy().into_owned(),

@@ -82,6 +82,10 @@ export async function parentFolder(path: string): Promise<string> {
   return invoke<string>("parent_folder", { path });
 }
 
+export async function listRoots(): Promise<string[]> {
+  return invoke<string[]>("list_roots");
+}
+
 export async function readMetadata(path: string): Promise<FileMetadata> {
   return invoke<FileMetadata>("read_metadata", { path });
 }

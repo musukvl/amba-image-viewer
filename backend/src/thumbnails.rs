@@ -28,9 +28,11 @@ fn thumbnail_dir() -> PathBuf {
 }
 
 fn absolute_path(path: &Path) -> PathBuf {
-    fs::canonicalize(path)
-        .or_else(|_| std::path::absolute(path))
-        .unwrap_or_else(|_| path.to_path_buf())
+    crate::folders::simplify_path(
+        fs::canonicalize(path)
+            .or_else(|_| std::path::absolute(path))
+            .unwrap_or_else(|_| path.to_path_buf()),
+    )
 }
 
 fn cache_key(path: &Path, modified_ms: i64, size: u64) -> String {

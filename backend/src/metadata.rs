@@ -406,7 +406,9 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
     let is_jpeg = !is_dir && jpeg_named;
     let mut result = FileMetadata {
         name,
-        path: path.to_string_lossy().into_owned(),
+        path: crate::folders::simplify_path(path.to_path_buf())
+            .to_string_lossy()
+            .into_owned(),
         is_dir,
         is_jpeg,
         size: if is_dir { 0 } else { metadata.len() },
@@ -474,7 +476,11 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
     }
 
     let (sidecar, xml, error) = read_xmp_for_jpeg(path);
-    result.sidecar_path = sidecar.map(|value| value.to_string_lossy().into_owned());
+    result.sidecar_path = sidecar.map(|value| {
+        crate::folders::simplify_path(value)
+            .to_string_lossy()
+            .into_owned()
+    });
     result.xmp_error = error;
     if let Some(xml) = xml {
         match parse_xmp(&xml) {

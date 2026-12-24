@@ -136,6 +136,7 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
                 folders::list_directory(&expanded, arg_bool(args, "showHidden"))?;
             Ok(serde_json::to_value(entries).unwrap())
         }
+        "list_roots" => Ok(serde_json::to_value(folders::list_filesystem_roots()).unwrap()),
         "parent_folder" => {
             let parent = folders::parent_directory(PathBuf::from(arg_string(args, "path")?).as_path())?;
             Ok(Value::String(parent.to_string_lossy().into_owned()))
