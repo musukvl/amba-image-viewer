@@ -1262,6 +1262,18 @@ mod tests {
         assert_eq!(plan, paths);
         fs::write(dir.join("a.xmp"), b"xmp").unwrap();
         assert!(trash_paths(&paths, &plan).unwrap_err().contains("changed"));
+        assert_eq!(
+            trash_plan(&[crate::folders::ui_path(&raw)]).unwrap(),
+            vec![
+                crate::folders::ui_path(&raw),
+                crate::folders::ui_path(&jpeg),
+                crate::folders::ui_path(&dir.join("a.xmp")),
+            ]
+        );
+        assert_eq!(
+            trash_plan(&[crate::folders::ui_path(&rendering)]).unwrap(),
+            vec![crate::folders::ui_path(&rendering)]
+        );
         assert_eq!(trash_plan(&paths).unwrap().len(), 3);
         assert!(raw.exists() && jpeg.exists() && rendering.exists());
     }

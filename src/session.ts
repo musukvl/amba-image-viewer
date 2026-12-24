@@ -30,6 +30,22 @@ export function resolveRow(row: SelectionItem, index: FolderIndex) {
   return toSelection(index.cards.get(row.path) ?? index.files.get(row.path) ?? row);
 }
 
+export function visibleTreeRows(
+  roots: FolderEntry[],
+  nodes: Record<string, { expanded: boolean; children: FolderEntry[] | null }>,
+): SelectionItem[] {
+  const rows: SelectionItem[] = [];
+  const walk = (entries: FolderEntry[]) => {
+    for (const entry of entries) {
+      rows.push(toSelection(entry));
+      const node = nodes[entry.path];
+      if (entry.isDir && node?.expanded && node.children) walk(node.children);
+    }
+  };
+  walk(roots);
+  return rows;
+}
+
 export function treeRange(
   rows: SelectionItem[],
   anchor: string | null,

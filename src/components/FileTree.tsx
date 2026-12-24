@@ -1,5 +1,6 @@
 import { MouseEvent, useEffect, useRef, useState } from "react";
 import { AMBA_DRAG_TYPE, parentPath as parentPathFromFormat } from "../format";
+import { visibleTreeRows } from "../session";
 import type { FolderEntry, SelectionItem } from "../types";
 
 type FileTreeProps = {
@@ -423,7 +424,7 @@ export function FileTree({
                     isJpeg: entry.isJpeg,
                   },
                   event,
-                  entries,
+                  visibleRows,
                 )
               }
               onDoubleClick={() => {
@@ -457,6 +458,7 @@ export function FileTree({
   const loadingRoots =
     rootPaths.length > 0 &&
     rootPaths.every((path) => nodes[path]?.loading && nodes[path]?.children == null);
+  const visibleRows = visibleTreeRows(rootPaths.map(rootEntry), nodes);
 
   return (
     <div className="pane-body">

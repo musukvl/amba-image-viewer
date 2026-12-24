@@ -8,6 +8,7 @@ import {
   resolveRow,
   sessionReducer,
   treeRange,
+  visibleTreeRows,
 } from "./session";
 import { selectedItems, selectionFromItems } from "./selection";
 import type { FolderEntry } from "./types";
@@ -91,6 +92,28 @@ describe("folder session", () => {
     const rows = [...folder.entries].reverse();
     expect(treeRange(rows, rows[0].path, rows[3].path, index)?.map((row) => row.name)).toEqual(
       ["B.jpg", "A.arw"],
+    );
+    const nested = visibleTreeRows(
+      [
+        {
+          name: "photos",
+          path: "/photos",
+          isDir: true,
+          isHidden: false,
+          isJpeg: false,
+          modifiedMs: 1,
+          createdMs: 0,
+          size: 0,
+        },
+      ],
+      {
+        "/photos": { expanded: true, children: folder.entries },
+        "/photos/skip": { expanded: false, children: folder.entries },
+      },
+    );
+    expect(nested.map((row) => row.name)).toEqual(["photos", "A.arw", "A.jpg", "A.xmp", "B.jpg"]);
+    expect(treeRange(nested, "/photos/A.xmp", "/photos/B.jpg", index)?.map((row) => row.name)).toEqual(
+      ["A.arw", "B.jpg"],
     );
   });
   it("drops superseded replies and clears focus and range anchor when navigating", () => {
