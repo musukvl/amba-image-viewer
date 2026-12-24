@@ -48,6 +48,84 @@ fn same_path(left: &Path, right: &Path) -> bool {
     }
 }
 
+fn same_file(left: &Path, right: &Path) -> bool {
+    match (fs::metadata(left), fs::metadata(right)) {
+        (Ok(left_meta), Ok(right_meta)) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                return left_meta.dev() == right_meta.dev() && left_meta.ino() == right_meta.ino();
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = (left_meta, right_meta);
+                same_path(left, right)
+            }
+        }
+        _ => same_path(left, right),
+    }
+}
+
+fn stored_file_name(path: &Path) -> Option<String> {
+    let parent = path.parent()?;
+    let wanted = path.file_name()?.to_str()?;
+    let mut case_match = None;
+    for entry in fs::read_dir(parent).ok()?.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name == wanted {
+            return Some(name.to_string());
+        }
+        if name.eq_ignore_ascii_case(wanted) {
+            case_match = Some(name.to_string());
+        }
+    }
+    case_match
+}
+
+fn unique_rename_temp(path: &Path) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    parent.join(format!(".amba-rename-{}-{stamp}", std::process::id()))
+}
+
+fn rename_on_disk(from: &Path, to: &Path) -> Result<(), String> {
+    let from_name = stored_file_name(from).unwrap_or_else(|| {
+        from.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("")
+            .to_string()
+    });
+    let to_name = to
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .to_string();
+    if from_name == to_name {
+        return Ok(());
+    }
+    let case_only = from_name.eq_ignore_ascii_case(&to_name) && same_file(from, to);
+    if case_only {
+        let temp = unique_rename_temp(from);
+        fs::rename(from, &temp).map_err(|err| io_error_message(err, from))?;
+        if let Err(err) = fs::rename(&temp, to) {
+            let _ = fs::rename(&temp, from);
+            return Err(io_error_message(err, to));
+        }
+    } else {
+        fs::rename(from, to).map_err(|err| io_error_message(err, from))?;
+    }
+    match stored_file_name(to) {
+        Some(stored) if stored == to_name => Ok(()),
+        _ => Err("Rename failed: name unchanged".into()),
+    }
+}
+
 fn unit_for(path: &Path) -> TransferUnit {
     TransferUnit {
         primary: path.to_path_buf(),
@@ -320,7 +398,7 @@ pub fn rename_path(path: &Path, new_name: &str) -> Result<FileOpResult, String> 
     validate_name(new_name)?;
     fs::metadata(path).map_err(|err| io_error_message(err, path))?;
     let dest = path.with_file_name(new_name);
-    if dest.exists() && !same_path(path, &dest) {
+    if dest.exists() && !same_file(path, &dest) {
         return Err("Rename failed: name already exists".into());
     }
     let sidecar = if is_jpeg_path(path) {
@@ -330,22 +408,25 @@ pub fn rename_path(path: &Path, new_name: &str) -> Result<FileOpResult, String> 
     };
     if let Some(sidecar) = sidecar.as_ref() {
         let sidecar_dest = dest.with_file_name(sidecar_name_for(new_name, sidecar, path));
-        if sidecar_dest.exists() && !same_path(sidecar, &sidecar_dest) {
+        if sidecar_dest.exists() && !same_file(sidecar, &sidecar_dest) {
             return Err("Rename failed: name already exists".into());
         }
     }
-    if !same_path(path, &dest) {
-        fs::rename(path, &dest).map_err(|err| io_error_message(err, path))?;
+    if stored_file_name(path).as_deref() != Some(new_name) {
+        rename_on_disk(path, &dest)?;
     }
     if let Some(sidecar) = sidecar {
         let sidecar_dest = dest.with_file_name(sidecar_name_for(new_name, &sidecar, path));
-        if !same_path(&sidecar, &sidecar_dest) {
-            if let Err(err) = fs::rename(&sidecar, &sidecar_dest) {
+        let wanted_sidecar = sidecar_dest
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        if stored_file_name(&sidecar).as_deref() != Some(wanted_sidecar) {
+            if let Err(err) = rename_on_disk(&sidecar, &sidecar_dest) {
                 return Ok(FileOpResult {
                     message: format!("Renamed to {new_name}"),
                     partial_failure: Some(format!(
-                        "Partial failure: JPEG renamed, but sidecar failed: {}",
-                        io_error_message(err, &sidecar)
+                        "Partial failure: JPEG renamed, but sidecar failed: {err}"
                     )),
                 });
             }
@@ -650,6 +731,36 @@ mod tests {
     fn keep_both_suffix_for_extensionless_names() {
         assert_eq!(numbered_name("Album", 1), "Album (1)");
         assert_eq!(numbered_name("photo.jpg.xmp", 1), "photo.jpg (1).xmp");
+    }
+
+    fn listed_name(dir: &Path, expected: &str) -> String {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .find(|name| name.eq_ignore_ascii_case(expected))
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn case_only_rename_changes_the_stored_name() {
+        let dir = temp_dir("rename-case");
+        let source = dir.join("photo.jpg");
+        File::create(&source).unwrap();
+        File::create(dir.join("photo.jpg.xmp")).unwrap();
+        rename_path(&source, "Photo.jpg").unwrap();
+        assert_eq!(listed_name(&dir, "photo.jpg"), "Photo.jpg");
+        assert_eq!(listed_name(&dir, "photo.jpg.xmp"), "Photo.jpg.xmp");
+    }
+
+    #[test]
+    fn rename_to_the_same_name_keeps_the_file() {
+        let dir = temp_dir("rename-same");
+        let source = dir.join("photo.jpg");
+        File::create(&source).unwrap();
+        rename_path(&source, "photo.jpg").unwrap();
+        assert_eq!(listed_name(&dir, "photo.jpg"), "photo.jpg");
+        assert!(source.exists());
     }
 
     #[test]

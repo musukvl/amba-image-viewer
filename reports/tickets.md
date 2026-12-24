@@ -40,6 +40,7 @@ Amba now runs as an Electron app. Earlier P0 file-loss, viewer, and watcher defe
 | [#88](https://github.com/musukvl/amba-image-viewer/issues/88) | Automatically fit the open photo when the viewer is resized | Done |
 | [#89](https://github.com/musukvl/amba-image-viewer/issues/89) | Migrate the desktop shell from Tauri to Electron | Done on this Ubuntu machine |
 | [#67](https://github.com/musukvl/amba-image-viewer/issues/67) | Normalize Windows paths and show all drives in the tree | Done |
+| [#85](https://github.com/musukvl/amba-image-viewer/issues/85) | Support case-only renames on Windows and macOS | Done |
 
 ## Partial
 
@@ -52,7 +53,6 @@ Amba now runs as an Electron app. Earlier P0 file-loss, viewer, and watcher defe
 | Issue | Ticket |
 | --- | --- |
 | [#74](https://github.com/musukvl/amba-image-viewer/issues/74) | Split App.tsx around an explicit selection model |
-| [#85](https://github.com/musukvl/amba-image-viewer/issues/85) | Support case-only renames on Windows and macOS |
 | [#86](https://github.com/musukvl/amba-image-viewer/issues/86) | Decide how RAW + JPEG pairs share a sidecar |
 | [#87](https://github.com/musukvl/amba-image-viewer/issues/87) | Fix remaining low-priority status, keyboard, rename and map issues |
 
