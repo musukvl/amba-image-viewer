@@ -262,14 +262,85 @@ input {
   min-height: 140px;
 }
 
-.map-canvas,
-.map-canvas.leaflet-container,
-.leaflet-container {
+.osm-map {
+  position: relative;
   flex: 1 1 auto;
   width: 100%;
   height: 100%;
   min-height: 140px;
+  overflow: hidden;
   background: #242424;
+  cursor: grab;
+}
+
+.osm-map:active {
+  cursor: grabbing;
+}
+
+.osm-map-tiles,
+.osm-map-tile {
+  position: absolute;
+}
+
+.osm-map-tiles {
+  inset: 0;
+}
+
+.osm-map-tile {
+  width: 256px;
+  height: 256px;
+  user-select: none;
+  pointer-events: none;
+}
+
+.osm-map-marker {
+  position: absolute;
+  z-index: 2;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 2px solid #0e639c;
+  border-radius: 50%;
+  background: #2196f3;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+}
+
+.osm-map-marker.selected {
+  width: 16px;
+  height: 16px;
+  border-color: #ffffff;
+  background: #4fc3f7;
+}
+
+.osm-map-zoom {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.osm-map-zoom button {
+  width: 24px;
+  height: 24px;
+  border: 1px solid #3c3c3c;
+  background: #2a2a2a;
+  cursor: pointer;
+}
+
+.osm-map-attribution {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  z-index: 3;
+  padding: 0 4px;
+  color: #d6d6d6;
+  background: rgba(0, 0, 0, 0.45);
+  font-size: 10px;
+  text-decoration: none;
 }
 
 .map-empty,
@@ -333,10 +404,37 @@ input {
   color: #ffb4a8;
 }
 
+.jpeg-viewer-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.viewer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 0 8px;
+}
+
+.viewer-toolbar button {
+  padding: 3px 8px;
+  border: 1px solid #3c3c3c;
+  background: #2a2a2a;
+  cursor: pointer;
+}
+
+.viewer-toolbar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .jpeg-viewer {
   position: relative;
+  flex: 1 1 auto;
   width: 100%;
-  height: 100%;
+  min-height: 0;
   overflow: hidden;
   cursor: grab;
 }

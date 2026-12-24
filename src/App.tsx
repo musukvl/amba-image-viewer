@@ -836,19 +836,27 @@ function App() {
         }
         const index = jpegEntries.findIndex((entry) => entry.path === primary.path);
         const nextIndex = event.key === "ArrowRight" ? index + 1 : index - 1;
-        const next = jpegEntries[nextIndex];
-        if (next) {
-          const item = toSelection(next);
-          setSelected([item]);
-          setCenterMode("auto");
-          setStatus(item.name);
-        }
+        selectJpegAt(nextIndex);
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  function selectJpegAt(index: number) {
+    const next = jpegEntries[index];
+    if (!next) {
+      return;
+    }
+    const item = toSelection(next);
+    setSelected([item]);
+    setCenterMode("auto");
+    setStatus(item.name);
+  }
+
+  const selectedJpegIndex = primary
+    ? jpegEntries.findIndex((entry) => entry.path === primary.path)
+    : -1;
   const ungeotagged = jpegEntries.filter(
     (entry) => !geoPoints.some((point) => point.path === entry.path),
   );
@@ -995,7 +1003,14 @@ function App() {
                 <p>Copy, move, or trash the current selection.</p>
               </div>
             ) : primary?.isJpeg && !folderView ? (
-              <JpegViewer src={imageSrc} error={imageError} />
+              <JpegViewer
+                src={imageSrc}
+                error={imageError}
+                canGoPrevious={selectedJpegIndex > 0}
+                canGoNext={selectedJpegIndex >= 0 && selectedJpegIndex < jpegEntries.length - 1}
+                onPrevious={() => selectJpegAt(selectedJpegIndex - 1)}
+                onNext={() => selectJpegAt(selectedJpegIndex + 1)}
+              />
             ) : primary && !primary.isDir ? (
               <FileInfo
                 metadata={metadata}

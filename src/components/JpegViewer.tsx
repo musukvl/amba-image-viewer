@@ -10,9 +10,20 @@ import { Application, Sprite, Texture } from "pixi.js";
 type JpegViewerProps = {
   src: string | null;
   error: string | null;
+  canGoPrevious?: boolean;
+  canGoNext?: boolean;
+  onPrevious?: () => void;
+  onNext?: () => void;
 };
 
-export function JpegViewer({ src, error }: JpegViewerProps) {
+export function JpegViewer({
+  src,
+  error,
+  canGoPrevious = false,
+  canGoNext = false,
+  onPrevious,
+  onNext,
+}: JpegViewerProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const appRef = useRef<Application | null>(null);
   const spriteRef = useRef<Sprite | null>(null);
@@ -191,19 +202,51 @@ export function JpegViewer({ src, error }: JpegViewerProps) {
     event.preventDefault();
   }
 
+  function fitCurrent() {
+    const app = appRef.current;
+    const sprite = spriteRef.current;
+    if (!app || !sprite) {
+      return;
+    }
+    fitSprite(app, sprite);
+    scaleRef.current = sprite.scale.x;
+    setScale(sprite.scale.x);
+    panRef.current = { x: app.screen.width / 2, y: app.screen.height / 2 };
+    sprite.position.set(panRef.current.x, panRef.current.y);
+  }
+
   const shownError = error ?? decodeError;
 
   return (
-    <div
-      className="jpeg-viewer"
-      ref={hostRef}
-      onPointerDown={shownError ? undefined : onPointerDown}
-      onWheel={onWheel}
-    >
-      {shownError ? <div className="viewer-error">{shownError}</div> : null}
-      {!shownError && src ? (
-        <div className="viewer-zoom">{Math.round(scale * 100)}%</div>
-      ) : null}
+    <div className="jpeg-viewer-shell">
+      <div className="viewer-toolbar">
+        <button type="button" onClick={onPrevious} disabled={!canGoPrevious}>
+          Previous
+        </button>
+        <button type="button" onClick={onNext} disabled={!canGoNext}>
+          Next
+        </button>
+        <button type="button" onClick={() => zoomBy(1.15)} disabled={Boolean(shownError)}>
+          Zoom in
+        </button>
+        <button type="button" onClick={() => zoomBy(1 / 1.15)} disabled={Boolean(shownError)}>
+          Zoom out
+        </button>
+        <button type="button" onClick={fitCurrent} disabled={Boolean(shownError)}>
+          Fit
+        </button>
+      </div>
+      <div
+        className="jpeg-viewer"
+        ref={hostRef}
+        onPointerDown={shownError ? undefined : onPointerDown}
+        onWheel={onWheel}
+      >
+        {shownError ? <div className="viewer-error">{shownError}</div> : null}
+        {!shownError && src ? (
+          <div className="viewer-zoom">{Math.round(scale * 100)}%</div>
+        ) : null}
+      </div>
     </div>
   );
 }

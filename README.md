@@ -33,7 +33,7 @@ flowchart TB
 - Bundle identifier: `com.amba.imageviewer`
 
 - PixiJS image viewer
-- Leaflet + OpenStreetMap tiles
+- Vanilla OpenStreetMap tiles
 
 ## Prerequisites
 
