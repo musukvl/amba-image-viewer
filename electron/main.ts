@@ -2,6 +2,7 @@ import { app, BrowserWindow, Menu, ipcMain, nativeImage } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BackendProcess } from "./backend-process.js";
+import { allowMediaPath, handleMediaProtocol, registerMediaScheme } from "./media.js";
 import { loadThumbnail } from "./thumbnails.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -14,6 +15,7 @@ app.commandLine.appendSwitch("disable-gpu-sandbox");
 if (process.platform === "linux" && process.env.OZONE_PLATFORM) {
   app.commandLine.appendSwitch("ozone-platform", process.env.OZONE_PLATFORM);
 }
+registerMediaScheme();
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -50,6 +52,7 @@ function broadcast(eventName: string, payload: unknown): void {
 
 app.whenReady().then(() => {
   backend.start();
+  handleMediaProtocol();
   backend.on("folder-changed", (payload) => broadcast("folder-changed", payload));
   backend.on("folder-watch-error", (payload) => broadcast("folder-watch-error", payload));
 
@@ -57,6 +60,11 @@ app.whenReady().then(() => {
     if (cmd === "load_thumbnail") {
       const filePath = String(args.path ?? "");
       return loadThumbnail(backend, filePath);
+    }
+    if (cmd === "read_image_url") {
+      const filePath = String(args.path ?? "");
+      const resolved = String(await backend.invoke("read_image_path", { path: filePath }));
+      return allowMediaPath(resolved);
     }
     if (cmd === "gpu_status") {
       return {

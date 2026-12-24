@@ -59,7 +59,7 @@ export type GeoPoint = {
 
 export type ThumbnailResult = {
   path: string;
-  dataUrl: string | null;
+  url: string | null;
   source: "embedded" | "os" | "generated" | "missing";
   error: string | null;
 };

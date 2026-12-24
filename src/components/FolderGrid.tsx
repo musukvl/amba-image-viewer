@@ -20,8 +20,8 @@ function thumbnailBody(entry: FolderEntry, thumb: ThumbnailResult | undefined) {
       </span>
     );
   }
-  if (thumb?.dataUrl) {
-    return <img src={thumb.dataUrl} alt={entry.name} />;
+  if (thumb?.url) {
+    return <img src={thumb.url} alt={entry.name} />;
   }
   if (!thumb) {
     return <span className="thumb-placeholder">Loading…</span>;

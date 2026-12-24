@@ -25,7 +25,7 @@ import {
   parentFolder,
   pathExists,
   previewConflicts,
-  readImageDataUrl,
+  readImageUrl,
   readMetadata,
   renamePath,
   saveShellState,
@@ -491,7 +491,7 @@ function App() {
       setImageSrc(null);
       setImageError(null);
       try {
-        const src = await readImageDataUrl(primary.path);
+        const src = await readImageUrl(primary.path);
         if (!cancelled) {
           setImageSrc(src);
           setImageError(null);
@@ -557,7 +557,7 @@ function App() {
             if (!cancelled) {
               queueThumb(entry.path, {
                 path: `${entry.path}:${entry.modifiedMs ?? ""}:${entry.size}`,
-                dataUrl: null,
+                url: null,
                 source: "missing",
                 error: errorMessage(err),
               });

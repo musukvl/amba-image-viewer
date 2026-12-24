@@ -97,8 +97,8 @@ export async function loadThumbnail(path: string): Promise<ThumbnailResult> {
   return invoke<ThumbnailResult>("load_thumbnail", { path });
 }
 
-export async function readImageDataUrl(path: string): Promise<string> {
-  return invoke<string>("read_image_data_url", { path });
+export async function readImageUrl(path: string): Promise<string> {
+  return invoke<string>("read_image_url", { path });
 }
 
 export async function renamePath(path: string, newName: string): Promise<FileOpResult> {

@@ -163,10 +163,10 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
                 thumbnails::load_thumbnail(PathBuf::from(arg_string(args, "path")?).as_path())?;
             Ok(serde_json::to_value(thumb).unwrap())
         }
-        "read_image_data_url" => {
-            let data_url =
-                thumbnails::read_image_data_url(PathBuf::from(arg_string(args, "path")?).as_path())?;
-            Ok(Value::String(data_url))
+        "read_image_path" => {
+            let image_path =
+                thumbnails::read_image_path(PathBuf::from(arg_string(args, "path")?).as_path())?;
+            Ok(Value::String(image_path))
         }
         "rename_path" => {
             let result: FileOpResult = ops::rename_path(

@@ -30,7 +30,6 @@ dependencies = [
 name = "amba-image-viewer"
 version = "0.1.0"
 dependencies = [
- "base64",
  "image",
  "kamadak-exif",
  "notify",
@@ -127,12 +126,6 @@ checksum = "e7178fe5f7d460b13895ebb9dcb28a3a6216d2df2574a0806cb51b555d297f38"
 dependencies = [
  "arrayvec",
 ]
-
-[[package]]
-name = "base64"
-version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bit_field"

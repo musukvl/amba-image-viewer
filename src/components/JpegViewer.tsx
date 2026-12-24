@@ -96,6 +96,7 @@ export function JpegViewer({
     let cancelled = false;
     setDecodeError(null);
     const image = new Image();
+    image.crossOrigin = "anonymous";
     image.onload = () => {
       if (cancelled || !appRef.current) {
         return;

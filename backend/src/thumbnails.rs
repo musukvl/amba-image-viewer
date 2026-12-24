@@ -4,7 +4,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use base64::Engine;
 use image::ImageFormat;
 use exif::{In, Reader, Tag};
 use serde::Serialize;
@@ -18,7 +17,8 @@ const THUMB_SIZE: u32 = 256;
 #[serde(rename_all = "camelCase")]
 pub struct ThumbnailResult {
     pub path: String,
-    pub data_url: Option<String>,
+    pub file_path: Option<String>,
+    pub mime: Option<String>,
     pub source: String,
     pub error: Option<String>,
 }
@@ -47,13 +47,6 @@ fn cache_key(path: &Path, modified_ms: i64, size: u64) -> String {
 
 fn cache_path_for(path: &Path, modified_ms: i64, size: u64) -> PathBuf {
     thumbnail_dir().join(format!("{}.jpg", cache_key(path, modified_ms, size)))
-}
-
-fn to_data_url(bytes: &[u8], mime: &str) -> String {
-    format!(
-        "data:{mime};base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    )
 }
 
 fn jpeg_orientation(bytes: &[u8]) -> u32 {
@@ -195,7 +188,7 @@ fn linux_file_uri(path: &Path) -> String {
     format!("file://{}", percent_encode_file_path(&absolute.to_string_lossy()))
 }
 
-fn os_thumbnail(path: &Path) -> Option<Vec<u8>> {
+fn os_thumbnail(path: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         let uri = linux_file_uri(path);
@@ -207,12 +200,54 @@ fn os_thumbnail(path: &Path) -> Option<Vec<u8>> {
                 .join(size)
                 .join(format!("{digest}.png"));
             if candidate.is_file() {
-                return fs::read(candidate).ok();
+                return Some(candidate);
             }
         }
     }
     let _ = path;
     None
+}
+
+fn thumbnail_file_result(
+    path: &Path,
+    file_path: &Path,
+    mime: &str,
+    source: &str,
+) -> ThumbnailResult {
+    ThumbnailResult {
+        path: path.to_string_lossy().into_owned(),
+        file_path: Some(file_path.to_string_lossy().into_owned()),
+        mime: Some(mime.to_string()),
+        source: source.into(),
+        error: None,
+    }
+}
+
+fn missing_thumbnail(path: &Path, error: impl Into<String>) -> ThumbnailResult {
+    ThumbnailResult {
+        path: path.to_string_lossy().into_owned(),
+        file_path: None,
+        mime: None,
+        source: "missing".into(),
+        error: Some(error.into()),
+    }
+}
+
+fn write_embedded_thumbnail(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    let metadata = fs::metadata(path).map_err(|err| io_error_message(err, path))?;
+    let modified_ms = metadata
+        .modified()
+        .ok()
+        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or(0);
+    let cache_path = thumbnail_dir().join(format!(
+        "{}-embedded.jpg",
+        cache_key(path, modified_ms, metadata.len())
+    ));
+    fs::create_dir_all(thumbnail_dir()).map_err(|err| io_error_message(err, &thumbnail_dir()))?;
+    fs::write(&cache_path, bytes).map_err(|err| io_error_message(err, &cache_path))?;
+    Ok(cache_path)
 }
 
 fn md5_hex(data: &[u8]) -> String {
@@ -304,44 +339,26 @@ fn generated_thumbnail(
     cache_path: &Path,
 ) -> Result<ThumbnailResult, String> {
     if cache_path.is_file() {
-        let cached = fs::read(cache_path).map_err(|err| io_error_message(err, cache_path))?;
-        return Ok(ThumbnailResult {
-            path: path.to_string_lossy().into_owned(),
-            data_url: Some(to_data_url(&cached, "image/jpeg")),
-            source: "generated".into(),
-            error: None,
-        });
+        return Ok(thumbnail_file_result(path, cache_path, "image/jpeg", "generated"));
     }
 
     match image::load_from_memory(bytes) {
         Ok(image) => {
             let encoded = encode_jpeg(apply_orientation(image, jpeg_orientation(bytes)))?;
-            fs::create_dir_all(thumbnail_dir()).ok();
-            fs::write(cache_path, &encoded).ok();
-            Ok(ThumbnailResult {
-                path: path.to_string_lossy().into_owned(),
-                data_url: Some(to_data_url(&encoded, "image/jpeg")),
-                source: "generated".into(),
-                error: None,
-            })
+            fs::create_dir_all(thumbnail_dir()).map_err(|err| io_error_message(err, &thumbnail_dir()))?;
+            fs::write(cache_path, &encoded).map_err(|err| io_error_message(err, cache_path))?;
+            Ok(thumbnail_file_result(path, cache_path, "image/jpeg", "generated"))
         }
-        Err(err) => Ok(ThumbnailResult {
-            path: path.to_string_lossy().into_owned(),
-            data_url: None,
-            source: "missing".into(),
-            error: Some(format!("JPEG cannot be decoded: {err}")),
-        }),
+        Err(err) => Ok(missing_thumbnail(
+            path,
+            format!("JPEG cannot be decoded: {err}"),
+        )),
     }
 }
 
 pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
     if !is_jpeg_path(path) {
-        return Ok(ThumbnailResult {
-            path: path.to_string_lossy().into_owned(),
-            data_url: None,
-            source: "missing".into(),
-            error: Some("Not a JPEG".into()),
-        });
+        return Ok(missing_thumbnail(path, "Not a JPEG"));
     }
     let metadata = fs::metadata(path).map_err(|err| io_error_message(err, path))?;
     let modified_ms = metadata
@@ -354,29 +371,14 @@ pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
     let headers = read_jpeg_header_bytes(path)?;
     if let Some(embedded) = embedded_jpeg_thumbnail(&headers) {
         let oriented = oriented_jpeg_bytes(&embedded).unwrap_or(embedded);
-        return Ok(ThumbnailResult {
-            path: path.to_string_lossy().into_owned(),
-            data_url: Some(to_data_url(&oriented, "image/jpeg")),
-            source: "embedded".into(),
-            error: None,
-        });
+        let file_path = write_embedded_thumbnail(path, &oriented)?;
+        return Ok(thumbnail_file_result(path, &file_path, "image/jpeg", "embedded"));
     }
-    if let Some(os_bytes) = os_thumbnail(path) {
-        return Ok(ThumbnailResult {
-            path: path.to_string_lossy().into_owned(),
-            data_url: Some(to_data_url(&os_bytes, "image/png")),
-            source: "os".into(),
-            error: None,
-        });
+    if let Some(os_path) = os_thumbnail(path) {
+        return Ok(thumbnail_file_result(path, &os_path, "image/png", "os"));
     }
     if cache_path.is_file() {
-        let cached = fs::read(&cache_path).map_err(|err| io_error_message(err, &cache_path))?;
-        return Ok(ThumbnailResult {
-            path: path.to_string_lossy().into_owned(),
-            data_url: Some(to_data_url(&cached, "image/jpeg")),
-            source: "generated".into(),
-            error: None,
-        });
+        return Ok(thumbnail_file_result(path, &cache_path, "image/jpeg", "generated"));
     }
     let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
     generated_thumbnail(path, &bytes, &cache_path)
@@ -389,23 +391,24 @@ pub fn try_embedded_thumbnail(path: &Path) -> Result<Option<ThumbnailResult>, St
     let bytes = read_jpeg_header_bytes(path)?;
     if let Some(embedded) = embedded_jpeg_thumbnail(&bytes) {
         let oriented = oriented_jpeg_bytes(&embedded).unwrap_or(embedded);
-        return Ok(Some(ThumbnailResult {
-            path: path.to_string_lossy().into_owned(),
-            data_url: Some(to_data_url(&oriented, "image/jpeg")),
-            source: "embedded".into(),
-            error: None,
-        }));
+        let file_path = write_embedded_thumbnail(path, &oriented)?;
+        return Ok(Some(thumbnail_file_result(
+            path,
+            &file_path,
+            "image/jpeg",
+            "embedded",
+        )));
     }
     Ok(None)
 }
 
-pub fn read_image_data_url(path: &Path) -> Result<String, String> {
+pub fn read_image_path(path: &Path) -> Result<String, String> {
     if !path.is_file() {
         return Err("File disappeared during open".into());
     }
     let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
     image::load_from_memory(&bytes).map_err(|err| format!("JPEG cannot be decoded: {err}"))?;
-    Ok(to_data_url(&bytes, "image/jpeg"))
+    Ok(absolute_path(path).to_string_lossy().into_owned())
 }
 
 #[cfg(test)]
@@ -515,7 +518,7 @@ mod tests {
 
         let result = load_thumbnail(&jpeg).unwrap();
         assert_eq!(result.source, "generated");
-        assert!(result.data_url.is_some());
+        assert!(result.file_path.is_some());
     }
 
     #[test]

@@ -33,6 +33,7 @@ Amba now runs as an Electron app. Earlier P0 file-loss, viewer, and watcher defe
 | [#83](https://github.com/musukvl/amba-image-viewer/issues/83) | Use a private, per-user thumbnail cache | Done |
 | [#84](https://github.com/musukvl/amba-image-viewer/issues/84) | Accept only Amba's own items in drag and drop | Done |
 | [#70](https://github.com/musukvl/amba-image-viewer/issues/70) | Skip full JPEG reads when a fresh generated thumbnail exists | Done |
+| [#72](https://github.com/musukvl/amba-image-viewer/issues/72) | Serve viewer images and thumbnails without base64 data URLs | Done |
 | [#88](https://github.com/musukvl/amba-image-viewer/issues/88) | Automatically fit the open photo when the viewer is resized | Done |
 | [#89](https://github.com/musukvl/amba-image-viewer/issues/89) | Migrate the desktop shell from Tauri to Electron | Done on this Ubuntu machine |
 
@@ -50,7 +51,6 @@ Amba now runs as an Electron app. Earlier P0 file-loss, viewer, and watcher defe
 | --- | --- |
 | [#61](https://github.com/musukvl/amba-image-viewer/issues/61) | Add regression tests for destructive actions and a release smoke test |
 | [#67](https://github.com/musukvl/amba-image-viewer/issues/67) | Normalize Windows paths and show all drives in the tree |
-| [#72](https://github.com/musukvl/amba-image-viewer/issues/72) | Serve viewer images and thumbnails without base64 data URLs |
 | [#74](https://github.com/musukvl/amba-image-viewer/issues/74) | Split App.tsx around an explicit selection model |
 | [#85](https://github.com/musukvl/amba-image-viewer/issues/85) | Support case-only renames on Windows and macOS |
 | [#86](https://github.com/musukvl/amba-image-viewer/issues/86) | Decide how RAW + JPEG pairs share a sidecar |

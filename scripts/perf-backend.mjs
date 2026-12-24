@@ -101,7 +101,7 @@ try {
   });
 
   const opened = await time("open_sample", () =>
-    client.invoke("read_image_data_url", { path: jpegs[0].path }),
+    client.invoke("read_image_path", { path: jpegs[0].path }),
   );
 
   console.log(
@@ -118,7 +118,7 @@ try {
         thumb_sources: thumbsFirst.result,
         thumb_second_ms: Number(thumbsSecond.ms.toFixed(1)),
         open_sample_ms: Number(opened.ms.toFixed(1)),
-        open_sample_chars: opened.result.length,
+        open_sample_path: opened.result,
         sample_jpeg: jpegs[0].name,
       },
       null,

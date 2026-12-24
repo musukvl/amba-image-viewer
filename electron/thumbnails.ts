@@ -1,17 +1,34 @@
-import { nativeImage } from "electron";
+import { app, nativeImage } from "electron";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import type { BackendProcess } from "./backend-process.js";
+import { allowMediaPath } from "./media.js";
 
 const THUMB_SIZE = 256;
 
 export type ThumbnailResult = {
   path: string;
-  dataUrl: string | null;
+  url: string | null;
   source: "embedded" | "os" | "generated" | "missing";
+  error: string | null;
+};
+
+type BackendThumbnail = {
+  path: string;
+  filePath: string | null;
+  mime: string | null;
+  source: ThumbnailResult["source"];
   error: string | null;
 };
 
 function electronThumbnailsAvailable(): boolean {
   return typeof nativeImage.createThumbnailFromPath === "function";
+}
+
+function electronThumbCachePath(filePath: string): string {
+  const digest = createHash("sha256").update(filePath).digest("hex");
+  return path.join(app.getPath("temp"), "amba-electron-thumbs", `${digest}.png`);
 }
 
 async function electronOsThumbnail(filePath: string): Promise<ThumbnailResult | null> {
@@ -26,9 +43,12 @@ async function electronOsThumbnail(filePath: string): Promise<ThumbnailResult | 
     if (!image || image.isEmpty()) {
       return null;
     }
+    const cachePath = electronThumbCachePath(filePath);
+    fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+    fs.writeFileSync(cachePath, image.toPNG());
     return {
       path: filePath,
-      dataUrl: image.toDataURL(),
+      url: allowMediaPath(cachePath),
       source: "os",
       error: null,
     };
@@ -37,15 +57,24 @@ async function electronOsThumbnail(filePath: string): Promise<ThumbnailResult | 
   }
 }
 
+function toRendererThumbnail(thumb: BackendThumbnail): ThumbnailResult {
+  return {
+    path: thumb.path,
+    url: thumb.filePath ? allowMediaPath(thumb.filePath) : null,
+    source: thumb.source,
+    error: thumb.error,
+  };
+}
+
 export async function loadThumbnail(
   backend: BackendProcess,
   filePath: string,
 ): Promise<ThumbnailResult> {
   const embedded = (await backend.invoke("try_embedded_thumbnail", {
     path: filePath,
-  })) as ThumbnailResult | null;
-  if (embedded?.dataUrl) {
-    return embedded;
+  })) as BackendThumbnail | null;
+  if (embedded?.filePath) {
+    return toRendererThumbnail(embedded);
   }
 
   const osThumb = await electronOsThumbnail(filePath);
@@ -53,5 +82,7 @@ export async function loadThumbnail(
     return osThumb;
   }
 
-  return (await backend.invoke("load_thumbnail", { path: filePath })) as ThumbnailResult;
+  return toRendererThumbnail(
+    (await backend.invoke("load_thumbnail", { path: filePath })) as BackendThumbnail,
+  );
 }
