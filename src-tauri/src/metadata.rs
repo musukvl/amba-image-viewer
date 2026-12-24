@@ -192,6 +192,71 @@ fn read_xmp_attributes(
     }
 }
 
+fn decode_xml_ref(reference: &str) -> String {
+    match reference {
+        "amp" => "&".into(),
+        "lt" => "<".into(),
+        "gt" => ">".into(),
+        "apos" => "'".into(),
+        "quot" => "\"".into(),
+        other if other.starts_with("#x") || other.starts_with("#X") => {
+            u32::from_str_radix(&other[2..], 16)
+                .ok()
+                .and_then(char::from_u32)
+                .map(|value| value.to_string())
+                .unwrap_or_default()
+        }
+        other if other.starts_with('#') => other[1..]
+            .parse::<u32>()
+            .ok()
+            .and_then(char::from_u32)
+            .map(|value| value.to_string())
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn append_xmp_text(
+    value: &str,
+    current: &str,
+    in_title: bool,
+    in_description: bool,
+    in_subject: bool,
+    title: &mut Option<String>,
+    description: &mut Option<String>,
+    rating: &mut Option<String>,
+    label: &mut Option<String>,
+    keywords: &mut Vec<String>,
+) {
+    if value.is_empty() {
+        return;
+    }
+    if in_title {
+        title.get_or_insert_with(String::new).push_str(value);
+        return;
+    }
+    if in_description {
+        description
+            .get_or_insert_with(String::new)
+            .push_str(value);
+        return;
+    }
+    match current {
+        "Rating" if rating.is_none() => *rating = Some(value.trim().to_string()),
+        "Label" if label.is_none() => *label = Some(value.trim().to_string()),
+        "li" if in_subject => {
+            if let Some(last) = keywords.last_mut() {
+                if !value.starts_with(' ') && last.chars().last() != Some(' ') {
+                    last.push_str(value);
+                    return;
+                }
+            }
+            keywords.push(value.trim().to_string());
+        }
+        _ => {}
+    }
+}
+
 fn parse_xmp(
     xml: &str,
 ) -> Result<
@@ -210,7 +275,7 @@ fn parse_xmp(
     let mut label = None;
     let mut keywords = Vec::new();
     let mut reader = quick_xml::Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
+    reader.config_mut().trim_text(false);
     let mut current = String::new();
     let mut in_subject = false;
     let mut in_title = false;
@@ -234,25 +299,34 @@ fn parse_xmp(
             Ok(quick_xml::events::Event::Text(text)) => {
                 let value = text
                     .xml_content(quick_xml::XmlVersion::Implicit1_0)
-                    .trim()
                     .to_string();
-                if value.is_empty() {
-                    continue;
-                }
-                if in_title && title.is_none() {
-                    title = Some(value);
-                    continue;
-                }
-                if in_description && description.is_none() {
-                    description = Some(value);
-                    continue;
-                }
-                match current.as_str() {
-                    "Rating" if rating.is_none() => rating = Some(value),
-                    "Label" if label.is_none() => label = Some(value),
-                    "li" if in_subject => keywords.push(value),
-                    _ => {}
-                }
+                append_xmp_text(
+                    &value,
+                    &current,
+                    in_title,
+                    in_description,
+                    in_subject,
+                    &mut title,
+                    &mut description,
+                    &mut rating,
+                    &mut label,
+                    &mut keywords,
+                );
+            }
+            Ok(quick_xml::events::Event::GeneralRef(reference)) => {
+                let value = decode_xml_ref(reference.as_ref());
+                append_xmp_text(
+                    &value,
+                    &current,
+                    in_title,
+                    in_description,
+                    in_subject,
+                    &mut title,
+                    &mut description,
+                    &mut rating,
+                    &mut label,
+                    &mut keywords,
+                );
             }
             Ok(quick_xml::events::Event::End(event)) => {
                 let name = event.local_name().as_ref().to_string();
@@ -282,7 +356,16 @@ fn extract_xmp_packet(bytes: &[u8]) -> Option<String> {
 fn read_xmp_for_jpeg(path: &Path) -> (Option<std::path::PathBuf>, Option<String>, Option<String>) {
     if let Some(sidecar) = find_sidecar(path) {
         match fs::read_to_string(&sidecar) {
-            Ok(contents) => return (Some(sidecar), Some(contents), None),
+            Ok(contents) => {
+                if !contents.contains('<') {
+                    return (
+                        Some(sidecar),
+                        None,
+                        Some("XMP could not be read: sidecar is not valid XML".into()),
+                    );
+                }
+                return (Some(sidecar), Some(contents), None);
+            }
             Err(err) => {
                 return (
                     Some(sidecar),
@@ -396,11 +479,15 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
     if let Some(xml) = xml {
         match parse_xmp(&xml) {
             Ok((title, description, rating, label, keywords)) => {
-                result.title = title;
-                result.description = description;
+                result.title = title.map(|value| value.trim().to_string());
+                result.description = description.map(|value| value.trim().to_string());
                 result.rating = rating;
                 result.label = label;
-                result.keywords = keywords;
+                result.keywords = keywords
+                    .into_iter()
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+                    .collect();
             }
             Err(err) => result.xmp_error = Some(err),
         }
@@ -638,10 +725,41 @@ mod tests {
             </x:xmpmeta>
         "#;
         let (title, description, rating, label, keywords) = parse_xmp(xml).unwrap();
-        assert_eq!(title.as_deref(), Some("Harbor"));
-        assert_eq!(description.as_deref(), Some("Evening light"));
+        assert_eq!(title.as_deref().map(str::trim), Some("Harbor"));
+        assert_eq!(description.as_deref().map(str::trim), Some("Evening light"));
         assert_eq!(rating.as_deref(), Some("4"));
         assert_eq!(label.as_deref(), Some("Red"));
-        assert_eq!(keywords, vec!["sea".to_string()]);
+        assert_eq!(
+            keywords.iter().map(|value| value.trim().to_string()).collect::<Vec<_>>(),
+            vec!["sea".to_string()]
+        );
+    }
+
+    #[test]
+    fn xmp_decodes_entities_in_title_and_keywords() {
+        let xml = r#"
+            <x:xmpmeta>
+              <rdf:RDF>
+                <rdf:Description>
+                  <dc:title>
+                    <rdf:Alt>
+                      <rdf:li xml:lang="x-default">Tom &amp; Jerry</rdf:li>
+                    </rdf:Alt>
+                  </dc:title>
+                  <dc:subject>
+                    <rdf:Bag>
+                      <rdf:li>Caf&#233;</rdf:li>
+                    </rdf:Bag>
+                  </dc:subject>
+                </rdf:Description>
+              </rdf:RDF>
+            </x:xmpmeta>
+        "#;
+        let (title, _, _, _, keywords) = parse_xmp(xml).unwrap();
+        assert_eq!(title.as_deref().map(str::trim), Some("Tom & Jerry"));
+        assert_eq!(
+            keywords.iter().map(|value| value.trim().to_string()).collect::<Vec<_>>(),
+            vec!["Café".to_string()]
+        );
     }
 }

@@ -38,7 +38,7 @@ import { FolderGrid } from "./components/FolderGrid";
 import { JpegViewer } from "./components/JpegViewer";
 import { MapPanel } from "./components/MapPanel";
 import { MetadataPanel } from "./components/MetadataPanel";
-import { parentPath } from "./format";
+import { AMBA_DRAG_TYPE, parentPath } from "./format";
 import type {
   ConflictChoice,
   FileMetadata,
@@ -159,6 +159,7 @@ function App() {
   const [trashTargets, setTrashTargets] = useState<SelectionItem[] | null>(null);
   const [treeRefreshKey, setTreeRefreshKey] = useState(0);
   const folderRequest = useRef(0);
+  const watchErrorRef = useRef<string | null>(null);
   const persistReady = useRef(false);
   const lastFolderRef = useRef<string | null>(null);
   const paneSizesRef = useRef(paneSizes);
@@ -239,9 +240,11 @@ function App() {
         try {
           await watchFolder(opened.path);
           watchedPath.current = opened.path;
+          watchErrorRef.current = null;
         } catch (err: unknown) {
+          watchErrorRef.current = errorMessage(err);
           setStatusKind("error");
-          setStatus(errorMessage(err));
+          setStatus(watchErrorRef.current);
         }
       }
       if (!keepSelection) {
@@ -269,13 +272,18 @@ function App() {
         }
         setSelected([]);
         setCenterMode("folder");
-        setStatusKind("info");
-        setStatus(`${opened.itemCount} items, ${opened.jpegCount} JPEGs`);
+        if (watchErrorRef.current) {
+          setStatusKind("error");
+          setStatus(watchErrorRef.current);
+        } else {
+          setStatusKind("info");
+          setStatus(`${opened.itemCount} items, ${opened.jpegCount} JPEGs`);
+        }
         persistReady.current = true;
         await persistState();
         return true;
       } catch (err: unknown) {
-        setAddressValue(currentFolder || path);
+        setAddressValue(path);
         setStatusKind("error");
         setStatus(errorMessage(err));
         return false;
@@ -747,7 +755,7 @@ function App() {
   }
 
   async function startTransfer(sources: string[], destDir: string, mode: "copy" | "cut") {
-    if (sources.length === 0) {
+    if (sources.length === 0 || transferRef.current) {
       return;
     }
     transferRef.current = {
@@ -851,6 +859,9 @@ function App() {
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
         return;
       }
+      if (renameValue != null || conflictName || trashTargets || menu) {
+        return;
+      }
       const mod = event.ctrlKey || event.metaKey;
       if (event.key === "h" && mod) {
         event.preventDefault();
@@ -943,7 +954,11 @@ function App() {
       setMenu({ x: event.clientX, y: event.clientY });
     },
     onOpenFolder: (path: string) => void navigateTo(path),
-    onDropOnFolder: (sourcePath: string, destFolder: string, copy: boolean) => {
+            onLoadError: (message: string) => {
+              setStatusKind("error");
+              setStatus(message);
+            },
+            onDropOnFolder: (sourcePath: string, destFolder: string, copy: boolean) => {
       const sources = selectedPaths.has(sourcePath)
         ? selected.map((item) => item.path)
         : [sourcePath];
@@ -1029,7 +1044,7 @@ function App() {
           }}
           onDrop={(event) => {
             event.preventDefault();
-            const source = event.dataTransfer.getData("text/plain");
+            const source = event.dataTransfer.getData(AMBA_DRAG_TYPE);
             if (!source || !currentFolder) {
               return;
             }

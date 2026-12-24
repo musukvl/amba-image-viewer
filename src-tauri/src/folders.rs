@@ -223,14 +223,6 @@ pub fn find_sidecar(jpeg_path: &Path) -> Option<PathBuf> {
     preferred_match.or(alternate_match)
 }
 
-pub fn discover_sidecar(jpeg_path: &Path) -> Result<Option<String>, String> {
-    fs::metadata(jpeg_path).map_err(|err| io_error_message(err, jpeg_path))?;
-    if !is_jpeg_path(jpeg_path) {
-        return Ok(None);
-    }
-    Ok(find_sidecar(jpeg_path).map(|path| path.to_string_lossy().into_owned()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

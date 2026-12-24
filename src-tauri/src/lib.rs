@@ -13,7 +13,7 @@ use tauri::{AppHandle, State};
 use folders::{FolderEntry, OpenFolderResult};
 use metadata::{FileMetadata, GeoPoint};
 use ops::{ConflictChoice, FileOpResult};
-use state::{PaneSizes, RuntimeDirs, ShellState, StartupState};
+use state::{PaneSizes, ShellState, StartupState};
 use thumbnails::ThumbnailResult;
 use watch::WatchState;
 
@@ -32,11 +32,6 @@ fn app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         identifier: "com.amba.imageviewer",
     }
-}
-
-#[tauri::command]
-fn ping() -> &'static str {
-    "pong"
 }
 
 #[tauri::command]
@@ -87,16 +82,6 @@ fn list_dir(
 fn parent_folder(path: String) -> Result<String, String> {
     folders::parent_directory(PathBuf::from(path).as_path())
         .map(|value| value.to_string_lossy().into_owned())
-}
-
-#[tauri::command]
-fn discover_sidecar(jpeg_path: String) -> Result<Option<String>, String> {
-    folders::discover_sidecar(PathBuf::from(jpeg_path).as_path())
-}
-
-#[tauri::command]
-fn is_jpeg_path(path: String) -> bool {
-    folders::is_jpeg_path(PathBuf::from(path).as_path())
 }
 
 #[tauri::command(async)]
@@ -163,16 +148,6 @@ fn watch_folder(app: AppHandle, state: State<WatchState>, path: String) -> Resul
 }
 
 #[tauri::command]
-fn stop_watch(state: State<WatchState>) -> Result<(), String> {
-    watch::stop_watch(&state)
-}
-
-#[tauri::command]
-fn prepare_runtime_dirs(app: AppHandle) -> Result<RuntimeDirs, String> {
-    state::prepare_runtime_dirs(&app)
-}
-
-#[tauri::command]
 fn path_exists(path: String) -> bool {
     PathBuf::from(path).exists()
 }
@@ -181,18 +156,14 @@ fn path_exists(path: String) -> bool {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_fs::init())
         .manage(WatchState::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
-            ping,
             load_startup_state,
             save_shell_state,
             open_folder,
             list_dir,
             parent_folder,
-            discover_sidecar,
-            is_jpeg_path,
             read_metadata,
             folder_geo_points,
             load_thumbnail,
@@ -204,8 +175,6 @@ pub fn run() {
             create_folder,
             trash_paths,
             watch_folder,
-            stop_watch,
-            prepare_runtime_dirs,
             path_exists
         ])
         .run(tauri::generate_context!())

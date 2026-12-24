@@ -84,21 +84,49 @@ export function viewForPoints(
   }
 
   const lat = (minLat + maxLat) / 2;
-  const lon = (minLon + maxLon) / 2;
-  if (minLat === maxLat && minLon === maxLon) {
+  const span = longitudeBounds(points.map((point) => point.longitude));
+  const lon = span.center;
+  if (minLat === maxLat && span.min === span.max) {
     return { lat, lon, zoom: 13 };
   }
 
   const usableWidth = Math.max(1, size.width - padding * 2);
   const usableHeight = Math.max(1, size.height - padding * 2);
   for (let zoom = MAX_ZOOM; zoom >= MIN_ZOOM; zoom -= 1) {
-    const northWest = lonLatToWorld(minLon, maxLat, zoom);
-    const southEast = lonLatToWorld(maxLon, minLat, zoom);
-    const width = Math.abs(southEast.x - northWest.x);
-    const height = Math.abs(southEast.y - northWest.y);
+    const west = lonLatToWorld(span.min, maxLat, zoom);
+    const east = lonLatToWorld(span.max, minLat, zoom);
+    const world = worldSize(zoom);
+    let width = east.x - west.x;
+    if (width < 0) {
+      width += world;
+    }
+    const height = Math.abs(east.y - west.y);
     if (width <= usableWidth && height <= usableHeight) {
       return { lat, lon, zoom };
     }
   }
   return { lat, lon, zoom: MIN_ZOOM };
+}
+
+function longitudeBounds(longitudes: number[]): { min: number; max: number; center: number } {
+  const wrapped = longitudes.map(wrapLongitude).sort((left, right) => left - right);
+  if (wrapped.length === 0) {
+    return { min: 0, max: 0, center: 0 };
+  }
+  let largestGap = wrapped[0] + 360 - wrapped[wrapped.length - 1];
+  let gapIndex = wrapped.length - 1;
+  for (let index = 0; index < wrapped.length - 1; index += 1) {
+    const gap = wrapped[index + 1] - wrapped[index];
+    if (gap > largestGap) {
+      largestGap = gap;
+      gapIndex = index;
+    }
+  }
+  const min = wrapped[(gapIndex + 1) % wrapped.length];
+  const max = wrapped[gapIndex];
+  let span = max - min;
+  if (span < 0) {
+    span += 360;
+  }
+  return { min, max, center: wrapLongitude(min + span / 2) };
 }

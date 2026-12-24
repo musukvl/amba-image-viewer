@@ -30,7 +30,4 @@ export function parentPath(path: string): string {
   return normalized.slice(0, index);
 }
 
-export function isJpegName(name: string): boolean {
-  const lower = name.toLowerCase();
-  return lower.endsWith(".jpg") || lower.endsWith(".jpeg");
-}
+export const AMBA_DRAG_TYPE = "application/x-amba-paths";

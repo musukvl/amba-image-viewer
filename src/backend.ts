@@ -47,10 +47,6 @@ export async function loadAppInfo(): Promise<AppInfo> {
   return invoke<AppInfo>("app_info");
 }
 
-export async function pingBackend(): Promise<string> {
-  return invoke<string>("ping");
-}
-
 export async function loadStartupState(): Promise<StartupState> {
   return invoke<StartupState>("load_startup_state");
 }

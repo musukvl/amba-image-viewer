@@ -148,8 +148,31 @@ pub fn startup_state(app: &AppHandle) -> Result<StartupState, String> {
     })
 }
 
+pub fn runtime_dir() -> PathBuf {
+    if let Ok(runtime) = std::env::var("XDG_RUNTIME_DIR") {
+        if !runtime.trim().is_empty() {
+            return PathBuf::from(runtime).join("amba-image-viewer");
+        }
+    }
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "user".into());
+    std::env::temp_dir().join(format!("amba-image-viewer-{user}"))
+}
+
 fn thumbnail_temp_dir() -> PathBuf {
-    std::env::temp_dir().join("amba-image-viewer").join("thumbnails")
+    runtime_dir().join("thumbnails")
+}
+
+fn restrict_dir(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|err| format!("Could not protect {}: {err}", dir.display()))?;
+    }
+    let _ = dir;
+    Ok(())
 }
 
 fn probe_writable_dir(dir: &Path) -> Result<(), String> {
@@ -168,6 +191,8 @@ pub fn prepare_runtime_dirs(app: &AppHandle) -> Result<RuntimeDirs, String> {
     let thumbnail_temp_dir = thumbnail_temp_dir();
     probe_writable_dir(&app_config_dir)?;
     probe_writable_dir(&thumbnail_temp_dir)?;
+    restrict_dir(&runtime_dir())?;
+    restrict_dir(&thumbnail_temp_dir)?;
     Ok(RuntimeDirs {
         app_config_dir: app_config_dir.to_string_lossy().into_owned(),
         thumbnail_temp_dir: thumbnail_temp_dir.to_string_lossy().into_owned(),

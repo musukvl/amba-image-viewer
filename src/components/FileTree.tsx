@@ -1,4 +1,5 @@
 import { MouseEvent, useEffect, useRef, useState } from "react";
+import { AMBA_DRAG_TYPE } from "../format";
 import type { FolderEntry, SelectionItem } from "../types";
 
 type FileTreeProps = {
@@ -10,6 +11,7 @@ type FileTreeProps = {
   onContextSelect?: (item: SelectionItem, event: MouseEvent) => void;
   onOpenFolder: (path: string) => void;
   onDropOnFolder?: (sourcePath: string, destFolder: string, copy: boolean) => void;
+  onLoadError?: (message: string) => void;
   treeRoot?: string;
   currentFolder?: string;
   refreshKey?: number;
@@ -143,6 +145,7 @@ export function FileTree({
   onContextSelect,
   onOpenFolder,
   onDropOnFolder,
+  onLoadError,
   treeRoot,
   currentFolder,
   refreshKey = 0,
@@ -182,8 +185,9 @@ export function FileTree({
           },
         }));
         return children;
-      } catch {
+      } catch (err: unknown) {
         if (!cancelled && seq === loadSeqRef.current) {
+          onLoadError?.(err instanceof Error ? err.message : String(err));
           setNodes((prev) => ({
             ...prev,
             [path]: {
@@ -258,7 +262,8 @@ export function FileTree({
         ...prev,
         [path]: { expanded: true, loading: false, children },
       }));
-    } catch {
+    } catch (err: unknown) {
+      onLoadError?.(err instanceof Error ? err.message : String(err));
       setNodes((prev) => ({
         ...prev,
         [path]: { expanded: true, loading: false, children: [] },
@@ -289,7 +294,7 @@ export function FileTree({
               }
               event.preventDefault();
               event.stopPropagation();
-              const source = event.dataTransfer.getData("text/plain");
+              const source = event.dataTransfer.getData(AMBA_DRAG_TYPE);
               if (source) {
                 onDropOnFolder?.(source, entry.path, event.ctrlKey || event.metaKey);
               }
@@ -325,7 +330,7 @@ export function FileTree({
               className="tree-label"
               draggable
               onDragStart={(event) => {
-                event.dataTransfer.setData("text/plain", entry.path);
+                event.dataTransfer.setData(AMBA_DRAG_TYPE, entry.path);
                 event.dataTransfer.effectAllowed = "copyMove";
               }}
               onClick={(event) =>

@@ -21,36 +21,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost blob: data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.openstreetmap.fr https://*.tile.openstreetmap.fr; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.openstreetmap.fr https://*.tile.openstreetmap.fr; font-src 'self' data:; worker-src 'self' blob:",
-      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost blob: data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.openstreetmap.fr https://*.tile.openstreetmap.fr; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost http://localhost:1420 ws://localhost:1420 https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://tile.openstreetmap.fr https://*.tile.openstreetmap.fr; font-src 'self' data:; worker-src 'self' blob:",
-      "assetProtocol": {
-        "enable": true,
-        "scope": {
-          "allow": [
-            "$HOME",
-            "$HOME/**",
-            "$PICTURE",
-            "$PICTURE/**",
-            "$DOCUMENT",
-            "$DOCUMENT/**",
-            "$DESKTOP",
-            "$DESKTOP/**",
-            "$DOWNLOAD",
-            "$DOWNLOAD/**",
-            "$TEMP",
-            "$TEMP/**",
-            "$APPCACHE",
-            "$APPCACHE/**",
-            "$APPCONFIG",
-            "$APPCONFIG/**",
-            "/media/**",
-            "/mnt/**",
-            "/run/media/**",
-            "/Volumes/**"
-          ],
-          "requireLiteralLeadingDot": false
-        }
-      }
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://tile.openstreetmap.org; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; font-src 'self' data:; worker-src 'self' blob:",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://tile.openstreetmap.org; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost http://localhost:1420 ws://localhost:1420; font-src 'self' data:; worker-src 'self' blob:"
     }
   },
   "bundle": {

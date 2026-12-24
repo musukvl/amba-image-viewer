@@ -140,19 +140,63 @@ fn keep_both_primary_name(
     primary_name.to_string()
 }
 
+fn preserve_modified(source: &Path, dest: &Path) {
+    if let Ok(modified) = fs::metadata(source).and_then(|metadata| metadata.modified()) {
+        if let Ok(file) = fs::OpenOptions::new().write(true).open(dest) {
+            let _ = file.set_modified(modified);
+        }
+    }
+}
+
+fn copy_symlink(source: &Path, dest: &Path) -> Result<bool, String> {
+    let metadata = fs::symlink_metadata(source).map_err(|err| io_error_message(err, source))?;
+    if !metadata.file_type().is_symlink() {
+        return Ok(false);
+    }
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|err| io_error_message(err, parent))?;
+    }
+    let target = fs::read_link(source).map_err(|err| io_error_message(err, source))?;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&target, dest).map_err(|err| io_error_message(err, dest))?;
+        return Ok(true);
+    }
+    #[cfg(windows)]
+    {
+        let result = if source.is_dir() {
+            std::os::windows::fs::symlink_dir(&target, dest)
+        } else {
+            std::os::windows::fs::symlink_file(&target, dest)
+        };
+        result.map_err(|err| io_error_message(err, dest))?;
+        return Ok(true);
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, dest);
+        Ok(false)
+    }
+}
+
 fn copy_one(source: &Path, dest: &Path) -> Result<(), String> {
     if same_path(source, dest) {
         return Err("Cannot copy a file onto itself".into());
     }
+    if copy_symlink(source, dest)? {
+        return Ok(());
+    }
     if source.is_dir() {
-        copy_dir(source, dest)
+        copy_dir(source, dest)?;
+        preserve_modified(source, dest);
+        Ok(())
     } else {
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|err| io_error_message(err, parent))?;
         }
-        fs::copy(source, dest)
-            .map(|_| ())
-            .map_err(|err| io_error_message(err, source))
+        fs::copy(source, dest).map_err(|err| io_error_message(err, source))?;
+        preserve_modified(source, dest);
+        Ok(())
     }
 }
 

@@ -24,9 +24,7 @@ pub struct ThumbnailResult {
 }
 
 fn thumbnail_dir() -> PathBuf {
-    std::env::temp_dir()
-        .join("amba-image-viewer")
-        .join("thumbnails")
+    crate::state::runtime_dir().join("thumbnails")
 }
 
 fn absolute_path(path: &Path) -> PathBuf {
@@ -390,8 +388,8 @@ mod tests {
             .map(|duration| duration.as_millis() as i64)
             .unwrap_or(0);
         let cache_path = cache_path_for(&jpeg, modified_ms, metadata.len());
-        assert!(cache_path.starts_with(std::env::temp_dir()));
-        assert!(thumbnail_dir().starts_with(std::env::temp_dir()));
+        assert!(cache_path.starts_with(crate::state::runtime_dir()));
+        assert!(thumbnail_dir().starts_with(crate::state::runtime_dir()));
         assert!(cache_path.is_file());
     }
 

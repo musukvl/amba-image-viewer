@@ -1,4 +1,5 @@
 import type { DragEvent, MouseEvent } from "react";
+import { AMBA_DRAG_TYPE } from "../format";
 import type { FolderEntry, ThumbnailResult } from "../types";
 
 type FolderGridProps = {
@@ -54,7 +55,7 @@ export function FolderGrid({
             className={`thumb-card${selected ? " selected" : ""}`}
             draggable
             onDragStart={(event) => {
-              event.dataTransfer.setData("text/plain", entry.path);
+              event.dataTransfer.setData(AMBA_DRAG_TYPE, entry.path);
               event.dataTransfer.effectAllowed = "copyMove";
               onDragStartItem?.(entry.path, event);
             }}
