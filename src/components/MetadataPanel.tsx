@@ -7,6 +7,8 @@ type MetadataPanelProps = {
   selectionCount: number;
   folderSummary: string | null;
   selectedGeoCount?: number;
+  folderItemCount?: number;
+  folderJpegCount?: number;
 };
 
 function Row({
@@ -56,6 +58,8 @@ export function MetadataPanel({
   selectionCount,
   folderSummary,
   selectedGeoCount,
+  folderItemCount,
+  folderJpegCount,
 }: MetadataPanelProps) {
   if (selectionCount > 1) {
     return (
@@ -98,6 +102,18 @@ export function MetadataPanel({
         <Row label="Name" value={metadata.name} />
         <Row label="Path" value={metadata.path} />
         <Row label="Size" value={formatBytes(metadata.size)} />
+        {metadata.isDir ? (
+          <>
+            <Row
+              label="Items"
+              value={folderItemCount != null ? String(folderItemCount) : null}
+            />
+            <Row
+              label="JPEGs"
+              value={folderJpegCount != null ? String(folderJpegCount) : null}
+            />
+          </>
+        ) : null}
         <Row label="Sidecar" value={metadata.sidecarPath} />
         {metadata.isJpeg ? (
           <>

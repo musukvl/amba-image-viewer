@@ -10,6 +10,7 @@ type FileTreeProps = {
   onSelect: (item: SelectionItem, event: MouseEvent) => void;
   onContextSelect?: (item: SelectionItem, event: MouseEvent) => void;
   onOpenFolder: (path: string) => void;
+  onOpenItem?: (item: SelectionItem) => void;
   onDropOnFolder?: (sourcePath: string, destFolder: string, copy: boolean) => void;
   onLoadError?: (message: string) => void;
   treeRoot?: string;
@@ -173,6 +174,7 @@ export function FileTree({
   onSelect,
   onContextSelect,
   onOpenFolder,
+  onOpenItem,
   onDropOnFolder,
   onLoadError,
   treeRoot,
@@ -407,7 +409,14 @@ export function FileTree({
               onDoubleClick={() => {
                 if (entry.isDir) {
                   onOpenFolder(entry.path);
+                  return;
                 }
+                onOpenItem?.({
+                  path: entry.path,
+                  name: entry.name,
+                  isDir: entry.isDir,
+                  isJpeg: entry.isJpeg,
+                });
               }}
             >
               <span className="tree-name">{entry.name}</span>

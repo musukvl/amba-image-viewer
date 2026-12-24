@@ -453,9 +453,8 @@ function App() {
         }
         if (primary && !primary.isDir) {
           const next = await readMetadata(primary.path);
-          const folderPoints = folderView
-            ? await folderGeoPoints(currentFolder, showHidden)
-            : next.latitude != null && next.longitude != null
+          const folderPoints =
+            next.latitude != null && next.longitude != null
               ? [
                   {
                     path: next.path,
@@ -963,7 +962,7 @@ function App() {
             ordered = opened.entries.map(toSelection);
           }
         }
-        applySelection(item, event, ordered);
+        applySelection(item, event, ordered, true);
       })();
     },
             onContextSelect: (item: SelectionItem, event: React.MouseEvent) => {
@@ -971,6 +970,7 @@ function App() {
       setMenu({ x: event.clientX, y: event.clientY });
     },
     onOpenFolder: (path: string) => void navigateTo(path),
+    onOpenItem: (item: SelectionItem) => void openItem(item),
             onLoadError: (message: string) => {
               setStatusKind("error");
               setStatus(message);
@@ -1019,6 +1019,7 @@ function App() {
             loadChildren={loadChildren}
             onSelect={treeProps.onSelect}
             onOpenFolder={treeProps.onOpenFolder}
+            onOpenItem={treeProps.onOpenItem}
             onDropOnFolder={treeProps.onDropOnFolder}
           />
         </aside>
@@ -1073,16 +1074,12 @@ function App() {
                 selectedPaths={selectedPaths}
                 thumbnails={thumbnails}
                 onSelect={(entry, event) => {
-                  if (event.ctrlKey || event.metaKey || event.shiftKey) {
-                    applySelection(
-                      toSelection(entry),
-                      event,
-                      jpegEntries.map(toSelection),
-                      true,
-                    );
-                    return;
-                  }
-                  void openItem(toSelection(entry));
+                  applySelection(
+                    toSelection(entry),
+                    event,
+                    jpegEntries.map(toSelection),
+                    true,
+                  );
                 }}
                 onOpen={(entry) => void openItem(toSelection(entry))}
                 onContextMenuItem={(entry, event) => {
@@ -1144,6 +1141,8 @@ function App() {
                 selectionCount={selected.length}
                 folderSummary={currentFolder}
                 selectedGeoCount={selectedGeoCount}
+                folderItemCount={entries.length}
+                folderJpegCount={jpegEntries.length}
               />
             </div>
             <div className="pane-header">Map</div>

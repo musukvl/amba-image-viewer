@@ -114,4 +114,22 @@ describe("explicit selection model", () => {
       view: "viewer",
     });
   });
+
+  it("plain click in folder view inspects a JPEG without opening the viewer", () => {
+    const photo = jpeg("a.jpg");
+    const next = selectionAfterClick({
+      item: photo,
+      current: emptySelection(),
+      ordered: [photo],
+      modifiers: { ctrlKey: false, metaKey: false, shiftKey: false },
+      lastClickedPath: null,
+      stayInFolder: true,
+    });
+    expect(next.selection).toEqual({
+      kind: "items",
+      items: [photo],
+      view: "grid",
+    });
+    expect(isFolderView(next.selection)).toBe(true);
+  });
 });

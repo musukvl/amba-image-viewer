@@ -402,6 +402,18 @@ fn jpeg_open_error(err: std::io::Error, path: &Path) -> String {
     }
 }
 
+fn directory_file_size(path: &Path) -> u64 {
+    let Ok(reader) = fs::read_dir(path) else {
+        return 0;
+    };
+    reader
+        .flatten()
+        .filter_map(|entry| entry.metadata().ok())
+        .filter(|metadata| metadata.is_file())
+        .map(|metadata| metadata.len())
+        .sum()
+}
+
 pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
     let jpeg_named = is_jpeg_path(path);
     let metadata = fs::metadata(path).map_err(|err| {
@@ -422,7 +434,11 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
         path: crate::folders::ui_path(&crate::folders::simplify_path(path.to_path_buf())),
         is_dir,
         is_jpeg,
-        size: if is_dir { 0 } else { metadata.len() },
+        size: if is_dir {
+            directory_file_size(path)
+        } else {
+            metadata.len()
+        },
         created_ms: system_time_ms(metadata.created()),
         modified_ms: system_time_ms(metadata.modified()),
         sidecar_path: None,
@@ -638,6 +654,18 @@ mod tests {
         let jpeg = fs::read(path).unwrap();
         let with_exif = jpeg_with_exif(&jpeg, &gps_exif_tiff(altitude_m, below_sea_level));
         fs::write(path, with_exif).unwrap();
+    }
+
+    #[test]
+    fn directory_metadata_reports_current_folder_file_size() {
+        let dir = temp_dir("folder-size");
+        fs::write(dir.join("one.jpg"), vec![1, 2, 3, 4]).unwrap();
+        fs::write(dir.join("two.txt"), vec![5, 6]).unwrap();
+        fs::create_dir(dir.join("nested")).unwrap();
+        fs::write(dir.join("nested").join("skip.bin"), vec![7, 8, 9]).unwrap();
+        let metadata = read_metadata(&dir).unwrap();
+        assert!(metadata.is_dir);
+        assert_eq!(metadata.size, 6);
     }
 
     #[test]
