@@ -110,7 +110,13 @@ export function PositionEditor() {
         }),
       );
       writeLastPhotoPosition(picked);
-      await window.amba?.invoke("position_editor_done", { saved: true, message });
+      await window.amba?.invoke("position_editor_done", {
+        saved: true,
+        message,
+        paths,
+        latitude: picked.latitude,
+        longitude: picked.longitude,
+      });
     } catch (err: unknown) {
       setStatus(errorMessage(err));
       setSaving(false);

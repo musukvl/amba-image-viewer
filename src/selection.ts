@@ -110,6 +110,18 @@ export function selectionFromItems(
   return { kind: "items", items, view: "viewer" };
 }
 
+export function selectionAfterContextMenu(options: {
+  item: SelectionItem;
+  current: SelectionState;
+  stayInFolder?: boolean;
+}): SelectionState {
+  const current = selectedItems(options.current);
+  if (current.some((entry) => entry.path === options.item.path)) {
+    return options.current;
+  }
+  return selectionFromItems([options.item], options.stayInFolder);
+}
+
 export function selectionAfterClick(options: {
   item: SelectionItem;
   current: SelectionState;

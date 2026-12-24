@@ -56,6 +56,7 @@ import {
   isFolderView,
   selectedItems,
   selectionAfterClick,
+  selectionAfterContextMenu,
   selectionFromItems,
   type SelectionState,
 } from "./selection";
@@ -458,8 +459,28 @@ function App() {
     }).then((fn) => {
       unlistenChanged = fn;
     });
-    void onPositionSaved((message) => {
+    void onPositionSaved((saved) => {
       folderGeoCache.current.clear();
+      if (
+        saved.paths.length > 0 &&
+        saved.latitude != null &&
+        saved.longitude != null
+      ) {
+        const latitude = saved.latitude;
+        const longitude = saved.longitude;
+        setGeoPoints((current) => {
+          const remaining = current.filter((point) => !saved.paths.includes(point.path));
+          return [
+            ...remaining,
+            ...saved.paths.map((path) => ({
+              path,
+              name: path.split(/[\\/]/).pop() || path,
+              latitude,
+              longitude,
+            })),
+          ];
+        });
+      }
       setGeoEpoch((value) => value + 1);
       const folder = currentFolderRef.current;
       if (!folder) {
@@ -468,7 +489,7 @@ function App() {
       void refreshFolder(folder, true)
         .then(() => {
           setStatusKind("info");
-          setStatus(message || "Position saved");
+          setStatus(saved.message || "Position saved");
         })
         .catch((err: unknown) => {
           setStatusKind("error");
@@ -817,6 +838,19 @@ function App() {
     updateStatusForSelection(selectedItems(next.selection));
   }
 
+  function applyContextSelection(item: SelectionItem, stayInFolder = false) {
+    const next = selectionAfterContextMenu({
+      item,
+      current: selection,
+      stayInFolder,
+    });
+    if (next !== selection) {
+      lastClickedPath.current = item.path;
+      setSelection(next);
+      updateStatusForSelection(selectedItems(next));
+    }
+  }
+
   async function openItem(item: SelectionItem) {
     if (item.isDir) {
       await navigateTo(item.path);
@@ -1162,12 +1196,7 @@ function App() {
       })();
     },
             onContextSelect: (item: SelectionItem, event: React.MouseEvent) => {
-      applySelection(
-        viewItemForTree(item, shots),
-        { ctrlKey: false, metaKey: false, shiftKey: false },
-        [...entries.map(toSelection), ...shots.map(toSelection)],
-        true,
-      );
+      applyContextSelection(viewItemForTree(item, shots), true);
       setMenu({ x: event.clientX, y: event.clientY });
     },
     onOpenFolder: (path: string) => void navigateTo(path),
@@ -1284,12 +1313,7 @@ function App() {
                 }}
                 onOpen={(entry) => void openItem(toSelection(entry))}
                 onContextMenuItem={(entry, event) => {
-                  applySelection(
-                    toSelection(entry),
-                    { ctrlKey: false, metaKey: false, shiftKey: false },
-                    jpegEntries.map(toSelection),
-                    true,
-                  );
+                  applyContextSelection(toSelection(entry), true);
                   setMenu({ x: event.clientX, y: event.clientY });
                 }}
               />

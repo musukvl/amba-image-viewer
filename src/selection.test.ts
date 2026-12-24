@@ -6,6 +6,7 @@ import {
   nextSelection,
   selectedItems,
   selectionAfterClick,
+  selectionAfterContextMenu,
   selectionFromItems,
   trashPathsForUi,
 } from "./selection";
@@ -113,6 +114,30 @@ describe("explicit selection model", () => {
       items: [photo],
       view: "viewer",
     });
+  });
+
+  it("right-click keeps a multi-selection when the clicked photo is already selected", () => {
+    const first = jpeg("a.jpg");
+    const second = jpeg("b.jpg");
+    const current = selectionFromItems([first, second], true);
+    const next = selectionAfterContextMenu({
+      item: second,
+      current,
+      stayInFolder: true,
+    });
+    expect(next).toBe(current);
+    expect(selectedItems(next).map((item) => item.path)).toEqual([first.path, second.path]);
+  });
+
+  it("right-click on an unselected photo replaces the selection", () => {
+    const first = jpeg("a.jpg");
+    const second = jpeg("b.jpg");
+    const next = selectionAfterContextMenu({
+      item: second,
+      current: selectionFromItems([first], true),
+      stayInFolder: true,
+    });
+    expect(selectedItems(next).map((item) => item.path)).toEqual([second.path]);
   });
 
   it("plain click in folder view inspects a JPEG without opening the viewer", () => {

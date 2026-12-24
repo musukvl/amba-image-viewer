@@ -172,10 +172,34 @@ export async function openPositionEditor(
   });
 }
 
+export type PositionSaved = {
+  message: string;
+  paths: string[];
+  latitude: number | null;
+  longitude: number | null;
+};
+
 export async function onPositionSaved(
-  handler: (message: string) => void,
+  handler: (saved: PositionSaved) => void,
 ): Promise<() => void> {
-  return bridge().on("position-saved", (payload) => handler(String(payload ?? "")));
+  return bridge().on("position-saved", (payload) => {
+    if (payload && typeof payload === "object") {
+      const saved = payload as Partial<PositionSaved>;
+      handler({
+        message: String(saved.message ?? ""),
+        paths: Array.isArray(saved.paths) ? saved.paths.map(String) : [],
+        latitude: typeof saved.latitude === "number" ? saved.latitude : null,
+        longitude: typeof saved.longitude === "number" ? saved.longitude : null,
+      });
+      return;
+    }
+    handler({
+      message: String(payload ?? ""),
+      paths: [],
+      latitude: null,
+      longitude: null,
+    });
+  });
 }
 
 export async function onFolderChanged(

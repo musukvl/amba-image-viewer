@@ -886,25 +886,44 @@ fn image_gps(path: &Path) -> Option<(f64, f64)> {
     coords
 }
 
+const GPS_HEADER_LIMIT: usize = 1024 * 1024;
+
+fn gps_from_exif(exif: &exif::Exif) -> Option<(f64, f64)> {
+    let latitude = gps_coord(exif, Tag::GPSLatitude, Tag::GPSLatitudeRef)?;
+    let longitude = gps_coord(exif, Tag::GPSLongitude, Tag::GPSLongitudeRef)?;
+    Some((latitude, longitude))
+}
+
+fn read_prefix(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut bytes = vec![0; limit];
+    let read = file.read(&mut bytes).ok()?;
+    bytes.truncate(read);
+    Some(bytes)
+}
+
 fn read_image_gps(path: &Path) -> Option<(f64, f64)> {
     if crate::folders::is_jpeg_path(path) {
         if let Ok(header) = crate::thumbnails::read_jpeg_header_bytes(path) {
             if let Ok(exif) =
                 Reader::new().read_from_container(&mut BufReader::new(Cursor::new(header)))
             {
-                let latitude = gps_coord(&exif, Tag::GPSLatitude, Tag::GPSLatitudeRef)?;
-                let longitude = gps_coord(&exif, Tag::GPSLongitude, Tag::GPSLongitudeRef)?;
-                return Some((latitude, longitude));
+                return gps_from_exif(&exif);
             }
+        }
+    }
+    if let Some(prefix) = read_prefix(path, GPS_HEADER_LIMIT) {
+        match Reader::new().read_from_container(&mut BufReader::new(Cursor::new(&prefix))) {
+            Ok(exif) => return gps_from_exif(&exif),
+            Err(_) if prefix.len() >= GPS_HEADER_LIMIT => {}
+            Err(_) => return None,
         }
     }
     let file = fs::File::open(path).ok()?;
     let exif = Reader::new()
         .read_from_container(&mut BufReader::new(file))
         .ok()?;
-    let latitude = gps_coord(&exif, Tag::GPSLatitude, Tag::GPSLatitudeRef)?;
-    let longitude = gps_coord(&exif, Tag::GPSLongitude, Tag::GPSLongitudeRef)?;
-    Some((latitude, longitude))
+    gps_from_exif(&exif)
 }
 
 pub(crate) fn read_sidecar_gps(path: &Path) -> Option<(f64, f64)> {
@@ -1257,6 +1276,21 @@ mod tests {
                 "golden light".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn arw_gps_is_read_from_the_file_header() {
+        let sample = Path::new("/home/musuk/Pictures/10460923/DSC00046.ARW");
+        if !sample.is_file() {
+            return;
+        }
+        let dir = temp_dir("arw-gps-header");
+        let dest = dir.join("GPS.ARW");
+        fs::copy(sample, &dest).unwrap();
+        let points = folder_geo_points(&dir, false).unwrap();
+        assert_eq!(points.len(), 1);
+        assert!((points[0].latitude - 59.242512).abs() < 0.0002);
+        assert!((points[0].longitude - 27.553412).abs() < 0.0002);
     }
 
     #[test]

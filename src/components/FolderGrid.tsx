@@ -138,7 +138,12 @@ export function FolderGrid({
                 event.dataTransfer.effectAllowed = "copyMove";
                 onDragStartItem?.(entry.path, event);
               }}
-              onClick={(event) => onSelect(entry, event)}
+              onClick={(event) => {
+                if (event.button !== 0) {
+                  return;
+                }
+                onSelect(entry, event);
+              }}
               onDoubleClick={() => onOpen(entry)}
               onContextMenu={(event) => {
                 event.preventDefault();

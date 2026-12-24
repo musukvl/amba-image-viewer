@@ -151,7 +151,12 @@ app.whenReady().then(() => {
       const saved = Boolean(args.saved);
       const message = typeof args.message === "string" ? args.message : "";
       if (saved) {
-        broadcast("position-saved", message);
+        broadcast("position-saved", {
+          message,
+          paths: Array.isArray(args.paths) ? args.paths.map(String) : [],
+          latitude: typeof args.latitude === "number" ? args.latitude : null,
+          longitude: typeof args.longitude === "number" ? args.longitude : null,
+        });
       }
       if (positionWindow && !positionWindow.isDestroyed()) {
         positionWindow.close();
