@@ -365,8 +365,7 @@ pub fn open_folder_path(raw_path: &str, show_hidden: bool) -> Result<OpenFolderR
     } else {
         decoded
     };
-    let canonical = canonical_directory(&expanded)?;
-    let entries = list_directory(&canonical, show_hidden)?;
+    let (canonical, entries, _) = crate::folder_cache::snapshot(&expanded, show_hidden)?;
     Ok(folder_result(ui_path(&canonical), &canonical, entries))
 }
 

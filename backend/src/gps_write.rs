@@ -473,26 +473,29 @@ fn sidecar_for_jpeg(jpeg: &Path) -> PathBuf {
     parent.join(format!("{stem}.xmp"))
 }
 
-pub fn gps_targets(path: &Path) -> Result<(PathBuf, PathBuf), String> {
+fn sidecar_for_shot(shot: &photoshot::Photoshot) -> PathBuf {
+    if let Some(sidecar) = shot.sidecars.first() {
+        return sidecar.path.clone();
+    }
+    if let Some(jpeg) = shot.preview_jpeg.as_ref() {
+        return sidecar_for_jpeg(&jpeg.path);
+    }
+    let parent = shot.path.parent().unwrap_or_else(|| Path::new(""));
+    parent.join(format!("{}.xmp", shot.stem))
+}
+
+pub fn gps_targets(path: &Path) -> Result<(Option<PathBuf>, PathBuf), String> {
     if photoshot::is_arw_path(path) || photoshot::shot_for_path(path).is_some() {
         if let Some(shot) = photoshot::shot_for_path(path) {
             if shot.renderings.iter().any(|member| member.path == path) {
-                return Ok((path.to_path_buf(), sidecar_for_jpeg(path)));
+                return Ok((Some(path.to_path_buf()), sidecar_for_jpeg(path)));
             }
-            let jpeg = shot
-                .preview_jpeg
-                .map(|member| member.path)
-                .ok_or_else(|| "This photoshot has no JPEG to write GPS into".to_string())?;
-            let sidecar = shot
-                .sidecars
-                .first()
-                .map(|member| member.path.clone())
-                .unwrap_or_else(|| sidecar_for_jpeg(&jpeg));
-            return Ok((jpeg, sidecar));
+            let jpeg = shot.preview_jpeg.as_ref().map(|member| member.path.clone());
+            return Ok((jpeg, sidecar_for_shot(&shot)));
         }
     }
     if is_jpeg_path(path) {
-        return Ok((path.to_path_buf(), sidecar_for_jpeg(path)));
+        return Ok((Some(path.to_path_buf()), sidecar_for_jpeg(path)));
     }
     Err("Select a photo to set its position".into())
 }
@@ -514,18 +517,18 @@ pub fn set_photo_positions(paths: &[String], latitude: f64, longitude: f64) -> R
         let path = folders::decode_ui_path(raw);
         match gps_targets(&path) {
             Ok((jpeg, sidecar)) => {
-                if photoshot::is_arw_path(&path) {
-                    // RAW stays unmodified; only the paired JPEG and sidecar are written.
-                }
-                if let Err(err) = write_jpeg_gps(&jpeg, latitude, longitude) {
-                    errors.push(format!("{}: {err}", jpeg.display()));
-                    continue;
+                if let Some(jpeg) = jpeg.as_ref() {
+                    if let Err(err) = write_jpeg_gps(jpeg, latitude, longitude) {
+                        errors.push(format!("{}: {err}", jpeg.display()));
+                        continue;
+                    }
                 }
                 if let Err(err) = write_sidecar_gps(&sidecar, latitude, longitude) {
                     errors.push(format!("{}: {err}", sidecar.display()));
                     continue;
                 }
                 written += 1;
+                crate::folder_cache::invalidate(&path);
             }
             Err(err) => errors.push(format!("{raw}: {err}")),
         }
@@ -617,5 +620,31 @@ mod tests {
         let meta = metadata::read_metadata(&good).unwrap();
         assert!((meta.latitude.unwrap() - 59.437).abs() < 0.0002);
         assert!(dir.join("good.xmp").is_file());
+    }
+
+    #[test]
+    fn arw_only_shot_creates_sidecar_with_coordinates() {
+        let dir = temp_dir("arw-only");
+        let sample = Path::new("/home/musuk/Pictures/2026-12-13-lennusadam/DSC01260.ARW");
+        if !sample.is_file() {
+            return;
+        }
+        let arw = dir.join("ONLY.ARW");
+        fs::copy(sample, &arw).unwrap();
+        let before = fs::read(&arw).unwrap();
+        set_photo_positions(&[arw.to_string_lossy().into_owned()], 59.437, 24.7536).unwrap();
+        let after = fs::read(&arw).unwrap();
+        assert_eq!(before, after);
+        let sidecar = dir.join("ONLY.xmp");
+        assert!(sidecar.is_file());
+        let xml = fs::read_to_string(&sidecar).unwrap();
+        assert!(xml.contains("exif:GPSLatitude"));
+        assert!(xml.contains("59.43700000N"));
+        let meta = metadata::read_metadata(&arw).unwrap();
+        assert!((meta.latitude.unwrap() - 59.437).abs() < 0.0002);
+        assert!((meta.longitude.unwrap() - 24.7536).abs() < 0.0002);
+        let points = metadata::folder_geo_points(&dir, false).unwrap();
+        assert_eq!(points.len(), 1);
+        assert!((points[0].latitude - 59.437).abs() < 0.0002);
     }
 }

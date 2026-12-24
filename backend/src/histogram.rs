@@ -1,8 +1,23 @@
-use std::path::Path;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
+};
 
 use serde::Serialize;
 
 use crate::photoshot;
+
+fn histogram_cache() -> &'static Mutex<HashMap<PathBuf, (String, Histogram)>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (String, Histogram)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn invalidate_all() {
+    if let Ok(mut guard) = histogram_cache().lock() {
+        guard.clear();
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +34,14 @@ fn empty_bins() -> Vec<u32> {
 
 pub fn image_histogram(path: &Path) -> Result<Histogram, String> {
     let viewable = photoshot::resolve_viewable_path(path)?;
+    let stamp = crate::folder_cache::path_stamp(&viewable);
+    if let Ok(guard) = histogram_cache().lock() {
+        if let Some((cached_stamp, histogram)) = guard.get(&viewable) {
+            if cached_stamp == &stamp {
+                return Ok(histogram.clone());
+            }
+        }
+    }
     let image = image::open(&viewable).map_err(|err| {
         if photoshot::is_arw_path(path) || photoshot::is_arw_path(&photoshot::display_image_path(path))
         {
@@ -48,12 +71,16 @@ pub fn image_histogram(path: &Path) -> Result<Histogram, String> {
             luminance[luma.min(255)] += 1;
         }
     }
-    Ok(Histogram {
+    let histogram = Histogram {
         red,
         green,
         blue,
         luminance,
-    })
+    };
+    if let Ok(mut guard) = histogram_cache().lock() {
+        guard.insert(viewable, (stamp, histogram.clone()));
+    }
+    Ok(histogram)
 }
 
 #[cfg(test)]

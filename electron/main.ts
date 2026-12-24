@@ -94,6 +94,11 @@ app.whenReady().then(() => {
     }
     if (cmd === "open_position_editor") {
       const paths = Array.isArray(args.paths) ? args.paths.map(String) : [];
+      const folder = typeof args.folder === "string" ? args.folder : "";
+      const lastLatitude =
+        typeof args.lastLatitude === "number" ? String(args.lastLatitude) : "";
+      const lastLongitude =
+        typeof args.lastLongitude === "number" ? String(args.lastLongitude) : "";
       if (positionWindow && !positionWindow.isDestroyed()) {
         positionWindow.focus();
         return null;
@@ -116,7 +121,13 @@ app.whenReady().then(() => {
           webgl: true,
         },
       });
-      const query = `editor=position&paths=${encodeURIComponent(JSON.stringify(paths))}`;
+      const query = new URLSearchParams({
+        editor: "position",
+        paths: JSON.stringify(paths),
+        folder,
+        lastLatitude,
+        lastLongitude,
+      }).toString();
       const devServer = process.env.VITE_DEV_SERVER_URL;
       if (devServer) {
         void positionWindow.loadURL(`${devServer}?${query}`);
@@ -125,6 +136,9 @@ app.whenReady().then(() => {
           query: {
             editor: "position",
             paths: JSON.stringify(paths),
+            folder,
+            lastLatitude,
+            lastLongitude,
           },
         });
       }

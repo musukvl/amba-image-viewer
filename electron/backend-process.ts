@@ -26,8 +26,8 @@ export function resolveBackendBinary(): string {
     process.cwd(),
   ];
   const names = [
-    path.join("backend", "target", "debug", backendBinaryName()),
     path.join("backend", "target", "release", backendBinaryName()),
+    path.join("backend", "target", "debug", backendBinaryName()),
   ];
   for (const root of roots) {
     for (const relative of names) {

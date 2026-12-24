@@ -45,6 +45,7 @@ pub fn watch_folder(
     let mut watcher = RecommendedWatcher::new(
         move |result: Result<notify::Event, notify::Error>| match result {
             Ok(_) => {
+                crate::folder_cache::invalidate(&watched);
                 emit("folder-changed", watched.to_string_lossy().to_string());
             }
             Err(err) => {

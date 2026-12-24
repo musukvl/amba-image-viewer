@@ -4,11 +4,14 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Mutex,
+    time::{Duration, Instant},
 };
 
 use crate::folders::{self, FolderEntry, OpenFolderResult};
 
 static HOST_CACHE: Mutex<Option<Vec<(String, String)>>> = Mutex::new(None);
+static MOUNT_CACHE: Mutex<Option<(Instant, Vec<(String, String, String)>)>> = Mutex::new(None);
+const MOUNT_CACHE_TTL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SmbUrl {
@@ -622,6 +625,21 @@ fn mount_table_hosts() -> Vec<String> {
 }
 
 fn mount_table_shares() -> Vec<(String, String, String)> {
+    if let Ok(guard) = MOUNT_CACHE.lock() {
+        if let Some((cached_at, shares)) = guard.as_ref() {
+            if cached_at.elapsed() < MOUNT_CACHE_TTL {
+                return shares.clone();
+            }
+        }
+    }
+    let shares = read_mount_table();
+    if let Ok(mut guard) = MOUNT_CACHE.lock() {
+        *guard = Some((Instant::now(), shares.clone()));
+    }
+    shares
+}
+
+fn read_mount_table() -> Vec<(String, String, String)> {
     let mut shares = Vec::new();
     #[cfg(unix)]
     {
@@ -677,8 +695,7 @@ pub fn open_network_folder(raw: &str, show_hidden: bool) -> Result<Option<OpenFo
         return list_smb_server(raw).map(Some);
     }
     let local = resolve_local_path(raw)?;
-    let canonical = folders::canonical_directory(&local)?;
-    let entries = folders::list_directory(&canonical, show_hidden)?;
+    let (canonical, entries, _) = crate::folder_cache::snapshot(&local, show_hidden)?;
     Ok(Some(folders::folder_result(
         folders::ui_path(&canonical),
         &canonical,

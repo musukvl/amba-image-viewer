@@ -1,3 +1,4 @@
+mod folder_cache;
 mod folders;
 mod gps_write;
 mod histogram;
@@ -88,6 +89,39 @@ fn arg_strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
                 .ok_or_else(|| format!("Invalid argument: {key}"))
         })
         .collect()
+}
+
+fn invalidate_after_command(cmd: &str, args: &Value) {
+    match cmd {
+        "rename_path" => {
+            if let Ok(path) = arg_path(args, "path") {
+                folder_cache::invalidate(&path);
+            }
+        }
+        "create_folder" => {
+            if let Ok(parent) = arg_path(args, "parent") {
+                folder_cache::invalidate(&parent);
+            }
+        }
+        "copy_paths" | "move_paths" => {
+            if let Ok(dest) = arg_path(args, "destDir") {
+                folder_cache::invalidate(&dest);
+            }
+            if let Ok(sources) = arg_strings(args, "sources") {
+                for source in sources {
+                    folder_cache::invalidate(&folders::decode_ui_path(&source));
+                }
+            }
+        }
+        "trash_paths" | "set_photo_positions" => {
+            if let Ok(paths) = arg_strings(args, "paths") {
+                for path in paths {
+                    folder_cache::invalidate(&folders::decode_ui_path(&path));
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn parse_conflict(args: &Value) -> Result<ConflictChoice, String> {
@@ -301,7 +335,11 @@ pub fn run_backend() -> Result<(), String> {
                     Err(err) => Err(err),
                 }
             } else {
-                handle_command(&backend, cmd, &args)
+                let result = handle_command(&backend, cmd, &args);
+                if result.is_ok() {
+                    invalidate_after_command(cmd, &args);
+                }
+                result
             };
             let response = match result {
                 Ok(value) => json!({ "id": id, "ok": true, "result": value }),

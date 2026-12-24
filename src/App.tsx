@@ -36,6 +36,7 @@ import {
   trashPaths,
   watchFolder,
 } from "./backend";
+import { readLastPhotoPosition, writeLastPhotoPosition } from "./lastPosition";
 import { AddressBar } from "./components/AddressBar";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { ContextMenu } from "./components/ContextMenu";
@@ -183,6 +184,7 @@ function App() {
   const [treeRefreshKey, setTreeRefreshKey] = useState(0);
   const folderRequest = useRef(0);
   const folderGeoCache = useRef(new Map<string, GeoPoint[]>());
+  const lastPhotoPosition = useRef(readLastPhotoPosition());
   const watchErrorRef = useRef<string | null>(null);
   const persistReady = useRef(false);
   const lastFolderRef = useRef<string | null>(null);
@@ -546,6 +548,21 @@ function App() {
       setOperation("gps", null);
     };
   }, [currentFolder, geoEpoch, jpegScanKey, setOperation, showHidden]);
+
+  useEffect(() => {
+    const selectedPoint = primary
+      ? geoPoints.find((point) => point.path === primary.path)
+      : undefined;
+    const latest = selectedPoint ?? geoPoints[geoPoints.length - 1];
+    if (!latest) {
+      return;
+    }
+    lastPhotoPosition.current = {
+      latitude: latest.latitude,
+      longitude: latest.longitude,
+    };
+    writeLastPhotoPosition(lastPhotoPosition.current);
+  }, [geoPoints, primary]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1068,7 +1085,11 @@ function App() {
         event.preventDefault();
         const paths = selected.filter((item) => item.isJpeg).map((item) => item.path);
         if (paths.length > 0) {
-          void openPositionEditor(paths).catch((err: unknown) => {
+          const selectedPoint = primary
+            ? geoPoints.find((point) => point.path === primary.path)
+            : undefined;
+          const latest = selectedPoint ?? geoPoints[geoPoints.length - 1] ?? lastPhotoPosition.current;
+          void openPositionEditor(paths, currentFolder, latest).catch((err: unknown) => {
             setStatusKind("error");
             setStatus(errorMessage(err));
           });
@@ -1397,7 +1418,11 @@ function App() {
             if (paths.length === 0) {
               return;
             }
-            void openPositionEditor(paths).catch((err: unknown) => {
+            const selectedPoint = primary
+              ? geoPoints.find((point) => point.path === primary.path)
+              : undefined;
+            const latest = selectedPoint ?? geoPoints[geoPoints.length - 1] ?? lastPhotoPosition.current;
+            void openPositionEditor(paths, currentFolder, latest).catch((err: unknown) => {
               setStatusKind("error");
               setStatus(errorMessage(err));
             });

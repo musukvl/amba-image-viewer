@@ -118,7 +118,7 @@ fn find_named<'a>(entries: &'a [FolderEntry], wanted: &str) -> Option<&'a Folder
         .find(|entry| !entry.is_dir && names_match(&entry.name, wanted))
 }
 
-pub fn group_folder(parent: &Path, entries: &[FolderEntry]) -> Vec<Photoshot> {
+pub(crate) fn group_folder(parent: &Path, entries: &[FolderEntry]) -> Vec<Photoshot> {
     let files: Vec<&FolderEntry> = entries.iter().filter(|entry| !entry.is_dir).collect();
     let mut shots_by_stem: HashMap<String, Photoshot> = HashMap::new();
     let mut used_jpegs: HashSet<String> = HashSet::new();
@@ -372,17 +372,15 @@ pub fn shot_count(items: &[FolderEntry]) -> usize {
 }
 
 pub fn shot_for_path(path: &Path) -> Option<Photoshot> {
-    let parent = path.parent()?;
-    let entries = folders::list_directory(parent, true).ok()?;
-    let shots = group_folder(parent, &entries);
-    let wanted = folders::simplify_path(path.to_path_buf());
-    shots.into_iter().find(|shot| {
-        shot.path == wanted
-            || shot.arw.as_ref().map(|member| &member.path) == Some(&wanted)
-            || shot.preview_jpeg.as_ref().map(|member| &member.path) == Some(&wanted)
-            || shot.sidecars.iter().any(|member| member.path == wanted)
-            || shot.renderings.iter().any(|member| member.path == wanted)
-    })
+    crate::folder_cache::shot_for_path(path)
+}
+
+pub(crate) fn shot_matches_path(shot: &Photoshot, wanted: &Path) -> bool {
+    shot.path == wanted
+        || shot.arw.as_ref().map(|member| member.path.as_path()) == Some(wanted)
+        || shot.preview_jpeg.as_ref().map(|member| member.path.as_path()) == Some(wanted)
+        || shot.sidecars.iter().any(|member| member.path == wanted)
+        || shot.renderings.iter().any(|member| member.path == wanted)
 }
 
 pub fn is_rendering_path(path: &Path) -> bool {

@@ -105,7 +105,7 @@ fn encode_jpeg(image: image::DynamicImage) -> Result<Vec<u8>, String> {
 
 const JPEG_HEADER_LIMIT: usize = 1024 * 1024;
 
-fn read_jpeg_header_bytes(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_jpeg_header_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let mut file = fs::File::open(path).map_err(|err| io_error_message(err, path))?;
     let mut bytes = Vec::new();
     let mut start = [0u8; 2];
@@ -668,14 +668,14 @@ pub fn read_image_path(path: &Path) -> Result<String, String> {
         return Err("File disappeared during open".into());
     }
     let viewable = crate::photoshot::resolve_viewable_path(path)?;
-    let bytes = fs::read(&viewable).map_err(|err| io_error_message(err, &viewable))?;
-    image::load_from_memory(&bytes).map_err(|err| {
-        if crate::photoshot::is_arw_path(path) {
-            format!("ARW cannot be rendered: {err}")
+    let header = read_jpeg_header_bytes(&viewable)?;
+    if header.len() < 2 || header[0] != 0xFF || header[1] != 0xD8 {
+        return Err(if crate::photoshot::is_arw_path(path) {
+            "ARW cannot be rendered".into()
         } else {
-            format!("JPEG cannot be decoded: {err}")
-        }
-    })?;
+            "JPEG cannot be decoded".into()
+        });
+    }
     Ok(crate::folders::local_fs_ui_path(&absolute_path(&viewable)))
 }
 

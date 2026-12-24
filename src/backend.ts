@@ -159,8 +159,17 @@ export async function pathExists(path: string): Promise<boolean> {
   return invoke<boolean>("path_exists", { path });
 }
 
-export async function openPositionEditor(paths: string[]): Promise<void> {
-  await invoke("open_position_editor", { paths });
+export async function openPositionEditor(
+  paths: string[],
+  folder: string | null,
+  lastKnown: { latitude: number; longitude: number } | null,
+): Promise<void> {
+  await invoke("open_position_editor", {
+    paths,
+    folder,
+    lastLatitude: lastKnown?.latitude ?? null,
+    lastLongitude: lastKnown?.longitude ?? null,
+  });
 }
 
 export async function onPositionSaved(
