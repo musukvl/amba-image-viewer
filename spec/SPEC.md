@@ -262,7 +262,7 @@ Folder view must stay responsive. Thumbnail lookup order for each JPEG:
 2. Operating system thumbnail, if available
 3. Generate a thumbnail from the JPEG and store it in a temporary folder
 
-On macOS and Windows, Amba reads operating-system thumbnails through Electron `nativeImage.createThumbnailFromPath`. On Ubuntu, Amba reads the freedesktop thumbnail cache. If the operating-system thumbnail is missing, Amba generates one.
+On macOS and Windows, Amba reads and generates operating-system thumbnails through Electron `nativeImage.createThumbnailFromPath`. On Ubuntu, Amba reads a valid freedesktop thumbnail cache entry and, on a miss, writes a `large` PNG with `Thumb::URI` and `Thumb::MTime`. If operating-system generation is unavailable, Amba generates a thumbnail itself.
 
 Generated thumbnails live under the OS temp directory, in an Amba-specific cache folder. The cache key is derived from absolute path, modified time, and file size. If any of those change, Amba treats the cache entry as stale.
 

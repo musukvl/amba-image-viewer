@@ -190,24 +190,220 @@ fn linux_file_uri(path: &Path) -> String {
     format!("file://{}", percent_encode_file_path(&absolute.to_string_lossy()))
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_THUMBNAIL_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+fn linux_thumbnail_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        if let Some(root) = TEST_THUMBNAIL_ROOT.with(|slot| slot.borrow().clone()) {
+            return Some(root);
+        }
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(xdg).join("thumbnails"));
+    }
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(|home| PathBuf::from(home).join(".cache/thumbnails"))
+}
+
+fn file_mtime_secs(path: &Path) -> Option<u64> {
+    fs::metadata(path)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_secs())
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn png_text_map(bytes: &[u8]) -> Option<std::collections::HashMap<String, String>> {
+    if bytes.len() < 8 || &bytes[..8] != b"\x89PNG\r\n\x1a\n" {
+        return None;
+    }
+    let mut texts = std::collections::HashMap::new();
+    let mut index = 8;
+    while index + 12 <= bytes.len() {
+        let length = u32::from_be_bytes(bytes[index..index + 4].try_into().ok()?) as usize;
+        let kind = &bytes[index + 4..index + 8];
+        let data_start = index + 8;
+        let data_end = data_start.checked_add(length)?;
+        if data_end + 4 > bytes.len() {
+            return None;
+        }
+        if kind == b"tEXt" {
+            if let Some(split) = bytes[data_start..data_end].iter().position(|byte| *byte == 0) {
+                let key = String::from_utf8_lossy(&bytes[data_start..data_start + split]).into_owned();
+                let value =
+                    String::from_utf8_lossy(&bytes[data_start + split + 1..data_end]).into_owned();
+                texts.insert(key, value);
+            }
+        }
+        index = data_end + 4;
+        if kind == b"IEND" {
+            break;
+        }
+    }
+    Some(texts)
+}
+
+fn insert_png_text(png: &[u8], entries: &[(&str, &str)]) -> Option<Vec<u8>> {
+    if png.len() < 12 || &png[..8] != b"\x89PNG\r\n\x1a\n" {
+        return None;
+    }
+    let mut iend = None;
+    let mut index = 8;
+    while index + 12 <= png.len() {
+        let length = u32::from_be_bytes(png[index..index + 4].try_into().ok()?) as usize;
+        let kind = &png[index + 4..index + 8];
+        if kind == b"IEND" {
+            iend = Some(index);
+            break;
+        }
+        index = index.checked_add(12 + length)?;
+    }
+    let iend = iend?;
+    let mut out = png[..iend].to_vec();
+    for (key, value) in entries {
+        let mut data = Vec::with_capacity(key.len() + 1 + value.len());
+        data.extend_from_slice(key.as_bytes());
+        data.push(0);
+        data.extend_from_slice(value.as_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(b"tEXt");
+        out.extend_from_slice(&data);
+        let mut crc_input = b"tEXt".to_vec();
+        crc_input.extend_from_slice(&data);
+        out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+    }
+    out.extend_from_slice(&png[iend..]);
+    Some(out)
+}
+
+fn os_thumbnail_is_fresh(path: &Path, candidate: &Path, uri: &str) -> bool {
+    let Ok(bytes) = fs::read(candidate) else {
+        return false;
+    };
+    let Some(texts) = png_text_map(&bytes) else {
+        return false;
+    };
+    if texts.get("Thumb::URI").map(String::as_str) != Some(uri) {
+        return false;
+    }
+    let Some(mtime) = texts.get("Thumb::MTime").and_then(|value| value.parse::<u64>().ok()) else {
+        return false;
+    };
+    if file_mtime_secs(path) != Some(mtime) {
+        return false;
+    }
+    if let Some(size) = texts.get("Thumb::Size").and_then(|value| value.parse::<u64>().ok()) {
+        if fs::metadata(path).map(|metadata| metadata.len()).ok() != Some(size) {
+            return false;
+        }
+    }
+    true
+}
+
 fn os_thumbnail(path: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         let uri = linux_file_uri(path);
         let digest = md5_hex(uri.as_bytes());
-        let home = std::env::var_os("HOME")?;
-        for size in ["large", "normal", "x-large"] {
-            let candidate = PathBuf::from(&home)
-                .join(".cache/thumbnails")
-                .join(size)
-                .join(format!("{digest}.png"));
-            if candidate.is_file() {
+        let root = linux_thumbnail_root()?;
+        for size in ["large", "x-large", "xx-large", "normal"] {
+            let candidate = root.join(size).join(format!("{digest}.png"));
+            if candidate.is_file() && os_thumbnail_is_fresh(path, &candidate, &uri) {
                 return Some(candidate);
             }
         }
     }
     let _ = path;
     None
+}
+
+fn restrict_thumbnail_dir(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    let _ = dir;
+}
+
+fn store_linux_os_thumbnail(path: &Path, bytes: &[u8]) -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let root = linux_thumbnail_root()?;
+        let uri = linux_file_uri(path);
+        let digest = md5_hex(uri.as_bytes());
+        let size_dir = root.join("large");
+        fs::create_dir_all(&size_dir).ok()?;
+        restrict_thumbnail_dir(&root);
+        restrict_thumbnail_dir(&size_dir);
+        let image = image::load_from_memory(bytes).ok()?;
+        let oriented = apply_orientation(image, jpeg_orientation(bytes));
+        let thumb = oriented.thumbnail(THUMB_SIZE, THUMB_SIZE);
+        let mut png = Vec::new();
+        thumb
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .ok()?;
+        let mtime = file_mtime_secs(path)?.to_string();
+        let size = fs::metadata(path).ok()?.len().to_string();
+        let png = insert_png_text(
+            &png,
+            &[
+                ("Software", "Amba"),
+                ("Thumb::URI", &uri),
+                ("Thumb::MTime", &mtime),
+                ("Thumb::Size", &size),
+                ("Thumb::Mimetype", "image/jpeg"),
+            ],
+        )?;
+        let dest = size_dir.join(format!("{digest}.png"));
+        let tmp = size_dir.join(format!(
+            ".{digest}.png.amba-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::write(&tmp, png).ok()?;
+        if fs::rename(&tmp, &dest).is_err() {
+            let _ = fs::remove_file(&tmp);
+            return None;
+        }
+        restrict_thumbnail_dir(&size_dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o600));
+        }
+        Some(dest)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (path, bytes);
+        None
+    }
 }
 
 fn thumbnail_file_result(
@@ -383,6 +579,9 @@ pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
         return Ok(thumbnail_file_result(path, &cache_path, "image/jpeg", "generated"));
     }
     let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
+    if let Some(os_path) = store_linux_os_thumbnail(path, &bytes) {
+        return Ok(thumbnail_file_result(path, &os_path, "image/png", "os"));
+    }
     generated_thumbnail(path, &bytes, &cache_path)
 }
 
@@ -417,6 +616,28 @@ pub fn read_image_path(path: &Path) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::time::{Duration, SystemTime};
+
+    struct CacheHomeGuard {
+        dir: PathBuf,
+    }
+
+    impl CacheHomeGuard {
+        fn new(name: &str) -> Self {
+            let dir = temp_dir(&format!("xdg-{name}"));
+            TEST_THUMBNAIL_ROOT.with(|slot| {
+                *slot.borrow_mut() = Some(dir.join("thumbnails"));
+            });
+            Self { dir }
+        }
+    }
+
+    impl Drop for CacheHomeGuard {
+        fn drop(&mut self) {
+            TEST_THUMBNAIL_ROOT.with(|slot| {
+                *slot.borrow_mut() = None;
+            });
+        }
+    }
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("amba-thumbs-{name}"));
@@ -455,30 +676,45 @@ mod tests {
 
     #[test]
     fn generated_cache_lives_under_os_temp_dir() {
+        let _cache = CacheHomeGuard::new("tmp-cache");
         let dir = temp_dir("tmp-cache");
         let jpeg = dir.join("plain.jpg");
         write_plain_jpeg(&jpeg, [9, 8, 7]);
         let result = load_thumbnail(&jpeg).unwrap();
-        assert_eq!(result.source, "generated");
-        let metadata = fs::metadata(&jpeg).unwrap();
-        let modified_ms = metadata
-            .modified()
-            .ok()
-            .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|duration| duration.as_millis() as i64)
-            .unwrap_or(0);
-        let cache_path = cache_path_for(&jpeg, modified_ms, metadata.len());
-        assert!(cache_path.starts_with(crate::state::runtime_dir()));
-        assert!(thumbnail_dir().starts_with(crate::state::runtime_dir()));
-        assert!(cache_path.is_file());
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(result.source, "os");
+            let file_path = PathBuf::from(result.file_path.unwrap());
+            assert!(file_path.starts_with(_cache.dir.join("thumbnails").join("large")));
+            assert!(file_path.is_file());
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            assert_eq!(result.source, "generated");
+            let metadata = fs::metadata(&jpeg).unwrap();
+            let modified_ms = metadata
+                .modified()
+                .ok()
+                .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_millis() as i64)
+                .unwrap_or(0);
+            let cache_path = cache_path_for(&jpeg, modified_ms, metadata.len());
+            assert!(cache_path.starts_with(crate::state::runtime_dir()));
+            assert!(thumbnail_dir().starts_with(crate::state::runtime_dir()));
+            assert!(cache_path.is_file());
+        }
     }
 
     #[test]
     fn stale_generated_cache_does_not_skip_embedded_thumbnail() {
+        let _cache = CacheHomeGuard::new("embedded-first");
         let dir = temp_dir("embedded-first");
         let jpeg = dir.join("with-thumb.jpg");
         write_plain_jpeg(&jpeg, [1, 2, 3]);
         let generated = load_thumbnail(&jpeg).unwrap();
+        #[cfg(target_os = "linux")]
+        assert_eq!(generated.source, "os");
+        #[cfg(not(target_os = "linux"))]
         assert_eq!(generated.source, "generated");
 
         let full = fs::read(&jpeg).unwrap();
@@ -497,10 +733,15 @@ mod tests {
         assert!(uri.starts_with("file:///"));
         assert!(uri.contains("%20"));
         assert!(!uri.contains(' '));
+        let paren = linux_file_uri(Path::new("/tmp/album (1)/shot.jpg"));
+        assert!(paren.contains("%28"));
+        assert!(paren.contains("%29"));
+        assert!(!paren.contains('('));
     }
 
     #[test]
     fn fresh_generated_cache_hit_skips_undecodable_jpeg_body() {
+        let _cache = CacheHomeGuard::new("generated-skip-decode");
         let dir = temp_dir("generated-skip-decode");
         let jpeg = dir.join("plain.jpg");
         let mut body = vec![0xFF, 0xD8, 0xFF, 0xD9];
@@ -525,9 +766,11 @@ mod tests {
 
     #[test]
     fn changed_mtime_invalidates_generated_cache_entry() {
+        let cache = CacheHomeGuard::new("mtime-invalidate");
         let dir = temp_dir("mtime-invalidate");
         let jpeg = dir.join("plain.jpg");
         write_plain_jpeg(&jpeg, [4, 5, 6]);
+        fs::write(cache.dir.join("thumbnails"), b"not-a-dir").unwrap();
         let first_meta = fs::metadata(&jpeg).unwrap();
         let first_mtime = first_meta
             .modified()
@@ -558,5 +801,70 @@ mod tests {
         assert_ne!(first_cache, second_cache);
         load_thumbnail(&jpeg).unwrap();
         assert!(second_cache.is_file());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn os_cache_hit_returns_valid_freedesktop_thumbnail() {
+        let cache = CacheHomeGuard::new("os-hit");
+        let dir = temp_dir("os-hit");
+        let jpeg = dir.join("plain.jpg");
+        write_plain_jpeg(&jpeg, [11, 22, 33]);
+        let first = load_thumbnail(&jpeg).unwrap();
+        assert_eq!(first.source, "os");
+        let second = load_thumbnail(&jpeg).unwrap();
+        assert_eq!(second.source, "os");
+        assert_eq!(first.file_path, second.file_path);
+        let png = fs::read(first.file_path.unwrap()).unwrap();
+        let texts = png_text_map(&png).unwrap();
+        assert_eq!(
+            texts.get("Thumb::URI").map(String::as_str),
+            Some(linux_file_uri(&jpeg).as_str())
+        );
+        assert!(texts.contains_key("Thumb::MTime"));
+        assert!(cache.dir.join("thumbnails").join("large").is_dir());
+        let _ = cache;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stale_os_thumbnail_is_treated_as_a_miss() {
+        let _cache = CacheHomeGuard::new("os-stale");
+        let dir = temp_dir("os-stale");
+        let jpeg = dir.join("plain.jpg");
+        write_plain_jpeg(&jpeg, [40, 41, 42]);
+        let first = load_thumbnail(&jpeg).unwrap();
+        assert_eq!(first.source, "os");
+        let later = SystemTime::now() + Duration::from_secs(8);
+        fs::File::options()
+            .write(true)
+            .open(&jpeg)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        let second = load_thumbnail(&jpeg).unwrap();
+        assert_eq!(second.source, "os");
+        assert_ne!(first.file_path, None);
+        let png = fs::read(second.file_path.unwrap()).unwrap();
+        let texts = png_text_map(&png).unwrap();
+        assert_eq!(
+            texts.get("Thumb::MTime").and_then(|value| value.parse::<u64>().ok()),
+            file_mtime_secs(&jpeg)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unwritable_os_cache_falls_back_to_tmp_generation() {
+        let cache = CacheHomeGuard::new("os-fallback");
+        let dir = temp_dir("os-fallback");
+        let jpeg = dir.join("plain.jpg");
+        write_plain_jpeg(&jpeg, [70, 71, 72]);
+        fs::create_dir_all(&cache.dir).unwrap();
+        fs::write(cache.dir.join("thumbnails"), b"not-a-dir").unwrap();
+        let _ = cache;
+        let result = load_thumbnail(&jpeg).unwrap();
+        assert_eq!(result.source, "generated");
+        assert!(result.file_path.is_some());
     }
 }

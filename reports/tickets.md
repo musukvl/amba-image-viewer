@@ -41,12 +41,7 @@ Amba now runs as an Electron app. Earlier P0 file-loss, viewer, and watcher defe
 | [#89](https://github.com/musukvl/amba-image-viewer/issues/89) | Migrate the desktop shell from Tauri to Electron | Done on this Ubuntu machine |
 | [#67](https://github.com/musukvl/amba-image-viewer/issues/67) | Normalize Windows paths and show all drives in the tree | Done |
 | [#85](https://github.com/musukvl/amba-image-viewer/issues/85) | Support case-only renames on Windows and macOS | Done |
-
-## Partial
-
-| Issue | Ticket | Status |
-| --- | --- | --- |
-| [#54](https://github.com/musukvl/amba-image-viewer/issues/54) | Populate the OS thumbnail cache and generate thumbnails through OS APIs | Reads OS thumbnails: Electron `nativeImage.createThumbnailFromPath` on macOS/Windows, freedesktop cache on Ubuntu. Does not yet write the shared OS cache. |
+| [#54](https://github.com/musukvl/amba-image-viewer/issues/54) | Populate the OS thumbnail cache and generate thumbnails through OS APIs | Done on Ubuntu: validates and writes the freedesktop cache. macOS/Windows generate through Electron `nativeImage.createThumbnailFromPath`. |
 
 ## Still open
 
