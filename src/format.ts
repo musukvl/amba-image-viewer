@@ -17,9 +17,15 @@ export function formatTime(ms: number | null): string {
 
 export function parentPath(path: string): string {
   const normalized = path.replace(/[\\/]+$/, "");
+  if (/^[A-Za-z]:$/.test(normalized)) {
+    return `${normalized}\\`;
+  }
   const index = Math.max(normalized.lastIndexOf("/"), normalized.lastIndexOf("\\"));
   if (index <= 0) {
     return normalized.startsWith("/") ? "/" : normalized;
+  }
+  if (index === 2 && /^[A-Za-z]:/.test(normalized)) {
+    return `${normalized.slice(0, 2)}\\`;
   }
   return normalized.slice(0, index);
 }

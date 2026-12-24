@@ -60,7 +60,7 @@ fn save_shell_state(
     )
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_folder(
     app: AppHandle,
     path: String,
@@ -69,7 +69,7 @@ fn open_folder(
     folders::open_folder_path(&app, &path, show_hidden.unwrap_or(false))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_dir(
     app: AppHandle,
     path: String,
@@ -99,22 +99,22 @@ fn is_jpeg_path(path: String) -> bool {
     folders::is_jpeg_path(PathBuf::from(path).as_path())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_metadata(path: String) -> Result<FileMetadata, String> {
     metadata::read_metadata(PathBuf::from(path).as_path())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn folder_geo_points(path: String, show_hidden: Option<bool>) -> Result<Vec<GeoPoint>, String> {
     metadata::folder_geo_points(PathBuf::from(path).as_path(), show_hidden.unwrap_or(false))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn load_thumbnail(path: String) -> Result<ThumbnailResult, String> {
     thumbnails::load_thumbnail(PathBuf::from(path).as_path())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_image_data_url(path: String) -> Result<String, String> {
     thumbnails::read_image_data_url(PathBuf::from(path).as_path())
 }
@@ -129,7 +129,7 @@ fn preview_conflicts(sources: Vec<String>, dest_dir: String) -> Result<Vec<Strin
     ops::preview_conflicts(&sources, PathBuf::from(dest_dir).as_path())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn copy_paths(
     sources: Vec<String>,
     dest_dir: String,
@@ -138,7 +138,7 @@ fn copy_paths(
     ops::copy_paths(&sources, PathBuf::from(dest_dir).as_path(), conflict)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn move_paths(
     sources: Vec<String>,
     dest_dir: String,
@@ -152,7 +152,7 @@ fn create_folder(parent: String, name: String) -> Result<FileOpResult, String> {
     ops::create_folder(PathBuf::from(parent).as_path(), &name)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn trash_paths(paths: Vec<String>) -> Result<FileOpResult, String> {
     ops::trash_paths(&paths)
 }

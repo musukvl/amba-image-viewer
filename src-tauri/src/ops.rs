@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -312,6 +313,43 @@ pub fn rename_path(path: &Path, new_name: &str) -> Result<FileOpResult, String> 
     })
 }
 
+fn canonical_key(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn independent_sources(sources: &[String]) -> Vec<String> {
+    let paths: Vec<PathBuf> = sources.iter().map(PathBuf::from).collect();
+    let selected: HashSet<PathBuf> = paths.iter().map(|path| canonical_key(path)).collect();
+    let mut covered_sidecars = HashSet::new();
+    for path in &paths {
+        if is_jpeg_path(path) {
+            if let Some(sidecar) = find_sidecar(path) {
+                covered_sidecars.insert(canonical_key(&sidecar));
+            }
+        }
+    }
+    let selected_dirs: Vec<PathBuf> = paths
+        .iter()
+        .filter(|path| path.is_dir())
+        .map(|path| canonical_key(path))
+        .collect();
+
+    sources
+        .iter()
+        .filter(|source| {
+            let path = PathBuf::from(source);
+            let key = canonical_key(&path);
+            if covered_sidecars.contains(&key) {
+                return false;
+            }
+            !selected_dirs
+                .iter()
+                .any(|dir| key != *dir && key.starts_with(dir) && selected.contains(dir))
+        })
+        .cloned()
+        .collect()
+}
+
 fn transfer_paths(
     sources: &[String],
     dest_dir: &Path,
@@ -319,6 +357,7 @@ fn transfer_paths(
     move_items: bool,
 ) -> Result<FileOpResult, String> {
     let dest_dir = crate::folders::canonical_directory(dest_dir)?;
+    let sources = independent_sources(sources);
     let mut count = 0usize;
     let mut skipped = 0usize;
     let mut partial = None;
@@ -467,13 +506,14 @@ fn dest_conflict_for_unit(unit: &TransferUnit, dest_dir: &Path) -> bool {
 
 pub fn preview_conflicts(sources: &[String], dest_dir: &Path) -> Result<Vec<String>, String> {
     let dest_dir = crate::folders::canonical_directory(dest_dir)?;
+    let sources = independent_sources(sources);
     let mut conflicts = Vec::new();
     for source in sources {
-        let source_path = PathBuf::from(source);
+        let source_path = PathBuf::from(&source);
         fs::metadata(&source_path).map_err(|err| io_error_message(err, &source_path))?;
         let unit = unit_for(&source_path);
         if dest_conflict_for_unit(&unit, &dest_dir) {
-            conflicts.push(source.clone());
+            conflicts.push(source);
         }
     }
     Ok(conflicts)
@@ -510,6 +550,7 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> 
 }
 
 pub fn trash_paths(paths: &[String]) -> Result<FileOpResult, String> {
+    let paths = independent_sources(paths);
     let mut count = 0usize;
     let mut partial = None;
     for path in paths {
@@ -861,5 +902,25 @@ mod tests {
         .unwrap();
         assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"new-jpeg");
         assert!(!dest.join("photo.jpg.xmp").exists());
+    }
+
+    #[test]
+    fn move_jpeg_and_its_sidecar_together() {
+        let src = temp_dir("move-pair-src");
+        let dest = temp_dir("move-pair-dest");
+        write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"jpeg-c", b"xmp-c");
+        move_paths(
+            &[
+                src.join("photo.jpg").to_string_lossy().into_owned(),
+                src.join("photo.jpg.xmp").to_string_lossy().into_owned(),
+            ],
+            &dest,
+            ConflictChoice::KeepBoth,
+        )
+        .unwrap();
+        assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"jpeg-c");
+        assert_eq!(fs::read(dest.join("photo.jpg.xmp")).unwrap(), b"xmp-c");
+        assert!(!src.join("photo.jpg").exists());
+        assert!(!src.join("photo.jpg.xmp").exists());
     }
 }

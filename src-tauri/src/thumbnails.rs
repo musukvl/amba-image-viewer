@@ -6,6 +6,7 @@ use std::{
 
 use base64::Engine;
 use image::ImageFormat;
+use exif::{In, Reader, Tag};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -57,13 +58,46 @@ fn to_data_url(bytes: &[u8], mime: &str) -> String {
     )
 }
 
-fn encode_jpeg(image: image::DynamicImage) -> Result<Vec<u8>, String> {
-    let thumb = image.thumbnail(THUMB_SIZE, THUMB_SIZE);
+fn jpeg_orientation(bytes: &[u8]) -> u32 {
+    Reader::new()
+        .read_from_container(&mut Cursor::new(bytes))
+        .ok()
+        .and_then(|exif| exif.get_field(Tag::Orientation, In::PRIMARY)?.value.get_uint(0))
+        .unwrap_or(1)
+}
+
+fn apply_orientation(image: image::DynamicImage, orientation: u32) -> image::DynamicImage {
+    match orientation {
+        2 => image.fliph(),
+        3 => image.rotate180(),
+        4 => image.flipv(),
+        5 => image.rotate90().fliph(),
+        6 => image.rotate90(),
+        7 => image.rotate270().fliph(),
+        8 => image.rotate270(),
+        _ => image,
+    }
+}
+
+fn oriented_jpeg_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    let orientation = jpeg_orientation(bytes);
+    if orientation <= 1 {
+        return Some(bytes.to_vec());
+    }
+    let image = image::load_from_memory(bytes).ok()?;
+    encode_jpeg_raw(apply_orientation(image, orientation)).ok()
+}
+
+fn encode_jpeg_raw(image: image::DynamicImage) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    thumb
+    image
         .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Jpeg)
         .map_err(|err| format!("Could not encode thumbnail: {err}"))?;
     Ok(bytes)
+}
+
+fn encode_jpeg(image: image::DynamicImage) -> Result<Vec<u8>, String> {
+    encode_jpeg_raw(image.thumbnail(THUMB_SIZE, THUMB_SIZE))
 }
 
 fn embedded_jpeg_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -235,7 +269,7 @@ fn generated_thumbnail(
 
     match image::load_from_memory(bytes) {
         Ok(image) => {
-            let encoded = encode_jpeg(image)?;
+            let encoded = encode_jpeg(apply_orientation(image, jpeg_orientation(bytes)))?;
             fs::create_dir_all(thumbnail_dir()).ok();
             fs::write(cache_path, &encoded).ok();
             Ok(ThumbnailResult {
@@ -273,9 +307,10 @@ pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
     let cache_path = cache_path_for(path, modified_ms, metadata.len());
     let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
     if let Some(embedded) = embedded_jpeg_thumbnail(&bytes) {
+        let oriented = oriented_jpeg_bytes(&embedded).unwrap_or(embedded);
         return Ok(ThumbnailResult {
             path: path.to_string_lossy().into_owned(),
-            data_url: Some(to_data_url(&embedded, "image/jpeg")),
+            data_url: Some(to_data_url(&oriented, "image/jpeg")),
             source: "embedded".into(),
             error: None,
         });

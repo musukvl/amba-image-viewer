@@ -113,9 +113,9 @@ function sortEntries(entries: FolderEntry[]): FolderEntry[] {
       if (left.entry.isDir !== right.entry.isDir) {
         return left.entry.isDir ? -1 : 1;
       }
-      const byName = left.entry.name.localeCompare(right.entry.name, undefined, {
-        sensitivity: "accent",
-      });
+      const byName = left.entry.name
+        .toLowerCase()
+        .localeCompare(right.entry.name.toLowerCase());
       return byName !== 0 ? byName : left.index - right.index;
     })
     .map((item) => item.entry);

@@ -93,19 +93,32 @@ fn system_time_ms(time: std::io::Result<std::time::SystemTime>) -> Option<i64> {
         .map(|duration| duration.as_millis() as i64)
 }
 
+pub fn simplify_path(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(stripped) = text.strip_prefix(r"\\?\") {
+        if let Some(unc) = stripped.strip_prefix(r"UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        return PathBuf::from(stripped);
+    }
+    path
+}
+
 pub fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
     let metadata = fs::metadata(path).map_err(|err| io_error_message(err, path))?;
     if !metadata.is_dir() {
         return Err("Path is not a directory".to_string());
     }
-    fs::canonicalize(path).or_else(|_| Ok(path.to_path_buf()))
+    fs::canonicalize(path)
+        .map(simplify_path)
+        .or_else(|_| Ok(path.to_path_buf()))
 }
 
 pub fn parent_directory(path: &Path) -> Result<PathBuf, String> {
     fs::metadata(path).map_err(|err| io_error_message(err, path))?;
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = simplify_path(fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
     match canonical.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => Ok(parent.to_path_buf()),
+        Some(parent) if !parent.as_os_str().is_empty() => Ok(simplify_path(parent.to_path_buf())),
         _ => Ok(canonical),
     }
 }
@@ -127,7 +140,9 @@ fn entry_from_path(path: &Path) -> Result<FolderEntry, String> {
         size: if is_dir { 0 } else { metadata.len() },
         modified_ms: system_time_ms(metadata.modified()),
         created_ms: system_time_ms(metadata.created()),
-        path: path.to_string_lossy().into_owned(),
+        path: simplify_path(path.to_path_buf())
+            .to_string_lossy()
+            .into_owned(),
         name,
     })
 }

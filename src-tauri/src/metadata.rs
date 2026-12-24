@@ -73,11 +73,11 @@ fn field_text(exif: &exif::Exif, tag: Tag) -> Option<String> {
     })
 }
 
-fn rational_to_f64(value: &exif::Rational) -> f64 {
+fn rational_to_f64(value: &exif::Rational) -> Option<f64> {
     if value.denom == 0 {
-        0.0
+        None
     } else {
-        value.num as f64 / value.denom as f64
+        Some(value.num as f64 / value.denom as f64)
     }
 }
 
@@ -89,9 +89,9 @@ fn gps_coord(exif: &exif::Exif, tag: Tag, reftag: Tag) -> Option<f64> {
     if values.len() < 3 {
         return None;
     }
-    let mut coord = rational_to_f64(&values[0])
-        + rational_to_f64(&values[1]) / 60.0
-        + rational_to_f64(&values[2]) / 3600.0;
+    let mut coord = rational_to_f64(&values[0])?
+        + rational_to_f64(&values[1])? / 60.0
+        + rational_to_f64(&values[2])? / 3600.0;
     if let Some(reference) = field_text(exif, reftag) {
         let upper = reference.to_ascii_uppercase();
         if upper.starts_with('S') || upper.starts_with('W') {
@@ -106,7 +106,7 @@ fn gps_altitude(exif: &exif::Exif) -> Option<f64> {
     let Value::Rational(values) = &field.value else {
         return None;
     };
-    let mut altitude = rational_to_f64(values.first()?);
+    let mut altitude = rational_to_f64(values.first()?)?;
     let below_sea_level = exif
         .get_field(Tag::GPSAltitudeRef, In::PRIMARY)
         .and_then(|field| field.value.get_uint(0))
@@ -409,21 +409,29 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
     Ok(result)
 }
 
+fn jpeg_gps(path: &Path) -> Option<(f64, f64)> {
+    let file = fs::File::open(path).ok()?;
+    let exif = Reader::new()
+        .read_from_container(&mut BufReader::new(file))
+        .ok()?;
+    let latitude = gps_coord(&exif, Tag::GPSLatitude, Tag::GPSLatitudeRef)?;
+    let longitude = gps_coord(&exif, Tag::GPSLongitude, Tag::GPSLongitudeRef)?;
+    Some((latitude, longitude))
+}
+
 pub fn folder_geo_points(folder: &Path, show_hidden: bool) -> Result<Vec<GeoPoint>, String> {
     let entries = crate::folders::list_directory(folder, show_hidden)?;
     let mut points = Vec::new();
     for entry in entries.into_iter().filter(|entry| entry.is_jpeg) {
-        let Ok(metadata) = read_metadata(Path::new(&entry.path)) else {
+        let Some((latitude, longitude)) = jpeg_gps(Path::new(&entry.path)) else {
             continue;
         };
-        if let (Some(latitude), Some(longitude)) = (metadata.latitude, metadata.longitude) {
-            points.push(GeoPoint {
-                path: entry.path,
-                name: entry.name,
-                latitude,
-                longitude,
-            });
-        }
+        points.push(GeoPoint {
+            path: entry.path,
+            name: entry.name,
+            latitude,
+            longitude,
+        });
     }
     Ok(points)
 }

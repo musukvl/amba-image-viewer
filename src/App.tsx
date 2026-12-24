@@ -146,6 +146,7 @@ function App() {
   const [paneSizes, setPaneSizes] = useState<PaneSizes>(DEFAULT_PANE_SIZES);
   const [metadata, setMetadata] = useState<FileMetadata | null>(null);
   const [geoPoints, setGeoPoints] = useState<GeoPoint[]>([]);
+  const [geoLoading, setGeoLoading] = useState(false);
   const [thumbnails, setThumbnails] = useState<Record<string, ThumbnailResult>>({});
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [imageError, setImageError] = useState<string | null>(null);
@@ -157,6 +158,7 @@ function App() {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [trashTargets, setTrashTargets] = useState<SelectionItem[] | null>(null);
   const [treeRefreshKey, setTreeRefreshKey] = useState(0);
+  const folderRequest = useRef(0);
   const persistReady = useRef(false);
   const lastFolderRef = useRef<string | null>(null);
   const paneSizesRef = useRef(paneSizes);
@@ -222,7 +224,12 @@ function App() {
 
   const refreshFolder = useCallback(
     async (path: string, keepSelection = true) => {
+      const requestId = folderRequest.current + 1;
+      folderRequest.current = requestId;
       const opened = await openFolder(path, showHidden);
+      if (requestId !== folderRequest.current) {
+        return opened;
+      }
       setCurrentFolder(opened.path);
       setAddressValue(opened.path);
       setEntries(opened.entries);
@@ -255,7 +262,11 @@ function App() {
   const navigateTo = useCallback(
     async (path: string) => {
       try {
+        const requestId = folderRequest.current + 1;
         const opened = await refreshFolder(path, false);
+        if (requestId !== folderRequest.current) {
+          return true;
+        }
         setSelected([]);
         setCenterMode("folder");
         setStatusKind("info");
@@ -394,6 +405,7 @@ function App() {
       if (!currentFolder) {
         return;
       }
+      setGeoLoading(true);
       try {
         if (selected.length > 1) {
           const jpegPaths = selected.filter((item) => item.isJpeg);
@@ -448,6 +460,10 @@ function App() {
           setStatusKind("error");
           setStatus(errorMessage(err));
         }
+      } finally {
+        if (!cancelled) {
+          setGeoLoading(false);
+        }
       }
     }
     void loadSideData();
@@ -464,6 +480,8 @@ function App() {
         setImageError(null);
         return;
       }
+      setImageSrc(null);
+      setImageError(null);
       try {
         const src = await readImageDataUrl(primary.path);
         if (!cancelled) {
@@ -481,7 +499,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [folderView, primary]);
+  }, [folderView, jpegScanKey, primary]);
 
   useEffect(() => {
     let cancelled = false;
@@ -489,7 +507,13 @@ function App() {
       if (!folderView) {
         return;
       }
-      const pending = jpegEntries.filter((entry) => !thumbnailsRef.current[entry.path]);
+      const pending = jpegEntries.filter((entry) => {
+        const thumb = thumbnailsRef.current[entry.path];
+        if (!thumb) {
+          return true;
+        }
+        return thumb.path !== `${entry.path}:${entry.modifiedMs ?? ""}:${entry.size}`;
+      });
       let index = 0;
       async function worker() {
         while (!cancelled && index < pending.length) {
@@ -498,14 +522,20 @@ function App() {
           try {
             const thumb = await loadThumbnail(entry.path);
             if (!cancelled) {
-              setThumbnails((current) => ({ ...current, [entry.path]: thumb }));
+              setThumbnails((current) => ({
+                ...current,
+                [entry.path]: {
+                  ...thumb,
+                  path: `${entry.path}:${entry.modifiedMs ?? ""}:${entry.size}`,
+                },
+              }));
             }
           } catch (err: unknown) {
             if (!cancelled) {
               setThumbnails((current) => ({
                 ...current,
                 [entry.path]: {
-                  path: entry.path,
+                  path: `${entry.path}:${entry.modifiedMs ?? ""}:${entry.size}`,
                   dataUrl: null,
                   source: "missing",
                   error: errorMessage(err),
@@ -523,7 +553,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [folderView, jpegEntries]);
+  }, [folderView, jpegEntries, jpegScanKey]);
 
   const loadChildren = useCallback(
     (path: string) => listDir(path, showHidden),
@@ -1023,27 +1053,7 @@ function App() {
                   : "Folder"}
           </div>
           <div className="pane-body center-body">
-            {selected.length > 1 ? (
-              <div className="placeholder-card">
-                <h2>{selected.length} selected</h2>
-                <p>Copy, move, or trash the current selection.</p>
-              </div>
-            ) : primary?.isJpeg && !folderView ? (
-              <JpegViewer
-                src={imageSrc}
-                error={imageError}
-                canGoPrevious={selectedJpegIndex > 0}
-                canGoNext={selectedJpegIndex >= 0 && selectedJpegIndex < jpegEntries.length - 1}
-                onPrevious={() => selectJpegAt(selectedJpegIndex - 1)}
-                onNext={() => selectJpegAt(selectedJpegIndex + 1)}
-              />
-            ) : primary && !primary.isDir ? (
-              <FileInfo
-                metadata={metadata}
-                fallbackName={primary.name}
-                fallbackPath={primary.path}
-              />
-            ) : (
+            {folderView ? (
               <FolderGrid
                 entries={entries}
                 selectedPaths={selectedPaths}
@@ -1071,6 +1081,28 @@ function App() {
                   setMenu({ x: event.clientX, y: event.clientY });
                 }}
               />
+            ) : selected.length > 1 ? (
+              <div className="placeholder-card">
+                <h2>{selected.length} selected</h2>
+                <p>Copy, move, or trash the current selection.</p>
+              </div>
+            ) : primary?.isJpeg && !folderView ? (
+              <JpegViewer
+                src={imageSrc}
+                error={imageError}
+                canGoPrevious={selectedJpegIndex > 0}
+                canGoNext={selectedJpegIndex >= 0 && selectedJpegIndex < jpegEntries.length - 1}
+                onPrevious={() => selectJpegAt(selectedJpegIndex - 1)}
+                onNext={() => selectJpegAt(selectedJpegIndex + 1)}
+              />
+            ) : primary && !primary.isDir ? (
+              <FileInfo
+                metadata={metadata}
+                fallbackName={primary.name}
+                fallbackPath={primary.path}
+              />
+            ) : (
+              <p className="placeholder">Select a JPEG to preview it.</p>
             )}
           </div>
         </section>
@@ -1123,7 +1155,9 @@ function App() {
                   }
                 }}
               />
-              {folderView && selected.length <= 1 && ungeotagged.length > 0 ? (
+              {geoLoading ? (
+                <p className="placeholder">Scanning folder for GPS…</p>
+              ) : folderView && selected.length <= 1 && ungeotagged.length > 0 ? (
                 <p className="placeholder">
                   No GPS: {ungeotagged.map((entry) => entry.name).join(", ")}
                 </p>
