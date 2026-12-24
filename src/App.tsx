@@ -155,6 +155,7 @@ function App() {
   const [conflictName, setConflictName] = useState<string | null>(null);
   const [applyConflictToRest, setApplyConflictToRest] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [trashTargets, setTrashTargets] = useState<SelectionItem[] | null>(null);
   const [treeRefreshKey, setTreeRefreshKey] = useState(0);
   const persistReady = useRef(false);
   const lastFolderRef = useRef<string | null>(null);
@@ -185,6 +186,13 @@ function App() {
   const jpegEntries = useMemo(
     () => entries.filter((entry) => entry.isJpeg),
     [entries],
+  );
+  const jpegScanKey = useMemo(
+    () =>
+      jpegEntries
+        .map((entry) => `${entry.path}:${entry.modifiedMs ?? ""}:${entry.size}`)
+        .join("|"),
+    [jpegEntries],
   );
   const primary = selected.length === 1 ? selected[0] : null;
   const folderView =
@@ -230,16 +238,12 @@ function App() {
         }
       }
       if (!keepSelection) {
-        setSelected([{ path: opened.path, name: opened.path, isDir: true, isJpeg: false }]);
-        setCenterMode("auto");
+        setSelected([]);
+        setCenterMode("folder");
       } else {
         setSelected((current) =>
-          current.filter(
-            (item) =>
-              item.isDir && item.path === opened.path
-                ? true
-                : opened.entries.some((entry) => entry.path === item.path) ||
-                  item.path === opened.path,
+          current.filter((item) =>
+            opened.entries.some((entry) => entry.path === item.path),
           ),
         );
       }
@@ -252,8 +256,8 @@ function App() {
     async (path: string) => {
       try {
         const opened = await refreshFolder(path, false);
-        setSelected([{ path: opened.path, name: opened.path, isDir: true, isJpeg: false }]);
-        setCenterMode("auto");
+        setSelected([]);
+        setCenterMode("folder");
         setStatusKind("info");
         setStatus(`${opened.itemCount} items, ${opened.jpegCount} JPEGs`);
         persistReady.current = true;
@@ -450,7 +454,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentFolder, folderView, primary, selected, showHidden]);
+  }, [currentFolder, folderView, jpegScanKey, primary, selected, showHidden]);
 
   useEffect(() => {
     let cancelled = false;
@@ -735,15 +739,27 @@ function App() {
     await startTransfer(clipboard.paths, destDir, clipboard.mode);
   }
 
-  async function runTrash() {
-    if (selected.length === 0) {
+  function actionableSelection(items: SelectionItem[] = selected): SelectionItem[] {
+    return items.filter((item) => item.path !== currentFolder);
+  }
+
+  function runTrash() {
+    const targets = actionableSelection();
+    if (targets.length === 0) {
       return;
     }
-    if (!window.confirm(`Move ${selected.length} item(s) to Trash?`)) {
+    setTrashTargets(targets);
+  }
+
+  async function confirmTrash() {
+    if (!trashTargets || trashTargets.length === 0) {
+      setTrashTargets(null);
       return;
     }
+    const targets = trashTargets;
+    setTrashTargets(null);
     try {
-      const result = await trashPaths(selected.map((item) => item.path));
+      const result = await trashPaths(targets.map((item) => item.path));
       setStatusKind(result.partialFailure ? "error" : "info");
       setStatus(result.partialFailure ?? result.message);
       setSelected([]);
@@ -816,9 +832,15 @@ function App() {
         setCenterMode("folder");
         setStatus(`${items.length} selected`);
       } else if (event.key === "c" && mod) {
-        setClipboard({ mode: "copy", paths: selected.map((item) => item.path) });
+        const paths = actionableSelection().map((item) => item.path);
+        if (paths.length > 0) {
+          setClipboard({ mode: "copy", paths });
+        }
       } else if (event.key === "x" && mod) {
-        setClipboard({ mode: "cut", paths: selected.map((item) => item.path) });
+        const paths = actionableSelection().map((item) => item.path);
+        if (paths.length > 0) {
+          setClipboard({ mode: "cut", paths });
+        }
       } else if (event.key === "v" && mod) {
         void pasteInto(currentFolder);
       } else if (event.key === "Delete") {
@@ -869,7 +891,7 @@ function App() {
     showHidden,
     selectedPaths,
     loadChildren,
-    onSelect: (item: SelectionItem, event: React.MouseEvent) => {
+            onSelect: (item: SelectionItem, event: React.MouseEvent) => {
       void (async () => {
         if (item.isDir && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
           await navigateTo(item.path);
@@ -885,6 +907,10 @@ function App() {
         }
         applySelection(item, event, ordered);
       })();
+    },
+            onContextSelect: (item: SelectionItem, event: React.MouseEvent) => {
+      applySelection(item, { ctrlKey: false, metaKey: false, shiftKey: false }, entries.map(toSelection), true);
+      setMenu({ x: event.clientX, y: event.clientY });
     },
     onOpenFolder: (path: string) => void navigateTo(path),
     onDropOnFolder: (sourcePath: string, destFolder: string, copy: boolean) => {
@@ -1035,6 +1061,15 @@ function App() {
                   void openItem(toSelection(entry));
                 }}
                 onOpen={(entry) => void openItem(toSelection(entry))}
+                onContextMenuItem={(entry, event) => {
+                  applySelection(
+                    toSelection(entry),
+                    { ctrlKey: false, metaKey: false, shiftKey: false },
+                    jpegEntries.map(toSelection),
+                    true,
+                  );
+                  setMenu({ x: event.clientX, y: event.clientY });
+                }}
               />
             )}
           </div>
@@ -1111,7 +1146,10 @@ function App() {
           <button
             type="button"
             onClick={() => {
-              setClipboard({ mode: "copy", paths: selected.map((item) => item.path) });
+              const paths = actionableSelection().map((item) => item.path);
+              if (paths.length > 0) {
+                setClipboard({ mode: "copy", paths });
+              }
               setMenu(null);
             }}
           >
@@ -1120,7 +1158,10 @@ function App() {
           <button
             type="button"
             onClick={() => {
-              setClipboard({ mode: "cut", paths: selected.map((item) => item.path) });
+              const paths = actionableSelection().map((item) => item.path);
+              if (paths.length > 0) {
+                setClipboard({ mode: "cut", paths });
+              }
               setMenu(null);
             }}
           >
@@ -1194,6 +1235,27 @@ function App() {
                   setRenameTarget(null);
                 }}
               >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {trashTargets ? (
+        <div className="dialog-backdrop">
+          <div className="dialog">
+            <p>Move {trashTargets.length} item(s) to Trash?</p>
+            <ul className="dialog-list">
+              {trashTargets.map((item) => (
+                <li key={item.path}>{item.name}</li>
+              ))}
+            </ul>
+            <div className="dialog-actions">
+              <button type="button" onClick={() => void confirmTrash()}>
+                Move to Trash
+              </button>
+              <button type="button" onClick={() => setTrashTargets(null)}>
                 Cancel
               </button>
             </div>

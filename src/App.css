@@ -478,6 +478,18 @@ input {
   border: 1px solid #3c3c3c;
 }
 
+.dialog-list {
+  max-height: 180px;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  overflow: auto;
+}
+
+.app-error {
+  padding: 24px;
+  color: #ffb4a8;
+}
+
 .dialog-actions {
   display: flex;
   flex-wrap: wrap;

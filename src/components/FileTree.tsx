@@ -7,6 +7,7 @@ type FileTreeProps = {
   selectedPaths: Set<string>;
   loadChildren: (path: string) => Promise<FolderEntry[]>;
   onSelect: (item: SelectionItem, event: MouseEvent) => void;
+  onContextSelect?: (item: SelectionItem, event: MouseEvent) => void;
   onOpenFolder: (path: string) => void;
   onDropOnFolder?: (sourcePath: string, destFolder: string, copy: boolean) => void;
   treeRoot?: string;
@@ -139,6 +140,7 @@ export function FileTree({
   selectedPaths,
   loadChildren,
   onSelect,
+  onContextSelect,
   onOpenFolder,
   onDropOnFolder,
   treeRoot,
@@ -291,6 +293,19 @@ export function FileTree({
               if (source) {
                 onDropOnFolder?.(source, entry.path, event.ctrlKey || event.metaKey);
               }
+            }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onContextSelect?.(
+                {
+                  path: entry.path,
+                  name: entry.name,
+                  isDir: entry.isDir,
+                  isJpeg: entry.isJpeg,
+                },
+                event,
+              );
             }}
           >
             {entry.isDir ? (

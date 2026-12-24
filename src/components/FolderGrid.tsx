@@ -7,6 +7,7 @@ type FolderGridProps = {
   thumbnails: Record<string, ThumbnailResult | undefined>;
   onSelect: (entry: FolderEntry, event: MouseEvent) => void;
   onOpen: (entry: FolderEntry) => void;
+  onContextMenuItem?: (entry: FolderEntry, event: MouseEvent) => void;
   onDragStartItem?: (path: string, event: DragEvent<HTMLElement>) => void;
 };
 
@@ -33,6 +34,7 @@ export function FolderGrid({
   thumbnails,
   onSelect,
   onOpen,
+  onContextMenuItem,
   onDragStartItem,
 }: FolderGridProps) {
   const jpegs = entries.filter((entry) => entry.isJpeg);
@@ -58,6 +60,11 @@ export function FolderGrid({
             }}
             onClick={(event) => onSelect(entry, event)}
             onDoubleClick={() => onOpen(entry)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onContextMenuItem?.(entry, event);
+            }}
           >
             <div className="thumb-frame">{thumbnailBody(entry, thumb)}</div>
             <span className="thumb-name">{entry.name}</span>

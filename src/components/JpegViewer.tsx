@@ -5,6 +5,7 @@ import {
   useState,
   type WheelEvent as ReactWheelEvent,
 } from "react";
+import "pixi.js/unsafe-eval";
 import { Application, Sprite, Texture } from "pixi.js";
 
 type JpegViewerProps = {
@@ -30,6 +31,7 @@ export function JpegViewer({
   const [scale, setScale] = useState(1);
   const [appReady, setAppReady] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
+  const [initError, setInitError] = useState<string | null>(null);
   const scaleRef = useRef(1);
   const panRef = useRef({ x: 0, y: 0 });
 
@@ -39,8 +41,10 @@ export function JpegViewer({
       return;
     }
     let disposed = false;
+    let started = false;
     const app = new Application();
     setAppReady(false);
+    setInitError(null);
     void app
       .init({
         backgroundAlpha: 0,
@@ -48,6 +52,7 @@ export function JpegViewer({
         resizeTo: host,
       })
       .then(() => {
+        started = true;
         if (disposed) {
           app.destroy(true);
           return;
@@ -55,13 +60,22 @@ export function JpegViewer({
         host.appendChild(app.canvas);
         appRef.current = app;
         setAppReady(true);
+      })
+      .catch((err: unknown) => {
+        if (!disposed) {
+          setInitError(
+            err instanceof Error ? err.message : "The photo viewer could not start.",
+          );
+        }
       });
     return () => {
       disposed = true;
       setAppReady(false);
       destroySprite();
       appRef.current = null;
-      app.destroy(true);
+      if (started) {
+        app.destroy(true);
+      }
       host.replaceChildren();
     };
   }, []);
@@ -215,7 +229,7 @@ export function JpegViewer({
     sprite.position.set(panRef.current.x, panRef.current.y);
   }
 
-  const shownError = error ?? decodeError;
+  const shownError = error ?? initError ?? decodeError;
 
   return (
     <div className="jpeg-viewer-shell">

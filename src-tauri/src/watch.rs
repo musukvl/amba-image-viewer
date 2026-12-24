@@ -3,7 +3,7 @@ use std::{
     sync::Mutex,
 };
 
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
 use tauri::{AppHandle, Emitter};
 
 use crate::folders::canonical_directory;
@@ -38,8 +38,8 @@ pub fn watch_folder(app: &AppHandle, state: &WatchState, path: PathBuf) -> Resul
 
     let handle = app.clone();
     let watched = canonical.clone();
-    let mut watcher =
-        notify::recommended_watcher(move |result: Result<notify::Event, notify::Error>| {
+    let mut watcher = RecommendedWatcher::new(
+        move |result: Result<notify::Event, notify::Error>| {
             match result {
                 Ok(_) => {
                     let _ = handle.emit("folder-changed", watched.to_string_lossy().to_string());
@@ -56,8 +56,10 @@ pub fn watch_folder(app: &AppHandle, state: &WatchState, path: PathBuf) -> Resul
                     let _ = handle.emit("folder-watch-error", message);
                 }
             }
-        })
-        .map_err(|err| format!("Could not watch folder: {err}"))?;
+        },
+        Config::default().with_event_kinds(EventKindMask::CORE),
+    )
+    .map_err(|err| format!("Could not watch folder: {err}"))?;
     watcher
         .watch(&canonical, RecursiveMode::NonRecursive)
         .map_err(|err| format!("Could not watch folder: {err}"))?;

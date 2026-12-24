@@ -140,6 +140,9 @@ fn keep_both_primary_name(
 }
 
 fn copy_one(source: &Path, dest: &Path) -> Result<(), String> {
+    if same_path(source, dest) {
+        return Err("Cannot copy a file onto itself".into());
+    }
     if source.is_dir() {
         copy_dir(source, dest)
     } else {
@@ -161,15 +164,87 @@ fn copy_dir(source: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn remove_existing(path: &Path) -> Result<(), String> {
+fn trash_existing(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Ok(());
     }
+    trash::delete(path).map_err(|err| format!("Could not move to Trash: {err}"))
+}
+
+fn discard_path(path: &Path) {
     if path.is_dir() {
-        fs::remove_dir_all(path).map_err(|err| io_error_message(err, path))
+        let _ = fs::remove_dir_all(path);
     } else {
-        fs::remove_file(path).map_err(|err| io_error_message(err, path))
+        let _ = fs::remove_file(path);
     }
+}
+
+fn unique_sibling(dest: &Path) -> PathBuf {
+    let parent = dest.parent().unwrap_or_else(|| Path::new(""));
+    let name = dest
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("item");
+    for index in 0..10_000 {
+        let candidate = parent.join(format!(".amba-replace-{index}-{name}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    parent.join(format!(".amba-replace-{name}"))
+}
+
+fn source_inside_dest(source: &Path, dest: &Path) -> bool {
+    let source = fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+    let dest = fs::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
+    source != dest && source.starts_with(&dest)
+}
+
+fn replace_path(source: &Path, dest: &Path, move_items: bool) -> Result<(), String> {
+    if same_path(source, dest) {
+        return Err("Cannot replace a file with itself".into());
+    }
+    if dest.exists() && dest.is_dir() && source_inside_dest(source, dest) {
+        return Err("Cannot replace a folder with an item inside it".into());
+    }
+    if !dest.exists() {
+        return if move_items {
+            move_one(source, dest)
+        } else {
+            copy_one(source, dest)
+        };
+    }
+
+    let staged = unique_sibling(dest);
+    let moved_source = if move_items {
+        if fs::rename(source, &staged).is_ok() {
+            true
+        } else {
+            copy_one(source, &staged)?;
+            false
+        }
+    } else {
+        copy_one(source, &staged)?;
+        false
+    };
+
+    if let Err(err) = trash_existing(dest) {
+        if moved_source {
+            let _ = fs::rename(&staged, source);
+        } else {
+            discard_path(&staged);
+        }
+        return Err(err);
+    }
+    fs::rename(&staged, dest).map_err(|err| io_error_message(err, &staged))?;
+    if move_items && !moved_source {
+        if source.is_dir() {
+            fs::remove_dir_all(source).map_err(|err| io_error_message(err, source))?;
+        } else {
+            fs::remove_file(source).map_err(|err| io_error_message(err, source))?;
+        }
+    }
+    Ok(())
 }
 
 fn move_one(source: &Path, dest: &Path) -> Result<(), String> {
@@ -273,7 +348,10 @@ fn transfer_paths(
         let sidecar_dest_conflict = sidecar_namer(&dest_name)
             .map(|name| dest_dir.join(name).exists())
             .unwrap_or(false);
-        let conflict_exists = (primary_dest.exists() && !same_path(&unit.primary, &primary_dest))
+        let copying_onto_self =
+            !move_items && same_path(&unit.primary, &primary_dest);
+        let conflict_exists = copying_onto_self
+            || (primary_dest.exists() && !same_path(&unit.primary, &primary_dest))
             || sidecar_dest_conflict;
 
         if move_items && same_path(unit.primary.parent().unwrap_or(Path::new("")), &dest_dir) {
@@ -281,8 +359,13 @@ fn transfer_paths(
             continue;
         }
 
+        let mut replacing = false;
         if conflict_exists {
-            match conflict {
+            match if copying_onto_self {
+                ConflictChoice::KeepBoth
+            } else {
+                conflict
+            } {
                 ConflictChoice::Skip => {
                     skipped += 1;
                     continue;
@@ -302,37 +385,41 @@ fn transfer_paths(
                     if same_path(&unit.primary, &primary_dest) {
                         return Err("Cannot replace a file with itself".into());
                     }
-                    remove_existing(&primary_dest)?;
-                    if let Some(sidecar_name) = sidecar_namer(&dest_name) {
-                        let sidecar_dest = dest_dir.join(sidecar_name);
-                        if unit
-                            .sidecar
-                            .as_ref()
-                            .map(|sidecar| !same_path(sidecar, &sidecar_dest))
-                            .unwrap_or(true)
-                        {
-                            remove_existing(&sidecar_dest)?;
-                        }
+                    if primary_dest.exists()
+                        && primary_dest.is_dir()
+                        && source_inside_dest(&unit.primary, &primary_dest)
+                    {
+                        return Err("Cannot replace a folder with an item inside it".into());
                     }
+                    replacing = true;
                 }
             }
         }
 
         let final_primary = dest_dir.join(&dest_name);
-        if move_items {
+        let previous_sidecar = if replacing {
+            find_sidecar(&final_primary)
+        } else {
+            None
+        };
+        if replacing {
+            replace_path(&unit.primary, &final_primary, move_items)?;
+        } else if move_items {
             move_one(&unit.primary, &final_primary)?;
         } else {
             copy_one(&unit.primary, &final_primary)?;
         }
         count += 1;
 
-        if let Some(sidecar) = unit.sidecar {
+        if let Some(sidecar) = unit.sidecar.as_ref() {
             let sidecar_dest =
-                dest_dir.join(sidecar_name_for(&dest_name, &sidecar, &unit.primary));
-            let sidecar_result = if move_items {
-                move_one(&sidecar, &sidecar_dest)
+                dest_dir.join(sidecar_name_for(&dest_name, sidecar, &unit.primary));
+            let sidecar_result = if replacing {
+                replace_path(sidecar, &sidecar_dest, move_items)
+            } else if move_items {
+                move_one(sidecar, &sidecar_dest)
             } else {
-                copy_one(&sidecar, &sidecar_dest)
+                copy_one(sidecar, &sidecar_dest)
             };
             if let Err(err) = sidecar_result {
                 let action = if move_items { "moved" } else { "copied" };
@@ -340,6 +427,13 @@ fn transfer_paths(
                     "Partial failure: JPEG {action}, but sidecar failed: {err}"
                 ));
             }
+            if let Some(old_sidecar) = previous_sidecar {
+                if !same_path(&old_sidecar, &sidecar_dest) && old_sidecar.exists() {
+                    let _ = trash_existing(&old_sidecar);
+                }
+            }
+        } else if let Some(old_sidecar) = previous_sidecar {
+            trash_existing(&old_sidecar)?;
         }
     }
 
@@ -671,5 +765,101 @@ mod tests {
         )
         .unwrap();
         assert_eq!(conflicts, vec![src.join("photo.jpg").to_string_lossy().into_owned()]);
+    }
+
+    #[test]
+    fn copy_into_same_folder_keeps_original_file() {
+        let dir = temp_dir("copy-same-file");
+        let source = dir.join("photo.jpg");
+        fs::write(&source, b"original-bytes").unwrap();
+        copy_paths(
+            &[source.to_string_lossy().into_owned()],
+            &dir,
+            ConflictChoice::KeepBoth,
+        )
+        .unwrap();
+        assert_eq!(fs::read(&source).unwrap(), b"original-bytes");
+        assert_eq!(fs::read(dir.join("photo (1).jpg")).unwrap(), b"original-bytes");
+    }
+
+    #[test]
+    fn copy_folder_into_parent_keeps_original_tree() {
+        let dir = temp_dir("copy-same-folder");
+        let album = dir.join("album");
+        fs::create_dir(&album).unwrap();
+        fs::write(album.join("photo.jpg"), b"nested-bytes").unwrap();
+        copy_paths(
+            &[album.to_string_lossy().into_owned()],
+            &dir,
+            ConflictChoice::KeepBoth,
+        )
+        .unwrap();
+        assert_eq!(fs::read(album.join("photo.jpg")).unwrap(), b"nested-bytes");
+        assert_eq!(
+            fs::read(dir.join("album (1)").join("photo.jpg")).unwrap(),
+            b"nested-bytes"
+        );
+    }
+
+    #[test]
+    fn copy_replace_keeps_destination_when_source_cannot_be_read() {
+        let src = temp_dir("copy-replace-fail-src");
+        let dest = temp_dir("copy-replace-fail-dest");
+        let source = src.join("photo.jpg");
+        let dest_file = dest.join("photo.jpg");
+        fs::write(&source, b"new-jpeg").unwrap();
+        fs::write(&dest_file, b"old-jpeg").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&source, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        let result = copy_paths(
+            &[source.to_string_lossy().into_owned()],
+            &dest,
+            ConflictChoice::Replace,
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&source, fs::Permissions::from_mode(0o644));
+        }
+        assert!(result.is_err());
+        assert_eq!(fs::read(&dest_file).unwrap(), b"old-jpeg");
+    }
+
+    #[test]
+    fn replace_refuses_folder_that_contains_the_source() {
+        let dir = temp_dir("replace-nested");
+        let album = dir.join("Album");
+        let inner = album.join("Album");
+        fs::create_dir_all(&inner).unwrap();
+        fs::write(inner.join("photo.jpg"), b"inner").unwrap();
+        fs::write(album.join("keep.jpg"), b"outer").unwrap();
+        let err = move_paths(
+            &[inner.to_string_lossy().into_owned()],
+            &dir,
+            ConflictChoice::Replace,
+        )
+        .unwrap_err();
+        assert_eq!(err, "Cannot replace a folder with an item inside it");
+        assert_eq!(fs::read(inner.join("photo.jpg")).unwrap(), b"inner");
+        assert_eq!(fs::read(album.join("keep.jpg")).unwrap(), b"outer");
+    }
+
+    #[test]
+    fn copy_replace_drops_old_sidecar_when_replacement_has_none() {
+        let src = temp_dir("copy-replace-sidecar-src");
+        let dest = temp_dir("copy-replace-sidecar-dest");
+        fs::write(src.join("photo.jpg"), b"new-jpeg").unwrap();
+        write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old-jpeg", b"old-xmp");
+        copy_paths(
+            &[src.join("photo.jpg").to_string_lossy().into_owned()],
+            &dest,
+            ConflictChoice::Replace,
+        )
+        .unwrap();
+        assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"new-jpeg");
+        assert!(!dest.join("photo.jpg.xmp").exists());
     }
 }
