@@ -695,12 +695,7 @@ pub fn open_network_folder(raw: &str, show_hidden: bool) -> Result<Option<OpenFo
         return list_smb_server(raw).map(Some);
     }
     let local = resolve_local_path(raw)?;
-    let (canonical, entries, _) = crate::folder_cache::snapshot(&local, show_hidden)?;
-    Ok(Some(folders::folder_result(
-        folders::ui_path(&canonical),
-        &canonical,
-        entries,
-    )))
+    folders::folder_result(&local, show_hidden).map(Some)
 }
 
 pub fn list_network_folder(raw: &str, show_hidden: bool) -> Result<Option<Vec<FolderEntry>>, String> {

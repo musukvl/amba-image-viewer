@@ -32,6 +32,7 @@ version = "0.5.0"
 dependencies = [
  "image",
  "kamadak-exif",
+ "memchr",
  "notify",
  "quick-xml",
  "serde",

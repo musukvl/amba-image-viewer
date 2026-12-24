@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, ipcMain, nativeImage } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { shellSettings } from "./settings.js";
 import { BackendProcess } from "./backend-process.js";
 import { allowMediaPath, handleMediaProtocol, registerMediaScheme } from "./media.js";
 import { installLinuxDesktopIcon } from "./linux-desktop.js";
@@ -26,7 +27,13 @@ function appIconPath(): string | undefined {
     path.join(process.resourcesPath, "icons", "icon.png"),
     path.join(app.getAppPath(), "backend", "icons", "icon.png"),
   ];
-  return candidates.find((candidate) => nativeImage.createFromPath(candidate).isEmpty() === false);
+  return candidates.find(
+    (candidate) => nativeImage.createFromPath(candidate).isEmpty() === false,
+  );
+}
+
+function versionedMediaUrl(url: string, revision: unknown) {
+  return revision ? url + "?v=" + encodeURIComponent(String(revision)) : url;
 }
 
 function appIcon(): Electron.NativeImage | undefined {
@@ -78,23 +85,47 @@ function broadcast(eventName: string, payload: unknown): void {
 app.whenReady().then(() => {
   installLinuxDesktopIcon();
   backend.start();
+  const settings = shellSettings(app.getPath("appData"));
+  let watching = Promise.resolve();
   handleMediaProtocol();
   backend.on("folder-changed", (payload) => broadcast("folder-changed", payload));
   backend.on("folder-watch-error", (payload) => broadcast("folder-watch-error", payload));
 
   ipcMain.handle("amba:invoke", async (_event, cmd: string, args: Record<string, unknown>) => {
+    if (cmd === "load_startup_state") {
+      const { lastFolder, paneSizes } = await settings.load();
+      const resolved = await backend.invoke("resolve_startup_folder", { lastFolder });
+      return { ...(resolved as object), paneSizes };
+    }
+    if (cmd === "save_shell_state") {
+      return settings.save(args);
+    }
+    if (cmd === "watch_folder") {
+      // Rust runs commands concurrently but the desktop owns only one active watch.
+      const next = watching.then(() => backend.invoke(cmd, args));
+      watching = next.then(
+        () => {},
+        () => {},
+      );
+      return next;
+    }
     if (cmd === "load_thumbnail") {
       const filePath = String(args.path ?? "");
-      return loadThumbnail(backend, filePath);
+      const thumb = await loadThumbnail(backend, filePath);
+      return thumb.url
+        ? { ...thumb, url: versionedMediaUrl(thumb.url, args.revision) }
+        : thumb;
     }
     if (cmd === "read_image_url") {
       const filePath = String(args.path ?? "");
       const resolved = String(await backend.invoke("read_image_path", { path: filePath }));
-      return allowMediaPath(resolved);
+      const url = allowMediaPath(resolved);
+      return versionedMediaUrl(url, args.revision);
     }
     if (cmd === "open_position_editor") {
       const paths = Array.isArray(args.paths) ? args.paths.map(String) : [];
       const folder = typeof args.folder === "string" ? args.folder : "";
+      const showHidden = String(args.showHidden === true);
       const lastLatitude =
         typeof args.lastLatitude === "number" ? String(args.lastLatitude) : "";
       const lastLongitude =
@@ -125,6 +156,7 @@ app.whenReady().then(() => {
         editor: "position",
         paths: JSON.stringify(paths),
         folder,
+        showHidden,
         lastLatitude,
         lastLongitude,
       }).toString();
@@ -137,6 +169,7 @@ app.whenReady().then(() => {
             editor: "position",
             paths: JSON.stringify(paths),
             folder,
+            showHidden,
             lastLatitude,
             lastLongitude,
           },
@@ -152,6 +185,7 @@ app.whenReady().then(() => {
       const message = typeof args.message === "string" ? args.message : "";
       if (saved) {
         broadcast("position-saved", {
+          folder: String(args.folder ?? ""),
           message,
           paths: Array.isArray(args.paths) ? args.paths.map(String) : [],
           latitude: typeof args.latitude === "number" ? args.latitude : null,

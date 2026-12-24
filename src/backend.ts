@@ -97,19 +97,19 @@ export async function readMetadata(path: string): Promise<FileMetadata> {
   return invoke<FileMetadata>("read_metadata", { path });
 }
 
-export async function folderGeoPoints(
-  path: string,
-  showHidden: boolean,
-): Promise<GeoPoint[]> {
+export async function folderGeoPoints(path: string, showHidden: boolean): Promise<GeoPoint[]> {
   return invoke<GeoPoint[]>("folder_geo_points", { path, showHidden });
 }
 
-export async function loadThumbnail(path: string): Promise<ThumbnailResult> {
-  return invoke<ThumbnailResult>("load_thumbnail", { path });
+export async function loadThumbnail(
+  path: string,
+  revision?: string,
+): Promise<ThumbnailResult> {
+  return invoke<ThumbnailResult>("load_thumbnail", { path, revision });
 }
 
-export async function readImageUrl(path: string): Promise<string> {
-  return invoke<string>("read_image_url", { path });
+export async function readImageUrl(path: string, revision: string): Promise<string> {
+  return invoke<string>("read_image_url", { path, revision });
 }
 
 export async function imageHistogram(path: string): Promise<Histogram> {
@@ -140,18 +140,19 @@ export async function createFolder(parent: string, name: string): Promise<FileOp
   return invoke<FileOpResult>("create_folder", { parent, name });
 }
 
-export async function trashPaths(paths: string[]): Promise<FileOpResult> {
-  return invoke<FileOpResult>("trash_paths", { paths });
+export async function previewTrash(paths: string[]): Promise<string[]> {
+  return invoke<string[]>("preview_trash", { paths });
+}
+
+export async function trashPaths(paths: string[], confirmed: string[]): Promise<FileOpResult> {
+  return invoke<FileOpResult>("trash_paths", { paths, confirmed });
 }
 
 export async function watchFolder(path: string): Promise<void> {
   await invoke("watch_folder", { path });
 }
 
-export async function previewConflicts(
-  sources: string[],
-  destDir: string,
-): Promise<string[]> {
+export async function previewConflicts(sources: string[], destDir: string): Promise<string[]> {
   return invoke<string[]>("preview_conflicts", { sources, destDir });
 }
 
@@ -161,31 +162,44 @@ export async function pathExists(path: string): Promise<boolean> {
 
 export async function openPositionEditor(
   paths: string[],
-  folder: string | null,
+  folder: string,
+  showHidden: boolean,
   lastKnown: { latitude: number; longitude: number } | null,
 ): Promise<void> {
   await invoke("open_position_editor", {
     paths,
     folder,
+    showHidden,
     lastLatitude: lastKnown?.latitude ?? null,
     lastLongitude: lastKnown?.longitude ?? null,
   });
 }
 
 export type PositionSaved = {
+  folder: string;
   message: string;
   paths: string[];
   latitude: number | null;
   longitude: number | null;
 };
 
-export async function onPositionSaved(
-  handler: (saved: PositionSaved) => void,
-): Promise<() => void> {
+export function savePhotoPositions(paths: string[], latitude: number, longitude: number) {
+  return invoke<string>("set_photo_positions", { paths, latitude, longitude });
+}
+
+export function finishPositionEditor(saved?: PositionSaved) {
+  return invoke<void>(
+    "position_editor_done",
+    saved ? { saved: true, ...saved } : { saved: false },
+  );
+}
+
+export function onPositionSaved(handler: (saved: PositionSaved) => void): () => void {
   return bridge().on("position-saved", (payload) => {
     if (payload && typeof payload === "object") {
       const saved = payload as Partial<PositionSaved>;
       handler({
+        folder: String(saved.folder ?? ""),
         message: String(saved.message ?? ""),
         paths: Array.isArray(saved.paths) ? saved.paths.map(String) : [],
         latitude: typeof saved.latitude === "number" ? saved.latitude : null,
@@ -194,6 +208,7 @@ export async function onPositionSaved(
       return;
     }
     handler({
+      folder: "",
       message: String(payload ?? ""),
       paths: [],
       latitude: null,
@@ -202,16 +217,17 @@ export async function onPositionSaved(
   });
 }
 
-export async function onFolderChanged(
-  handler: (path: string) => void,
-): Promise<() => void> {
+export function onFolderChanged(handler: (path: string) => void): () => void {
   return bridge().on("folder-changed", (payload) => handler(String(payload ?? "")));
 }
 
-export async function onFolderWatchError(
-  handler: (message: string) => void,
-): Promise<() => void> {
-  return bridge().on("folder-watch-error", (payload) => handler(String(payload ?? "")));
+export function onFolderWatchError(
+  handler: (folder: string, message: string) => void,
+): () => void {
+  return bridge().on("folder-watch-error", (payload) => {
+    const error = payload as { folder?: string; message?: string } | null;
+    if (error?.folder) handler(error.folder, error.message ?? "Could not watch folder");
+  });
 }
 
 export function errorMessage(err: unknown): string {

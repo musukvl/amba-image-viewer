@@ -2,7 +2,21 @@
 
 Amba is a cross-platform image-first file manager for macOS, Windows, and Ubuntu. It browses the live filesystem, shows JPEG metadata and maps, and uses XMP sidecars. It does not import photos and does not use a database.
 
-Amba is an Electron + React + TypeScript desktop app with a Rust backend for live filesystem browsing, JPEG viewing, metadata, map, and sidecar-aware file operations.
+## Data flow
+
+| Layer | Responsibility | Entry points |
+| --- | --- | --- |
+| TypeScript and React | Navigation, selection, tree focus, keyboard and pointer events, and which resources each pane displays | [App](src/App.tsx), [folder session](src/useFolderSession.ts), [reducer](src/session.ts), [photo resources](src/usePhotoResources.ts), [thumbnails](src/useThumbnails.ts) |
+| Electron | Windows, IPC, desktop settings, OS thumbnails and delivery of versioned media URLs | [Main process](electron/main.ts), [settings](electron/settings.ts), [media](electron/media.ts) |
+| Rust | Filesystem access and watches, photoshot membership, image processing, metadata, GPS and coordinated file operations | [Commands](backend/src/lib.rs), [folder cache](backend/src/folder_cache.rs), [photoshots](backend/src/photoshot.rs), [metadata](backend/src/metadata.rs), [operations](backend/src/ops.rs) |
+
+1. React requests a folder through Electron. Rust returns physical entries for the tree and grouped cards for the grid. A repeated open checks the current listing before reusing a cached projection.
+2. The reducer accepts the latest response together with its selection and filter. A refresh resolves selected paths against the new snapshot. Watch acknowledgments never change selection.
+3. Selecting a paired XMP row keeps focus on that row and selects the corresponding photoshot. Single-click inspects the shot. Double-click or Enter opens its preview. A separate rendering has its own card.
+4. The inspector follows all member revisions. The viewer, thumbnails and histogram follow the displayed image. The map and inspector take the first complete coordinate pair from the sidecar, JPEG or ARW, in that order.
+5. Before a move to Trash, Rust expands the selection to physical paths. The dialog shows those paths and Rust checks the list again on confirmation. A changed list requires another review.
+
+Electron reads and writes the last folder and pane widths in `com.amba.imageviewer/ui-state.json` under the platform app data directory. Set `AMBA_CONFIG_DIR` to override the directory containing the file. Rust checks whether the saved folder is available and supplies the home folder as a fallback.
 
 ## Repository structure
 
@@ -83,11 +97,12 @@ Create a packaged build for the current platform:
 npm run dist
 ```
 
-Packaged files are written to `release/`.
+Packaged files are written to `release/`. Development uses the debug backend, `npm start` uses the release backend and packaged apps use the staged executable in Electron's resources directory.
 
-Run the Rust tests:
+Run the TypeScript and Rust tests:
 
 ```bash
+npm test
 npm run backend:test
 ```
 

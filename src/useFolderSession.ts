@@ -1,0 +1,140 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import {
+  desktopAvailable,
+  errorMessage,
+  onFolderChanged,
+  onFolderWatchError,
+  onPositionSaved,
+  openFolder,
+  parentFolder,
+  watchFolder,
+  type PositionSaved,
+} from "./backend";
+import { initialSession, sessionReducer, type NavigationTarget } from "./session";
+import { openingFolderStatus } from "./status";
+
+export function useFolderSession(
+  setOperation: (id: string, message: string | null) => void,
+  notify: (message: string, error?: boolean) => void,
+  onSaved: (saved: PositionSaved) => void,
+) {
+  const [session, dispatch] = useReducer(sessionReducer, initialSession);
+  const {
+    folder: { path: currentFolder },
+  } = session;
+  const active = useRef("");
+  const generation = useRef(0);
+  const navigating = useRef(false);
+  const hidden = useRef(false);
+  const pendingHidden = useRef(false);
+  const [requestedHidden, setRequestedHidden] = useState(false);
+  const [addressValue, setAddressValue] = useState("");
+
+  const load = useCallback(
+    async (
+      path: string,
+      mode: "navigate" | "refresh" | "clear" | "parent",
+      filter = pendingHidden.current,
+      target?: NavigationTarget,
+    ) => {
+      const navigation = mode === "navigate" || mode === "parent";
+      if (!navigation && (navigating.current || active.current !== path)) return null;
+      const id = ++generation.current;
+      navigating.current = navigation;
+      pendingHidden.current = filter;
+      setRequestedHidden(filter);
+      dispatch({ type: "request", generation: id });
+      setOperation("folder", openingFolderStatus(path));
+      try {
+        const folderPath = mode === "parent" ? await parentFolder(path) : path;
+        if (id !== generation.current) return null;
+        const folder = await openFolder(folderPath, filter);
+        if (id !== generation.current) return null;
+        active.current = folder.path;
+        hidden.current = filter;
+        dispatch({
+          type: "accept",
+          generation: id,
+          folder,
+          target,
+          keep: mode === "refresh",
+          showHidden: filter,
+        });
+        if (navigation) {
+          setAddressValue(folder.path);
+          notify("");
+        }
+        return folder;
+      } catch (err) {
+        if (id === generation.current) {
+          pendingHidden.current = hidden.current;
+          setRequestedHidden(hidden.current);
+          if (mode === "navigate") setAddressValue(path);
+          notify(errorMessage(err), true);
+        }
+        return null;
+      } finally {
+        if (id === generation.current) {
+          navigating.current = false;
+          setOperation("folder", null);
+        }
+      }
+    },
+    [notify, setOperation],
+  );
+
+  const navigateTo = useCallback(
+    (path: string, target?: NavigationTarget) =>
+      load(path, "navigate", pendingHidden.current, target),
+    [load],
+  );
+  const refreshFolder = useCallback(
+    (path: string, keep = true) => load(path, keep ? "refresh" : "clear"),
+    [load],
+  );
+
+  // A watch acknowledgment never owns the folder or the selection.
+  useEffect(() => {
+    if (!currentFolder || !desktopAvailable()) return;
+    let disposed = false;
+    let timer: number | undefined;
+    const isCurrent = () => !disposed && active.current === currentFolder;
+    const stopChange = onFolderChanged((path) => {
+      if (!isCurrent() || path !== currentFolder) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void refreshFolder(currentFolder), 120);
+    });
+    const stopSaved = onPositionSaved((saved) => {
+      if (!isCurrent() || saved.folder !== currentFolder) return;
+      window.clearTimeout(timer);
+      onSaved(saved);
+      notify(saved.message || "Position saved");
+      void refreshFolder(currentFolder);
+    });
+    const stopErrors = onFolderWatchError((folder, message) => {
+      if (isCurrent() && folder === currentFolder) notify(message, true);
+    });
+    void watchFolder(currentFolder).catch((err) => {
+      if (isCurrent()) notify(errorMessage(err), true);
+    });
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      stopChange();
+      stopSaved();
+      stopErrors();
+    };
+  }, [currentFolder, refreshFolder, notify, onSaved]);
+
+  return {
+    session,
+    dispatch,
+    requestedHidden,
+    addressValue,
+    setAddressValue,
+    navigateTo,
+    refreshFolder,
+    goUp: () => load(currentFolder, "parent"),
+    setShowHidden: (value: boolean) => void load(currentFolder, "refresh", value),
+  };
+}

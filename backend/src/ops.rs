@@ -131,7 +131,7 @@ fn unit_for(path: &Path) -> TransferUnit {
     let primary = if crate::photoshot::is_rendering_path(path) {
         path.to_path_buf()
     } else if let Some(shot) = crate::photoshot::shot_for_path(path) {
-        if members.len() > 1 || shot.arw.is_some() {
+        if members.len() > 1 {
             shot.path
         } else {
             path.to_path_buf()
@@ -737,32 +737,55 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> 
     })
 }
 
-pub fn trash_paths(paths: &[String]) -> Result<FileOpResult, String> {
-    let paths = independent_sources(paths);
-    let mut count = 0usize;
-    let mut partial = None;
-    for path in paths {
-        let source = crate::folders::decode_ui_path(&path);
-        fs::metadata(&source).map_err(|err| io_error_message(err, &source))?;
-        let unit = unit_for(&source);
-        match trash::delete(&unit.primary) {
-            Ok(()) => count += 1,
-            Err(err) => return Err(format!("Could not move to Trash: {err}")),
-        }
-        for extra in unit.extras {
-            match trash::delete(&extra) {
-                Ok(()) => {}
-                Err(err) => {
-                    partial = Some(format!(
-                        "Partial failure: photoshot trashed, but a paired file failed: {err}"
-                    ));
-                }
+// Resolve the exact list once per preview/confirmation. Never rediscover members
+// while deleting them, since removing the primary can change grouping.
+pub fn trash_plan(paths: &[String]) -> Result<Vec<String>, String> {
+    let mut parents = HashSet::new();
+    for raw in paths {
+        let path = crate::folders::decode_ui_path(raw);
+        if let Some(parent) = path.parent() {
+            if parents.insert(parent.to_path_buf()) {
+                crate::folder_cache::invalidate(parent);
             }
         }
     }
+    let mut targets = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in independent_sources(paths) {
+        let source = crate::folders::decode_ui_path(&raw);
+        let unit = unit_for(&source);
+        for target in std::iter::once(unit.primary).chain(unit.extras) {
+            fs::symlink_metadata(&target).map_err(|err| io_error_message(err, &target))?;
+            if seen.insert(target.clone()) {
+                targets.push(crate::folders::ui_path(&target));
+            }
+        }
+    }
+    Ok(targets)
+}
+
+pub fn trash_paths(paths: &[String], confirmed: &[String]) -> Result<FileOpResult, String> {
+    let targets = trash_plan(paths)?;
+    if targets != confirmed {
+        return Err("The files in this selection changed. Review the Trash list again.".into());
+    }
+    let mut count = 0;
+    let mut partial_failure = None;
+    for raw in targets {
+        let target = crate::folders::decode_ui_path(&raw);
+        if let Err(err) = trash::delete(&target) {
+            let message = format!("Could not move {raw} to Trash: {err}");
+            if count == 0 {
+                return Err(message);
+            }
+            partial_failure = Some(format!("Moved {count} items to Trash. {message}"));
+            break;
+        }
+        count += 1;
+    }
     Ok(FileOpResult {
         message: format!("Moved {count} items to Trash"),
-        partial_failure: partial,
+        partial_failure,
     })
 }
 
@@ -1164,7 +1187,8 @@ mod tests {
     fn trash_jpeg_also_trashes_paired_sidecar() {
         let dir = temp_dir("trash-sidecar");
         write_pair(&dir, "photo.jpg", "photo.jpg.xmp", b"jpeg-trash", b"xmp-trash");
-        trash_paths(&[dir.join("photo.jpg").to_string_lossy().into_owned()]).unwrap();
+        let paths = &[dir.join("photo.jpg").to_string_lossy().into_owned()];
+        trash_paths(paths, &trash_plan(paths).unwrap()).unwrap();
         assert!(!dir.join("photo.jpg").exists());
         assert!(!dir.join("photo.jpg.xmp").exists());
     }
@@ -1222,12 +1246,34 @@ mod tests {
     }
 
     #[test]
+    fn trash_plan_deduplicates_and_requires_reconfirmation_when_members_change() {
+        let dir = temp_dir("trash-plan");
+        let raw = dir.join("a.arw");
+        let jpeg = dir.join("a.jpg");
+        let rendering = dir.join("a-edit.jpg");
+        for path in [&raw, &jpeg, &rendering] {
+            fs::write(path, b"photo").unwrap();
+        }
+        let paths = vec![
+            crate::folders::ui_path(&raw),
+            crate::folders::ui_path(&jpeg),
+        ];
+        let plan = trash_plan(&paths).unwrap();
+        assert_eq!(plan, paths);
+        fs::write(dir.join("a.xmp"), b"xmp").unwrap();
+        assert!(trash_paths(&paths, &plan).unwrap_err().contains("changed"));
+        assert_eq!(trash_plan(&paths).unwrap().len(), 3);
+        assert!(raw.exists() && jpeg.exists() && rendering.exists());
+    }
+
+    #[test]
     fn trash_photoshot_removes_arw_jpeg_and_sidecar() {
         let dir = temp_dir("trash-shot");
         fs::write(dir.join("AAAA.arw"), b"arw-bytes").unwrap();
         fs::write(dir.join("AAAA.jpg"), b"jpeg-bytes").unwrap();
         fs::write(dir.join("AAAA.xmp"), b"<x:xmpmeta></x:xmpmeta>").unwrap();
-        trash_paths(&[dir.join("AAAA.arw").to_string_lossy().into_owned()]).unwrap();
+        let paths = &[dir.join("AAAA.arw").to_string_lossy().into_owned()];
+        trash_paths(paths, &trash_plan(paths).unwrap()).unwrap();
         assert!(!dir.join("AAAA.arw").exists());
         assert!(!dir.join("AAAA.jpg").exists());
         assert!(!dir.join("AAAA.xmp").exists());

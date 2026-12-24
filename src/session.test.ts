@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+import {
+  centerMode,
+  indexFolder,
+  initialSession,
+  metadataRevision,
+  previewRevision,
+  resolveRow,
+  sessionReducer,
+  treeRange,
+} from "./session";
+import { selectedItems, selectionFromItems } from "./selection";
+import type { FolderEntry } from "./types";
+import type { OpenFolderResult } from "./backend";
+
+function fixture(path = "/photos"): OpenFolderResult {
+  const entries: FolderEntry[] = ["A.arw", "A.jpg", "A.xmp", "B.jpg"].map((name) => ({
+    name,
+    path: path + "/" + name,
+    isDir: false,
+    isHidden: false,
+    isJpeg: name.endsWith(".jpg"),
+    modifiedMs: 1,
+    createdMs: 0,
+    size: 10,
+  }));
+  const shots = [
+    {
+      ...entries[0],
+      isJpeg: true,
+      isPhotoshot: true,
+      members: entries.slice(0, 3).map((e) => e.path),
+      displayPath: entries[1].path,
+    },
+    entries[3],
+  ];
+  return { path, entries, shots, itemCount: 4, shotCount: 2, jpegCount: 2 };
+}
+const folder = fixture();
+const index = indexFolder(folder);
+const accept = {
+  type: "accept",
+  folder,
+  showHidden: false,
+  generation: 0,
+  keep: false,
+} as const;
+const first = sessionReducer(initialSession, accept);
+const sidecar = folder.entries[2];
+const card = resolveRow(sidecar, index);
+const selected = sessionReducer(first, {
+  type: "select",
+  selection: selectionFromItems([card]),
+  focus: sidecar.path,
+});
+
+describe("folder session", () => {
+  it("tracks physical focus separately from the active photoshot", () => {
+    expect(selected.focus).toBe(sidecar.path);
+    expect(selectedItems(selected.selection)[0].path).toBe(folder.shots[0].path);
+    expect(centerMode(selected.selection)).toBe("viewer");
+    expect(centerMode(selectionFromItems([card], true))).toBe("grid");
+  });
+  it("accepts a different branch and its physical target in one step", () => {
+    const folder = fixture("/new");
+    const path = folder.entries[2].path;
+    const inspect = sessionReducer(selected, {
+      ...accept,
+      folder,
+      target: { path, mode: "inspect" },
+    });
+    expect(inspect.focus).toBe(path);
+    expect(inspect.anchor).toBe(path);
+    expect(centerMode(inspect.selection)).toBe("grid");
+    expect(selectedItems(inspect.selection)[0].path).toBe("/new/A.arw");
+    const opened = sessionReducer(selected, {
+      ...accept,
+      folder,
+      target: { path, mode: "open" },
+    });
+    expect(centerMode(opened.selection)).toBe("viewer");
+    const gone = sessionReducer(selected, {
+      ...accept,
+      folder,
+      target: { path: "/new/missing.jpg", mode: "open" },
+    });
+    expect(gone.focus).toBeNull();
+    expect(selectedItems(gone.selection)).toHaveLength(0);
+  });
+  it("deduplicates tree ranges in the order displayed", () => {
+    const rows = [...folder.entries].reverse();
+    expect(treeRange(rows, rows[0].path, rows[3].path, index)?.map((row) => row.name)).toEqual(
+      ["B.jpg", "A.arw"],
+    );
+  });
+  it("drops superseded replies and clears focus and range anchor when navigating", () => {
+    const loading = sessionReducer(selected, { type: "request", generation: 2 });
+    const next = sessionReducer(loading, {
+      ...accept,
+      generation: 2,
+      folder: fixture("/new"),
+    });
+    expect(next.focus).toBeNull();
+    expect(next.anchor).toBeNull();
+    expect(selectedItems(next.selection)).toHaveLength(0);
+    expect(sessionReducer(next, { ...accept, generation: 1 })).toBe(next);
+  });
+  it("reconciles from the new snapshot and drops missing selections", () => {
+    const fresh = fixture();
+    fresh.shots[0].name = "New label";
+    const refreshed = sessionReducer(selected, { ...accept, folder: fresh, keep: true });
+    expect(selectedItems(refreshed.selection)[0].name).toBe("New label");
+    expect(centerMode(refreshed.selection)).toBe("viewer");
+    const empty = sessionReducer(refreshed, {
+      ...accept,
+      folder: { ...fixture(), shots: [], entries: [] },
+      keep: true,
+    });
+    expect(centerMode(empty.selection)).toBe("grid");
+    expect(empty.focus).toBeNull();
+    expect(empty.revision).toBeGreaterThan(refreshed.revision);
+  });
+  it("invalidates pixels for the companion JPEG, independently of other files and sidecars", () => {
+    const fresh = fixture();
+    const updated = indexFolder(fresh);
+    const id = previewRevision(folder.shots[0], index);
+    fresh.entries[3].modifiedMs = 2;
+    fresh.entries[2].modifiedMs = 2;
+    expect(previewRevision(fresh.shots[0], updated)).toBe(id);
+    expect(metadataRevision(card, updated)).not.toBe(metadataRevision(card, index));
+    fresh.entries[1].modifiedMs = 2;
+    expect(previewRevision(fresh.shots[0], updated)).not.toBe(id);
+  });
+});

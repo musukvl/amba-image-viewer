@@ -23,7 +23,6 @@ use serde_json::{Value, json};
 use folders::{FolderEntry, OpenFolderResult};
 use metadata::{FileMetadata, GeoPoint};
 use ops::{ConflictChoice, FileOpResult};
-use state::{PaneSizes, ShellState};
 use thumbnails::ThumbnailResult;
 use watch::WatchState;
 
@@ -141,26 +140,10 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
             identifier: "com.amba.imageviewer",
         })
         .unwrap()),
-        "load_startup_state" => {
+        "resolve_startup_folder" => {
             state::prepare_runtime_dirs()?;
-            Ok(serde_json::to_value(state::startup_state()?).unwrap())
-        }
-        "save_shell_state" => {
-            let pane_sizes: PaneSizes = serde_json::from_value(
-                args.get("paneSizes")
-                    .cloned()
-                    .ok_or_else(|| "Missing argument: paneSizes".to_string())?,
-            )
-            .map_err(|err| format!("Invalid pane sizes: {err}"))?;
-            let last_folder = args
-                .get("lastFolder")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned);
-            state::save_shell_state(&ShellState {
-                last_folder,
-                pane_sizes,
-            })?;
-            Ok(Value::Null)
+            let last = args.get("lastFolder").and_then(Value::as_str);
+            Ok(state::startup_folder(last)?)
         }
         "open_folder" => {
             let result: OpenFolderResult =
@@ -271,8 +254,12 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
             )?;
             Ok(serde_json::to_value(result).unwrap())
         }
+        "preview_trash" => Ok(json!(ops::trash_plan(&arg_strings(args, "paths")?)?)),
         "trash_paths" => {
-            let result = ops::trash_paths(&arg_strings(args, "paths")?)?;
+            let result = ops::trash_paths(
+                &arg_strings(args, "paths")?,
+                &arg_strings(args, "confirmed")?,
+            )?;
             Ok(serde_json::to_value(result).unwrap())
         }
         "path_exists" => {
@@ -288,14 +275,6 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
 
 pub fn run_backend() -> Result<(), String> {
     let backend = Arc::new(Backend::new());
-    let emit_backend = backend.clone();
-    let emit: watch::WatchEmitter = Arc::new(move |event, payload| {
-        let _ = emit_backend.write_json(&json!({
-            "event": event,
-            "payload": payload,
-        }));
-    });
-
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let line = line.map_err(|err| format!("Could not read backend request: {err}"))?;
@@ -303,7 +282,6 @@ pub fn run_backend() -> Result<(), String> {
             continue;
         }
         let backend = backend.clone();
-        let emit = emit.clone();
         thread::spawn(move || {
             let parsed: Value = match serde_json::from_str(&line) {
                 Ok(value) => value,
@@ -322,10 +300,25 @@ pub fn run_backend() -> Result<(), String> {
                 match arg_string(&args, "path") {
                     Ok(path) => {
                         if network::is_smb_server_url(&path) {
-                            Ok(Value::Null)
+                            watch::stop_watch(&backend.watch).map(|_| Value::Null)
                         } else {
                             let local = folders::decode_ui_path(&path);
-                            match watch::watch_folder(emit, &backend.watch, local.clone()) {
+                            // Keep event identities in the same UI namespace as open_folder,
+                            // including mounted shares and paths with non-UTF-8 bytes.
+                            let writer = Arc::downgrade(&backend);
+                            let scoped: watch::WatchEmitter = Arc::new(move |event, message| {
+                                let Some(writer) = writer.upgrade() else {
+                                    return;
+                                };
+                                let payload = if event == "folder-changed" {
+                                    json!(path)
+                                } else {
+                                    json!({ "folder": path, "message": message })
+                                };
+                                let _ = writer
+                                    .write_json(&json!({ "event": event, "payload": payload }));
+                            });
+                            match watch::watch_folder(scoped, &backend.watch, local.clone()) {
                                 Ok(()) => Ok(Value::Null),
                                 Err(_) if network::is_network_local_path(&local) => Ok(Value::Null),
                                 Err(err) => Err(err),

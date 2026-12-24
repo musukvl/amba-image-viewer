@@ -295,11 +295,15 @@ fn shot_times(shot: &Photoshot, entries: &[FolderEntry]) -> (Option<i64>, Option
         .unwrap_or((None, None))
 }
 
-pub fn folder_view_items(parent: &Path, entries: &[FolderEntry]) -> Vec<FolderEntry> {
-    let shots = group_folder(parent, entries);
+#[cfg(test)]
+fn folder_view_items(parent: &Path, entries: &[FolderEntry]) -> Vec<FolderEntry> {
+    project(&group_folder(parent, entries), entries)
+}
+
+pub fn project(shots: &[Photoshot], entries: &[FolderEntry]) -> Vec<FolderEntry> {
     let mut items = Vec::new();
     for shot in shots {
-        let (created_ms, modified_ms) = shot_times(&shot, entries);
+        let (created_ms, modified_ms) = shot_times(shot, entries);
         let display_path = shot
             .preview_jpeg
             .as_ref()
@@ -321,17 +325,31 @@ pub fn folder_view_items(parent: &Path, entries: &[FolderEntry]) -> Vec<FolderEn
             is_dir: false,
             is_jpeg: true,
             is_hidden: hidden,
-            size: shot_size(&shot, entries),
+            size: shot_size(shot, entries),
             modified_ms,
             created_ms,
             is_arw: shot.arw.is_some(),
             is_photoshot: true,
             is_rendering: false,
             display_path,
-            members: shot_member_paths(&shot),
+            members: shot_member_paths(shot),
         });
-        for rendering in shot.renderings {
+        for rendering in &shot.renderings {
             let source = entry_lookup(entries, &rendering.name);
+            let mut members = vec![folders::ui_path(&rendering.path)];
+            // Match find_sidecar's preferred and alternate names within this listing.
+            for name in [
+                format!("{}.xmp", rendering.name),
+                format!("{}.xmp", file_stem_name(&rendering.name)),
+            ] {
+                if let Some(sidecar) = entries
+                    .iter()
+                    .find(|e| !e.is_dir && folders::names_equal(&e.name, &name))
+                {
+                    members.push(sidecar.path.clone());
+                    break;
+                }
+            }
             items.push(FolderEntry {
                 name: rendering.name.clone(),
                 path: folders::ui_path(&rendering.path),
@@ -345,7 +363,7 @@ pub fn folder_view_items(parent: &Path, entries: &[FolderEntry]) -> Vec<FolderEn
                 is_photoshot: false,
                 is_rendering: true,
                 display_path: Some(folders::ui_path(&rendering.path)),
-                members: vec![folders::ui_path(&rendering.path)],
+                members,
             });
         }
     }
@@ -373,14 +391,6 @@ pub fn shot_count(items: &[FolderEntry]) -> usize {
 
 pub fn shot_for_path(path: &Path) -> Option<Photoshot> {
     crate::folder_cache::shot_for_path(path)
-}
-
-pub(crate) fn shot_matches_path(shot: &Photoshot, wanted: &Path) -> bool {
-    shot.path == wanted
-        || shot.arw.as_ref().map(|member| member.path.as_path()) == Some(wanted)
-        || shot.preview_jpeg.as_ref().map(|member| member.path.as_path()) == Some(wanted)
-        || shot.sidecars.iter().any(|member| member.path == wanted)
-        || shot.renderings.iter().any(|member| member.path == wanted)
 }
 
 pub fn is_rendering_path(path: &Path) -> bool {
@@ -623,6 +633,7 @@ mod tests {
         touch(&dir, "AAAA.jpg");
         touch(&dir, "AAAA-crop.jpg");
         touch(&dir, "AAAA_bw.jpg");
+        touch(&dir, "AAAA-crop.xmp");
         let entries = folders::list_directory(&dir, false).unwrap();
         let items = folder_view_items(&dir, &entries);
         assert_eq!(shot_count(&items), 1);
@@ -632,6 +643,17 @@ mod tests {
             .map(|item| item.name.as_str())
             .collect();
         assert_eq!(renderings, vec!["AAAA-crop.jpg", "AAAA_bw.jpg"]);
+        let crop = items
+            .iter()
+            .find(|item| item.name == "AAAA-crop.jpg")
+            .unwrap();
+        assert_eq!(
+            crop.members,
+            vec![
+                folders::ui_path(&dir.join("AAAA-crop.jpg")),
+                folders::ui_path(&dir.join("AAAA-crop.xmp")),
+            ]
+        );
     }
 
     #[test]

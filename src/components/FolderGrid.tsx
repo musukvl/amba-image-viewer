@@ -5,6 +5,7 @@ import type { FolderEntry, ThumbnailResult } from "../types";
 type FolderGridProps = {
   entries: FolderEntry[];
   selectedPaths: Set<string>;
+  previewKeys: Map<string, string>;
   thumbnails: Record<string, ThumbnailResult | undefined>;
   onSelect: (entry: FolderEntry, event: MouseEvent) => void;
   onOpen: (entry: FolderEntry) => void;
@@ -38,6 +39,7 @@ export function FolderGrid({
   entries,
   selectedPaths,
   thumbnails,
+  previewKeys,
   onSelect,
   onOpen,
   onContextMenuItem,
@@ -71,12 +73,15 @@ export function FolderGrid({
 
   const columns = Math.max(
     1,
-    Math.floor((Math.max(viewport.width, MIN_CARD_WIDTH) + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP)),
+    Math.floor(
+      (Math.max(viewport.width, MIN_CARD_WIDTH) + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP),
+    ),
   );
   const rowHeight = CARD_HEIGHT + GRID_GAP;
   const rowCount = Math.ceil(jpegs.length / columns);
   const startRow = Math.max(0, Math.floor(viewport.scrollTop / rowHeight) - OVERSCAN_ROWS);
-  const visibleRows = Math.ceil(Math.max(viewport.height, rowHeight) / rowHeight) + OVERSCAN_ROWS * 2;
+  const visibleRows =
+    Math.ceil(Math.max(viewport.height, rowHeight) / rowHeight) + OVERSCAN_ROWS * 2;
   const endRow = Math.min(rowCount, startRow + visibleRows);
   const startIndex = startRow * columns;
   const endIndex = Math.min(jpegs.length, endRow * columns);
@@ -113,12 +118,16 @@ export function FolderGrid({
 
   return (
     <div className="folder-grid" ref={scrollerRef}>
-      <div className="folder-grid-sizer" style={{ height: Math.max(rowCount * rowHeight - GRID_GAP, 0) }}>
+      <div
+        className="folder-grid-sizer"
+        style={{ height: Math.max(rowCount * rowHeight - GRID_GAP, 0) }}
+      >
         {visible.map((entry, offset) => {
           const index = startIndex + offset;
           const row = Math.floor(index / columns);
           const column = index % columns;
-          const thumb = thumbnails[entry.path];
+          const cached = thumbnails[entry.path];
+          const thumb = cached?.revision === previewKeys.get(entry.path) ? cached : undefined;
           const selected = selectedPaths.has(entry.path);
           return (
             <button

@@ -69,7 +69,7 @@ const child = spawn(binary, [], { stdio: ["pipe", "pipe", "inherit"] });
 const client = new BackendClient(child);
 
 try {
-  await client.invoke("load_startup_state");
+  await client.invoke("resolve_startup_folder");
   const listed = await time("list", () =>
     client.invoke("open_folder", { path: folder, showHidden: false }),
   );

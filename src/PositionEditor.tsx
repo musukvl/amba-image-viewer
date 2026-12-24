@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { errorMessage } from "./backend";
+import {
+  errorMessage,
+  folderGeoPoints,
+  savePhotoPositions,
+  finishPositionEditor,
+} from "./backend";
 import { readLastPhotoPosition, writeLastPhotoPosition } from "./lastPosition";
 import { OsmMap } from "./map/OsmMap";
 import type { GeoPoint } from "./types";
@@ -43,7 +48,9 @@ export function PositionEditor() {
   const [folderPoints, setFolderPoints] = useState<GeoPoint[]>([]);
   const [mapReady, setMapReady] = useState(false);
   const [status, setStatus] = useState(
-    paths.length === 1 ? "Click the map to choose a position." : `Click the map to place ${paths.length} photos.`,
+    paths.length === 1
+      ? "Click the map to choose a position."
+      : `Click the map to place ${paths.length} photos.`,
   );
   const [saving, setSaving] = useState(false);
 
@@ -55,10 +62,7 @@ export function PositionEditor() {
         return;
       }
       try {
-        const points = (await window.amba?.invoke("folder_geo_points", {
-          path: folder,
-          showHidden: false,
-        })) as GeoPoint[] | undefined;
+        const points = await folderGeoPoints(folder, queryValue("showHidden") === "true");
         if (!cancelled) {
           setFolderPoints(Array.isArray(points) ? points : []);
         }
@@ -102,16 +106,10 @@ export function PositionEditor() {
     }
     setSaving(true);
     try {
-      const message = String(
-        await window.amba?.invoke("set_photo_positions", {
-          paths,
-          latitude: picked.latitude,
-          longitude: picked.longitude,
-        }),
-      );
+      const message = await savePhotoPositions(paths, picked.latitude, picked.longitude);
       writeLastPhotoPosition(picked);
-      await window.amba?.invoke("position_editor_done", {
-        saved: true,
+      await finishPositionEditor({
+        folder,
         message,
         paths,
         latitude: picked.latitude,
@@ -124,7 +122,7 @@ export function PositionEditor() {
   }
 
   async function cancel() {
-    await window.amba?.invoke("position_editor_done", { saved: false });
+    await finishPositionEditor();
   }
 
   return (

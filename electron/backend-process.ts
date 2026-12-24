@@ -14,30 +14,15 @@ function backendBinaryName(): string {
 }
 
 export function resolveBackendBinary(): string {
-  const packaged = path.join(process.resourcesPath, backendBinaryName());
-  if (fs.existsSync(packaged)) {
-    return packaged;
-  }
-
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const roots = [
-    path.resolve(here, ".."),
-    path.resolve(here, "../.."),
-    process.cwd(),
-  ];
-  const names = [
-    path.join("backend", "target", "release", backendBinaryName()),
-    path.join("backend", "target", "debug", backendBinaryName()),
-  ];
-  for (const root of roots) {
-    for (const relative of names) {
-      const candidate = path.join(root, relative);
-      if (fs.existsSync(candidate)) {
-        return candidate;
-      }
-    }
+  const profile = process.env.VITE_DEV_SERVER_URL ? "debug" : "release";
+  const binary = process.defaultApp
+    ? path.resolve(here, "..", "backend", "target", profile, backendBinaryName())
+    : path.join(process.resourcesPath, backendBinaryName());
+  if (!fs.existsSync(binary)) {
+    throw new Error("Amba backend binary was not found at " + binary);
   }
-  throw new Error("Amba backend binary was not found. Build it with cargo.");
+  return binary;
 }
 
 export class BackendProcess extends EventEmitter {
@@ -51,6 +36,7 @@ export class BackendProcess extends EventEmitter {
       return;
     }
     const binary = resolveBackendBinary();
+    console.info("Starting Amba backend", binary);
     this.child = spawn(binary, [], {
       stdio: ["pipe", "pipe", "pipe"],
     });

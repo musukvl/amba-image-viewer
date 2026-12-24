@@ -1,10 +1,10 @@
+import { parentPath } from "./format";
 import type { SelectionItem } from "./types";
 
 export type SelectionView = "grid" | "viewer" | "summary";
 
 export type SelectionState =
-  | { kind: "none" }
-  | { kind: "items"; items: SelectionItem[]; view: SelectionView };
+  { kind: "none" } | { kind: "items"; items: SelectionItem[]; view: SelectionView };
 
 export type ClickModifiers = {
   ctrlKey: boolean;
@@ -12,11 +12,16 @@ export type ClickModifiers = {
   shiftKey: boolean;
 };
 
-export function actionableSelection(
-  items: SelectionItem[],
+export function actionableSelection<T extends { path: string }>(
+  items: T[],
   currentFolder: string,
-): SelectionItem[] {
-  return items.filter((item) => item.path !== currentFolder);
+): T[] {
+  // A tree range can contain an ancestor of the active folder.
+  const protectedPaths = new Set<string>();
+  for (let path = currentFolder; path && !protectedPaths.has(path); path = parentPath(path)) {
+    protectedPaths.add(path);
+  }
+  return items.filter((item) => !protectedPaths.has(item.path));
 }
 
 export function nextSelection(options: {
@@ -48,24 +53,7 @@ export function nextSelection(options: {
   return { selected: [item], lastClickedPath: item.path };
 }
 
-export function trashPathsForUi(options: {
-  selected: SelectionItem[];
-  currentFolder: string;
-  contextPath?: string | null;
-}): string[] {
-  const source =
-    options.contextPath &&
-    !options.selected.some((item) => item.path === options.contextPath)
-      ? options.selected.filter((item) => item.path === options.contextPath)
-      : options.selected;
-  const items =
-    options.contextPath && source.length === 0
-      ? [{ path: options.contextPath } as SelectionItem]
-      : source;
-  return actionableSelection(items, options.currentFolder).map((item) => item.path);
-}
-
-export function deleteShortcutPaths(
+export function trashSelectionPaths(
   selected: SelectionItem[],
   currentFolder: string,
 ): string[] {

@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::state::home_dir;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderEntry {
     pub name: String,
@@ -365,22 +365,24 @@ pub fn open_folder_path(raw_path: &str, show_hidden: bool) -> Result<OpenFolderR
     } else {
         decoded
     };
-    let (canonical, entries, _) = crate::folder_cache::snapshot(&expanded, show_hidden)?;
-    Ok(folder_result(ui_path(&canonical), &canonical, entries))
+    folder_result(&expanded, show_hidden)
 }
 
-pub fn folder_result(path: String, local: &Path, entries: Vec<FolderEntry>) -> OpenFolderResult {
-    let shots = crate::photoshot::folder_view_items(local, &entries);
+pub fn folder_result(local: &Path, show_hidden: bool) -> Result<OpenFolderResult, String> {
+    let directory = crate::folder_cache::open_directory(local, show_hidden)?;
+    let path = ui_path(&directory.canonical);
+    let entries = directory.entries.clone();
+    let shots = directory.cards.clone();
     let jpeg_count = shots.len();
     let shot_count = crate::photoshot::shot_count(&shots);
-    OpenFolderResult {
+    Ok(OpenFolderResult {
         path,
         item_count: entries.len(),
         jpeg_count,
         shot_count,
         shots,
         entries,
-    }
+    })
 }
 
 /// Prefer `name.jpg.xmp` over `name.xmp`. Matching follows platform case rules and

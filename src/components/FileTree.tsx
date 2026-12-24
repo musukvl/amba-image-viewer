@@ -7,12 +7,12 @@ type FileTreeProps = {
   showHidden: boolean;
   selectedPaths: Set<string>;
   loadChildren: (path: string) => Promise<FolderEntry[]>;
-  onSelect: (item: SelectionItem, event: MouseEvent) => void;
-  onContextSelect?: (item: SelectionItem, event: MouseEvent) => void;
+  onSelect: (item: SelectionItem, event: MouseEvent, rows: SelectionItem[]) => void;
+  onContextSelect: (item: SelectionItem, event: MouseEvent) => void;
   onOpenFolder: (path: string) => void;
   onOpenItem?: (item: SelectionItem) => void;
   onDropOnFolder?: (sourcePath: string, destFolder: string, copy: boolean) => void;
-  onLoadError?: (message: string) => void;
+  onLoadError: (message: string) => void;
   treeRoot?: string;
   roots?: string[];
   currentFolder?: string;
@@ -189,6 +189,7 @@ export function FileTree({
   const [nodes, setNodes] = useState<Record<string, TreeNodeState>>({});
   const nodesRef = useRef(nodes);
   const loadSeqRef = useRef(0);
+  const nodeRequests = useRef(new Map<string, number>());
   const previousRootRef = useRef(rootsKey);
   const collapsedRef = useRef<Set<string>>(new Set());
   const previousFolderRef = useRef(folderPath);
@@ -199,6 +200,7 @@ export function FileTree({
     let cancelled = false;
 
     async function loadPath(path: string, expanded: boolean): Promise<FolderEntry[]> {
+      const version = nodeRequests.current.get(path);
       setNodes((prev) => ({
         ...prev,
         [path]: {
@@ -209,7 +211,11 @@ export function FileTree({
       }));
       try {
         const children = sortEntries(await loadChildren(path));
-        if (cancelled || seq !== loadSeqRef.current) {
+        if (
+          cancelled ||
+          seq !== loadSeqRef.current ||
+          version !== nodeRequests.current.get(path)
+        ) {
           return children;
         }
         setNodes((prev) => ({
@@ -222,8 +228,12 @@ export function FileTree({
         }));
         return children;
       } catch (err: unknown) {
-        if (!cancelled && seq === loadSeqRef.current) {
-          onLoadError?.(err instanceof Error ? err.message : String(err));
+        if (
+          !cancelled &&
+          seq === loadSeqRef.current &&
+          version === nodeRequests.current.get(path)
+        ) {
+          onLoadError(err instanceof Error ? err.message : String(err));
           setNodes((prev) => ({
             ...prev,
             [path]: {
@@ -265,7 +275,8 @@ export function FileTree({
         collapsedRef.current.clear();
       }
       const activeRoot =
-        rootPaths.find((path) => folderPath && isUnderOrEqual(path, folderPath)) ?? rootPaths[0];
+        rootPaths.find((path) => folderPath && isUnderOrEqual(path, folderPath)) ??
+        rootPaths[0];
       const chain = ancestorChain(activeRoot, folderPath).filter(
         (path) => !collapsedRef.current.has(path),
       );
@@ -289,7 +300,7 @@ export function FileTree({
         if (cancelled || seq !== loadSeqRef.current) {
           return;
         }
-        await loadPath(path, true);
+        if (!collapsedRef.current.has(path)) await loadPath(path, true);
       }
     }
 
@@ -301,6 +312,11 @@ export function FileTree({
 
   async function toggleFolder(path: string) {
     const current = nodesRef.current[path];
+    const seq = loadSeqRef.current;
+    const version = (nodeRequests.current.get(path) ?? 0) + 1;
+    nodeRequests.current.set(path, version);
+    const stale = () =>
+      seq !== loadSeqRef.current || version !== nodeRequests.current.get(path);
     if (current?.expanded) {
       collapsedRef.current.add(path);
       setNodes((prev) => ({
@@ -320,12 +336,14 @@ export function FileTree({
     }));
     try {
       const children = sortEntries(await loadChildren(path));
+      if (stale()) return;
       setNodes((prev) => ({
         ...prev,
         [path]: { expanded: true, loading: false, children },
       }));
     } catch (err: unknown) {
-      onLoadError?.(err instanceof Error ? err.message : String(err));
+      if (stale()) return;
+      onLoadError(err instanceof Error ? err.message : String(err));
       setNodes((prev) => ({
         ...prev,
         [path]: { expanded: true, loading: false, children: [] },
@@ -337,7 +355,8 @@ export function FileTree({
     return entries.map((entry) => {
       const node = nodes[entry.path];
       const selected = selectedPaths.has(entry.path);
-      const isCurrentFolder = entry.isDir && folderPath !== "" && pathsEqual(entry.path, folderPath);
+      const isCurrentFolder =
+        entry.isDir && folderPath !== "" && pathsEqual(entry.path, folderPath);
       return (
         <li key={entry.path}>
           <div
@@ -364,7 +383,7 @@ export function FileTree({
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              onContextSelect?.(
+              onContextSelect(
                 {
                   path: entry.path,
                   name: entry.name,
@@ -404,6 +423,7 @@ export function FileTree({
                     isJpeg: entry.isJpeg,
                   },
                   event,
+                  entries,
                 )
               }
               onDoubleClick={() => {

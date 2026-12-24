@@ -70,6 +70,7 @@ export type GeoPoint = {
 };
 
 export type ThumbnailResult = {
+  revision?: string;
   path: string;
   url: string | null;
   source: "embedded" | "os" | "generated" | "missing";

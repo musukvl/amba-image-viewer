@@ -1,7 +1,5 @@
-import type { SelectionItem } from "../types";
-
 type TrashDialogProps = {
-  targets: SelectionItem[];
+  targets: string[];
   onConfirm: () => void;
   onCancel: () => void;
 };
@@ -12,8 +10,8 @@ export function TrashDialog({ targets, onConfirm, onCancel }: TrashDialogProps) 
       <div className="dialog">
         <p>Move {targets.length} item(s) to Trash?</p>
         <ul className="dialog-list">
-          {targets.map((item) => (
-            <li key={item.path}>{item.name}</li>
+          {targets.map((path) => (
+            <li key={path}>{path}</li>
           ))}
         </ul>
         <div className="dialog-actions">
