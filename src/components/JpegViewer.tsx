@@ -101,8 +101,22 @@ export function JpegViewer({
       if (cancelled || !appRef.current) {
         return;
       }
+      const maxSize = maxTextureSize();
+      if (image.naturalWidth > maxSize || image.naturalHeight > maxSize) {
+        destroySprite(appRef.current);
+        setDecodeError(
+          `This photo is too large to display (${image.naturalWidth}×${image.naturalHeight}).`,
+        );
+        return;
+      }
       destroySprite(appRef.current);
-      const texture = Texture.from(image);
+      let texture: Texture;
+      try {
+        texture = Texture.from(image);
+      } catch (err: unknown) {
+        setDecodeError(err instanceof Error ? err.message : "JPEG cannot be displayed.");
+        return;
+      }
       const sprite = new Sprite(texture);
       sprite.anchor.set(0.5);
       appRef.current.stage.addChild(sprite);
@@ -288,6 +302,16 @@ export function JpegViewer({
       </div>
     </div>
   );
+}
+
+function maxTextureSize(): number {
+  const canvas = document.createElement("canvas");
+  const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+  if (!gl) {
+    return 4096;
+  }
+  const size = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  return typeof size === "number" && size > 0 ? size : 4096;
 }
 
 function fitSprite(app: Application, sprite: Sprite) {
