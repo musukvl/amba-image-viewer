@@ -202,6 +202,12 @@ input {
   padding: 12px;
 }
 
+.center-body:has(.folder-grid) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .map-body {
   display: flex;
   flex-direction: column;
@@ -356,9 +362,15 @@ input {
 }
 
 .folder-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-  gap: 10px;
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.folder-grid-sizer {
+  position: relative;
+  width: 100%;
 }
 
 .thumb-card {
