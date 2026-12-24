@@ -56,6 +56,34 @@ export type MapView = {
   zoom: number;
 };
 
+export function zoomViewAtPoint(
+  view: MapView,
+  size: { width: number; height: number },
+  point: { x: number; y: number },
+  delta: number,
+): MapView {
+  const zoom = Math.round(view.zoom);
+  const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom + delta));
+  if (nextZoom === zoom || size.width < 8 || size.height < 8) {
+    return { ...view, zoom: nextZoom };
+  }
+
+  const center = lonLatToWorld(view.lon, view.lat, zoom);
+  const originX = center.x - size.width / 2;
+  const unclampedOriginY = center.y - size.height / 2;
+  const maxOriginY = Math.max(0, worldSize(zoom) - size.height);
+  const originY = Math.min(maxOriginY, Math.max(0, unclampedOriginY));
+  const worldX = originX + point.x;
+  const worldY = originY + point.y;
+  const scale = 2 ** (nextZoom - zoom);
+  const nextCenter = worldToLonLat(
+    worldX * scale - point.x + size.width / 2,
+    worldY * scale - point.y + size.height / 2,
+    nextZoom,
+  );
+  return { lat: nextCenter.lat, lon: nextCenter.lon, zoom: nextZoom };
+}
+
 export function viewForPoints(
   points: Array<{ latitude: number; longitude: number }>,
   size: { width: number; height: number },

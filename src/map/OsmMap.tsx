@@ -13,6 +13,7 @@ import {
   lonLatToWorld,
   viewForPoints,
   worldToLonLat,
+  zoomViewAtPoint,
   type MapView,
 } from "./webMercator";
 
@@ -104,11 +105,16 @@ export function OsmMap({
     setView({ lat: next.lat, lon: next.lon, zoom: nextZoom });
   }
 
-  function zoomBy(delta: number) {
-    setView((current) => ({
-      ...current,
-      zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(current.zoom) + delta)),
-    }));
+  function zoomBy(delta: number, point?: { x: number; y: number }) {
+    setView((current) => {
+      if (!point) {
+        return {
+          ...current,
+          zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(current.zoom) + delta)),
+        };
+      }
+      return zoomViewAtPoint(current, size, point, delta);
+    });
   }
 
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
@@ -147,7 +153,11 @@ export function OsmMap({
         if (Math.abs(wheelDeltaRef.current) < 40) {
           return;
         }
-        zoomBy(wheelDeltaRef.current < 0 ? 1 : -1);
+        const rect = event.currentTarget.getBoundingClientRect();
+        zoomBy(wheelDeltaRef.current < 0 ? 1 : -1, {
+          x: event.clientX - rect.left,
+          y: event.clientY - rect.top,
+        });
         wheelDeltaRef.current = 0;
       }}
     >
