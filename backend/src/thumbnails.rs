@@ -643,7 +643,7 @@ pub fn read_image_path(path: &Path) -> Result<String, String> {
     }
     let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
     image::load_from_memory(&bytes).map_err(|err| format!("JPEG cannot be decoded: {err}"))?;
-    Ok(crate::folders::ui_path(&absolute_path(path)))
+    Ok(crate::folders::local_fs_ui_path(&absolute_path(path)))
 }
 
 #[cfg(test)]

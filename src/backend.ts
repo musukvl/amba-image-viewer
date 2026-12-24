@@ -86,6 +86,10 @@ export async function listRoots(): Promise<string[]> {
   return invoke<string[]>("list_roots");
 }
 
+export async function listNetwork(): Promise<string[]> {
+  return invoke<string[]>("list_network");
+}
+
 export async function readMetadata(path: string): Promise<FileMetadata> {
   return invoke<FileMetadata>("read_metadata", { path });
 }

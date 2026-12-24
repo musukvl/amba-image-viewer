@@ -41,7 +41,7 @@ pub fn io_error_message(err: io::Error, path: &Path) -> String {
 
 const NON_UTF8_PREFIX: &str = "amba-bytes:";
 
-pub fn ui_path(path: &Path) -> String {
+pub fn local_fs_ui_path(path: &Path) -> String {
     match path.to_str() {
         Some(text) => text.to_string(),
         None => {
@@ -64,7 +64,20 @@ pub fn ui_path(path: &Path) -> String {
     }
 }
 
+pub fn ui_path(path: &Path) -> String {
+    if let Some(network) = crate::network::network_ui_path(path) {
+        return network;
+    }
+    local_fs_ui_path(path)
+}
+
 pub fn decode_ui_path(raw: &str) -> PathBuf {
+    if crate::network::looks_like_network_path(raw) {
+        if let Ok(local) = crate::network::resolve_local_path(raw) {
+            return local;
+        }
+        return PathBuf::from(raw.trim());
+    }
     if let Some(hex) = raw.strip_prefix(NON_UTF8_PREFIX) {
         if hex.len() % 2 == 0 {
             let mut bytes = Vec::with_capacity(hex.len() / 2);
@@ -304,9 +317,29 @@ pub fn list_directory(path: &Path, show_hidden: bool) -> Result<Vec<FolderEntry>
     Ok(entries)
 }
 
+pub fn list_ui_folder(raw_path: &str, show_hidden: bool) -> Result<Vec<FolderEntry>, String> {
+    if raw_path.trim().is_empty() {
+        return Err("Path not found".to_string());
+    }
+    if let Some(entries) = crate::network::list_network_folder(raw_path, show_hidden)? {
+        return Ok(entries);
+    }
+    let home = home_dir()?;
+    let decoded = decode_ui_path(raw_path);
+    let expanded = if let Some(text) = decoded.to_str() {
+        expand_user_path(text, &home)
+    } else {
+        decoded
+    };
+    list_directory(&expanded, show_hidden)
+}
+
 pub fn open_folder_path(raw_path: &str, show_hidden: bool) -> Result<OpenFolderResult, String> {
     if raw_path.trim().is_empty() {
         return Err("Path not found".to_string());
+    }
+    if let Some(result) = crate::network::open_network_folder(raw_path, show_hidden)? {
+        return Ok(result);
     }
     let home = home_dir()?;
     let decoded = decode_ui_path(raw_path);

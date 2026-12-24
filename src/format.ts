@@ -64,6 +64,15 @@ export function parentPath(path: string): string {
     }
     return uiPathFromBytes(encoded.slice(0, index));
   }
+  const trimmed = path.trim();
+  if (/^smb:\/\//i.test(trimmed)) {
+    const withoutSlash = trimmed.replace(/\/+$/, "");
+    const rest = withoutSlash.slice(withoutSlash.toLowerCase().indexOf("smb://") + 6);
+    if (!rest.includes("/")) {
+      return withoutSlash;
+    }
+    return withoutSlash.slice(0, withoutSlash.lastIndexOf("/"));
+  }
   const normalized = path.replace(/[\\/]+$/, "");
   if (/^[A-Za-z]:$/.test(normalized)) {
     return `${normalized}\\`;

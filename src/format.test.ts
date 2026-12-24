@@ -17,4 +17,12 @@ describe("parentPath", () => {
     const encoded = `amba-bytes:${Buffer.from("/tmp/amba-nonutf8-open/p\u00ff.jpg", "binary").toString("hex")}`;
     expect(parentPath(encoded)).toBe("/tmp/amba-nonutf8-open");
   });
+
+  it("walks SMB URLs up to the network device", () => {
+    expect(parentPath("smb://musukbox.local/photo/raw/2025-08-17")).toBe(
+      "smb://musukbox.local/photo/raw",
+    );
+    expect(parentPath("smb://musukbox.local/photo")).toBe("smb://musukbox.local");
+    expect(parentPath("smb://musukbox.local")).toBe("smb://musukbox.local");
+  });
 });

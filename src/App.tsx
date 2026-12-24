@@ -15,6 +15,7 @@ import {
   errorMessage,
   folderGeoPoints,
   listDir,
+  listNetwork,
   listRoots,
   loadAppInfo,
   loadStartupState,
@@ -122,6 +123,7 @@ function App() {
   const [appLabel, setAppLabel] = useState("Amba");
   const [homeFolder, setHomeFolder] = useState("");
   const [filesystemRoots, setFilesystemRoots] = useState<string[]>([]);
+  const [networkRoots, setNetworkRoots] = useState<string[]>([]);
   const [currentFolder, setCurrentFolder] = useState("");
   const [addressValue, setAddressValue] = useState("");
   const [entries, setEntries] = useState<FolderEntry[]>([]);
@@ -202,6 +204,12 @@ function App() {
           ? "/"
           : homeFolder
         : homeFolder || currentFolder;
+  const localTreeRoots =
+    windowsDrives.length > 0 ? windowsDrives : treeRoot ? [treeRoot] : [];
+  const treeRoots = [
+    ...localTreeRoots,
+    ...networkRoots.filter((root) => !localTreeRoots.includes(root)),
+  ];
 
   const persistState = useCallback(async () => {
     if (!persistReady.current || !desktopAvailable()) {
@@ -226,6 +234,8 @@ function App() {
       setCurrentFolder(opened.path);
       setAddressValue(opened.path);
       setEntries(opened.entries);
+      setMetadata(null);
+      setGeoPoints([]);
       lastFolderRef.current = opened.path;
       setTreeRefreshKey((value) => value + 1);
       if (watchedPath.current !== opened.path) {
@@ -295,10 +305,11 @@ function App() {
         return;
       }
       try {
-        const [info, startup, roots] = await Promise.all([
+        const [info, startup, roots, network] = await Promise.all([
           loadAppInfo(),
           loadStartupState(),
           listRoots(),
+          listNetwork().catch(() => [] as string[]),
         ]);
         if (cancelled) {
           return;
@@ -306,6 +317,7 @@ function App() {
         setAppLabel(`${info.name} ${info.version}`);
         setHomeFolder(startup.homeFolder);
         setFilesystemRoots(roots);
+        setNetworkRoots(network);
         setPaneSizes(clampPaneSizes(startup.paneSizes, window.innerWidth));
         await navigateTo(startup.currentFolder);
         if (startup.lastFolderMissing) {
@@ -415,6 +427,8 @@ function App() {
       if (!currentFolder) {
         return;
       }
+      setMetadata(null);
+      setGeoPoints([]);
       setGeoLoading(true);
       try {
         if (selected.length > 1) {
@@ -462,11 +476,13 @@ function App() {
           return;
         }
         if (folderView) {
-          const points = await folderGeoPoints(currentFolder, showHidden);
           const folderMeta = await readMetadata(currentFolder);
           if (!cancelled) {
-            setGeoPoints(points);
             setMetadata(folderMeta);
+          }
+          const points = await folderGeoPoints(currentFolder, showHidden);
+          if (!cancelled) {
+            setGeoPoints(points);
           }
         }
       } catch (err: unknown) {
@@ -995,7 +1011,7 @@ function App() {
           <FileTree
             rootPath={currentFolder}
             treeRoot={treeRoot}
-            roots={windowsDrives.length > 0 ? windowsDrives : undefined}
+            roots={treeRoots.length > 0 ? treeRoots : undefined}
             currentFolder={currentFolder}
             refreshKey={treeRefreshKey}
             showHidden={showHidden}

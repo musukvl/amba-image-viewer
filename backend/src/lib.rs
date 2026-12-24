@@ -1,5 +1,6 @@
 mod folders;
 mod metadata;
+mod network;
 mod ops;
 mod state;
 mod thumbnails;
@@ -130,24 +131,22 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
             Ok(serde_json::to_value(result).unwrap())
         }
         "list_dir" => {
-            let path = arg_string(args, "path")?;
-            if path.trim().is_empty() {
-                return Err("Path not found".to_string());
-            }
-            let home = state::home_dir()?;
-            let decoded = folders::decode_ui_path(&path);
-            let expanded = if let Some(text) = decoded.to_str() {
-                folders::expand_user_path(text, &home)
-            } else {
-                decoded
-            };
             let entries: Vec<FolderEntry> =
-                folders::list_directory(&expanded, arg_bool(args, "showHidden"))?;
+                folders::list_ui_folder(&arg_string(args, "path")?, arg_bool(args, "showHidden"))?;
             Ok(serde_json::to_value(entries).unwrap())
         }
         "list_roots" => Ok(serde_json::to_value(folders::list_filesystem_roots()).unwrap()),
+        "list_network" => Ok(serde_json::to_value(network::list_network_locations()).unwrap()),
+        "local_path" => {
+            let path = arg_path(args, "path")?;
+            Ok(Value::String(folders::local_fs_ui_path(&path)))
+        }
         "parent_folder" => {
-            let parent = folders::parent_directory(arg_path(args, "path")?.as_path())?;
+            let raw = arg_string(args, "path")?;
+            if let Some(parent) = network::parent_network_url(&raw) {
+                return Ok(Value::String(parent));
+            }
+            let parent = folders::parent_directory(folders::decode_ui_path(&raw).as_path())?;
             Ok(Value::String(folders::ui_path(&parent)))
         }
         "read_metadata" => {
@@ -219,9 +218,13 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
             let result = ops::trash_paths(&arg_strings(args, "paths")?)?;
             Ok(serde_json::to_value(result).unwrap())
         }
-        "path_exists" => Ok(Value::Bool(
-            arg_path(args, "path")?.exists(),
-        )),
+        "path_exists" => {
+            let raw = arg_string(args, "path")?;
+            if network::is_smb_server_url(&raw) {
+                return Ok(Value::Bool(network::list_smb_server(&raw).is_ok()));
+            }
+            Ok(Value::Bool(folders::decode_ui_path(&raw).exists()))
+        }
         _ => Err(format!("Unknown command: {cmd}")),
     }
 }
@@ -260,12 +263,18 @@ pub fn run_backend() -> Result<(), String> {
             let args = parsed.get("args").cloned().unwrap_or_else(|| json!({}));
             let result = if cmd == "watch_folder" {
                 match arg_string(&args, "path") {
-                    Ok(path) => watch::watch_folder(
-                        emit,
-                        &backend.watch,
-                        folders::decode_ui_path(&path),
-                    )
-                        .map(|_| Value::Null),
+                    Ok(path) => {
+                        if network::is_smb_server_url(&path) {
+                            Ok(Value::Null)
+                        } else {
+                            let local = folders::decode_ui_path(&path);
+                            match watch::watch_folder(emit, &backend.watch, local.clone()) {
+                                Ok(()) => Ok(Value::Null),
+                                Err(_) if network::is_network_local_path(&local) => Ok(Value::Null),
+                                Err(err) => Err(err),
+                            }
+                        }
+                    }
                     Err(err) => Err(err),
                 }
             } else {

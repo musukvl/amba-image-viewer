@@ -108,9 +108,12 @@ pub fn app_config_dir() -> Result<PathBuf, String> {
 
 pub fn resolve_startup_folder(last_folder: Option<&str>, home: &Path) -> (PathBuf, bool) {
     if let Some(path) = last_folder {
-        let candidate = PathBuf::from(path);
+        let candidate = crate::folders::decode_ui_path(path);
         if candidate.is_dir() {
             return (candidate, false);
+        }
+        if crate::network::is_smb_server_url(path) {
+            return (PathBuf::from(path.trim()), false);
         }
         return (home.to_path_buf(), true);
     }
@@ -164,8 +167,13 @@ pub fn startup_state() -> Result<StartupState, String> {
         resolve_startup_folder(stored.last_folder.as_deref(), &home);
     let current = crate::folders::simplify_path(current);
     let home = crate::folders::simplify_path(home);
+    let current_folder = if crate::network::is_smb_server_url(&current.to_string_lossy()) {
+        current.to_string_lossy().into_owned()
+    } else {
+        crate::folders::ui_path(&current)
+    };
     Ok(StartupState {
-        current_folder: current.to_string_lossy().into_owned(),
+        current_folder,
         home_folder: home.to_string_lossy().into_owned(),
         last_folder_missing,
         pane_sizes: stored.pane_sizes,

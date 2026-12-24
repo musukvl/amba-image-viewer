@@ -37,6 +37,9 @@ function stripTrailingSeparators(path: string): string {
 
 function normalizeComparable(path: string): string {
   const stripped = stripTrailingSeparators(path);
+  if (/^smb:\/\//i.test(stripped)) {
+    return stripped.toLowerCase();
+  }
   if (/^[A-Za-z]:/.test(stripped)) {
     return stripped.replace(/\//g, "\\").toLowerCase();
   }
@@ -52,12 +55,21 @@ function displayName(path: string): string {
   if (!trimmed || trimmed === "/" || /^[A-Za-z]:[\\/]?$/.test(trimmed)) {
     return path || trimmed || "/";
   }
+  if (/^smb:\/\//i.test(trimmed)) {
+    const rest = trimmed.slice(trimmed.toLowerCase().indexOf("smb://") + 6);
+    const segment = rest.includes("/") ? rest.slice(rest.lastIndexOf("/") + 1) : rest;
+    try {
+      return decodeURIComponent(segment);
+    } catch {
+      return segment;
+    }
+  }
   const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
   return index >= 0 ? trimmed.slice(index + 1) : trimmed;
 }
 
 function parentPath(path: string): string | null {
-  if (path.startsWith("amba-bytes:")) {
+  if (path.startsWith("amba-bytes:") || /^smb:\/\//i.test(path.trim())) {
     const parent = parentPathFromFormat(path);
     return parent === path ? null : parent;
   }
@@ -134,6 +146,10 @@ function sortEntries(entries: FolderEntry[]): FolderEntry[] {
       return byName !== 0 ? byName : left.index - right.index;
     })
     .map((item) => item.entry);
+}
+
+function isNetworkRoot(path: string): boolean {
+  return /^smb:\/\//i.test(path.trim());
 }
 
 function rootEntry(path: string): FolderEntry {
@@ -230,7 +246,14 @@ export function FileTree({
       if (rootChanged) {
         setNodes(
           Object.fromEntries(
-            rootPaths.map((path) => [path, { expanded: true, loading: true, children: null }]),
+            rootPaths.map((path) => [
+              path,
+              {
+                expanded: !isNetworkRoot(path),
+                loading: !isNetworkRoot(path),
+                children: null,
+              },
+            ]),
           ),
         );
       }
@@ -244,7 +267,14 @@ export function FileTree({
       const chain = ancestorChain(activeRoot, folderPath).filter(
         (path) => !collapsedRef.current.has(path),
       );
-      const expanded = new Set<string>([...rootPaths.filter((path) => !collapsedRef.current.has(path)), ...chain]);
+      const expanded = new Set<string>([
+        ...rootPaths.filter(
+          (path) =>
+            !collapsedRef.current.has(path) &&
+            (!isNetworkRoot(path) || Boolean(folderPath && isUnderOrEqual(path, folderPath))),
+        ),
+        ...chain,
+      ]);
       if (!rootChanged) {
         for (const [path, node] of Object.entries(nodesRef.current)) {
           if (node.expanded) {

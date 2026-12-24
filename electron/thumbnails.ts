@@ -66,6 +66,20 @@ function toRendererThumbnail(thumb: BackendThumbnail): ThumbnailResult {
   };
 }
 
+async function localFilesystemPath(
+  backend: BackendProcess,
+  filePath: string,
+): Promise<string> {
+  if (!/^(smb:|\\\\)/i.test(filePath) && !filePath.startsWith("//")) {
+    return filePath;
+  }
+  try {
+    return String(await backend.invoke("local_path", { path: filePath }));
+  } catch {
+    return filePath;
+  }
+}
+
 export async function loadThumbnail(
   backend: BackendProcess,
   filePath: string,
@@ -77,9 +91,12 @@ export async function loadThumbnail(
     return toRendererThumbnail(embedded);
   }
 
-  const osThumb = await electronOsThumbnail(filePath);
+  const osThumb = await electronOsThumbnail(await localFilesystemPath(backend, filePath));
   if (osThumb) {
-    return osThumb;
+    return {
+      ...osThumb,
+      path: filePath,
+    };
   }
 
   return toRendererThumbnail(
