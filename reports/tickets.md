@@ -32,6 +32,8 @@ Amba now runs as an Electron app. Earlier P0 file-loss, viewer, and watcher defe
 | [#82](https://github.com/musukvl/amba-image-viewer/issues/82) | Preserve dates and symlinks when copying | Done |
 | [#83](https://github.com/musukvl/amba-image-viewer/issues/83) | Use a private, per-user thumbnail cache | Done |
 | [#84](https://github.com/musukvl/amba-image-viewer/issues/84) | Accept only Amba's own items in drag and drop | Done |
+| [#70](https://github.com/musukvl/amba-image-viewer/issues/70) | Skip full JPEG reads when a fresh generated thumbnail exists | Done |
+| [#88](https://github.com/musukvl/amba-image-viewer/issues/88) | Automatically fit the open photo when the viewer is resized | Done |
 | [#89](https://github.com/musukvl/amba-image-viewer/issues/89) | Migrate the desktop shell from Tauri to Electron | Done on this Ubuntu machine |
 
 ## Partial
@@ -39,10 +41,8 @@ Amba now runs as an Electron app. Earlier P0 file-loss, viewer, and watcher defe
 | Issue | Ticket | Status |
 | --- | --- | --- |
 | [#54](https://github.com/musukvl/amba-image-viewer/issues/54) | Populate the OS thumbnail cache and generate thumbnails through OS APIs | Reads OS thumbnails: Electron `nativeImage.createThumbnailFromPath` on macOS/Windows, freedesktop cache on Ubuntu. Does not yet write the shared OS cache. |
-| [#70](https://github.com/musukvl/amba-image-viewer/issues/70) | Skip full JPEG reads when a fresh generated thumbnail exists | Fresh generated cache is returned without decoding; embedded lookup still reads the JPEG. |
 | [#73](https://github.com/musukvl/amba-image-viewer/issues/73) | Batch thumbnail state updates and virtualize large grids | Thumbnail updates are batched. Grid virtualization is still open. |
 | [#79](https://github.com/musukvl/amba-image-viewer/issues/79) | Improve viewer resizing, HiDPI sharpness and oversized images | Resize fit and HiDPI Pixi resolution are in. Oversized-image error handling is still open. |
-| [#88](https://github.com/musukvl/amba-image-viewer/issues/88) | Automatically fit the open photo when the viewer is resized | ResizeObserver refits the open photo. |
 
 ## Still open
 

@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::Cursor,
+    io::{Cursor, Read},
     path::{Path, PathBuf},
 };
 
@@ -96,6 +96,54 @@ fn encode_jpeg_raw(image: image::DynamicImage) -> Result<Vec<u8>, String> {
 
 fn encode_jpeg(image: image::DynamicImage) -> Result<Vec<u8>, String> {
     encode_jpeg_raw(image.thumbnail(THUMB_SIZE, THUMB_SIZE))
+}
+
+const JPEG_HEADER_LIMIT: usize = 1024 * 1024;
+
+fn read_jpeg_header_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    let mut file = fs::File::open(path).map_err(|err| io_error_message(err, path))?;
+    let mut bytes = Vec::new();
+    let mut start = [0u8; 2];
+    if file.read_exact(&mut start).is_err() {
+        return Ok(start.to_vec());
+    }
+    bytes.extend_from_slice(&start);
+    if start != [0xFF, 0xD8] {
+        return Ok(bytes);
+    }
+
+    while bytes.len() < JPEG_HEADER_LIMIT {
+        let mut marker = [0u8; 2];
+        if file.read_exact(&mut marker).is_err() {
+            break;
+        }
+        bytes.extend_from_slice(&marker);
+        if marker[0] != 0xFF {
+            break;
+        }
+        let code = marker[1];
+        if code == 0xDA || code == 0xD9 {
+            break;
+        }
+        if code == 0x01 || (0xD0..=0xD8).contains(&code) {
+            continue;
+        }
+        let mut length_bytes = [0u8; 2];
+        if file.read_exact(&mut length_bytes).is_err() {
+            break;
+        }
+        let length = u16::from_be_bytes(length_bytes) as usize;
+        bytes.extend_from_slice(&length_bytes);
+        if length < 2 {
+            break;
+        }
+        let mut payload = vec![0u8; length - 2];
+        if file.read_exact(&mut payload).is_err() {
+            break;
+        }
+        bytes.extend_from_slice(&payload);
+    }
+    Ok(bytes)
 }
 
 fn embedded_jpeg_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -303,8 +351,8 @@ pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0);
     let cache_path = cache_path_for(path, modified_ms, metadata.len());
-    let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
-    if let Some(embedded) = embedded_jpeg_thumbnail(&bytes) {
+    let headers = read_jpeg_header_bytes(path)?;
+    if let Some(embedded) = embedded_jpeg_thumbnail(&headers) {
         let oriented = oriented_jpeg_bytes(&embedded).unwrap_or(embedded);
         return Ok(ThumbnailResult {
             path: path.to_string_lossy().into_owned(),
@@ -330,6 +378,7 @@ pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
             error: None,
         });
     }
+    let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
     generated_thumbnail(path, &bytes, &cache_path)
 }
 
@@ -337,7 +386,7 @@ pub fn try_embedded_thumbnail(path: &Path) -> Result<Option<ThumbnailResult>, St
     if !is_jpeg_path(path) {
         return Ok(None);
     }
-    let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
+    let bytes = read_jpeg_header_bytes(path)?;
     if let Some(embedded) = embedded_jpeg_thumbnail(&bytes) {
         let oriented = oriented_jpeg_bytes(&embedded).unwrap_or(embedded);
         return Ok(Some(ThumbnailResult {
@@ -443,6 +492,30 @@ mod tests {
         assert!(uri.starts_with("file:///"));
         assert!(uri.contains("%20"));
         assert!(!uri.contains(' '));
+    }
+
+    #[test]
+    fn fresh_generated_cache_hit_skips_undecodable_jpeg_body() {
+        let dir = temp_dir("generated-skip-decode");
+        let jpeg = dir.join("plain.jpg");
+        let mut body = vec![0xFF, 0xD8, 0xFF, 0xD9];
+        body.extend(std::iter::repeat(0x11).take(64));
+        fs::write(&jpeg, &body).unwrap();
+
+        let metadata = fs::metadata(&jpeg).unwrap();
+        let modified_ms = metadata
+            .modified()
+            .ok()
+            .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as i64)
+            .unwrap_or(0);
+        let cache_path = cache_path_for(&jpeg, modified_ms, metadata.len());
+        fs::create_dir_all(thumbnail_dir()).unwrap();
+        write_plain_jpeg(&cache_path, [21, 22, 23]);
+
+        let result = load_thumbnail(&jpeg).unwrap();
+        assert_eq!(result.source, "generated");
+        assert!(result.data_url.is_some());
     }
 
     #[test]
