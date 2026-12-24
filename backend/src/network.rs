@@ -31,6 +31,9 @@ pub fn is_smb_url(raw: &str) -> bool {
 
 pub fn is_unc_path(raw: &str) -> bool {
     let trimmed = raw.trim();
+    if let Some(verbatim) = trimmed.strip_prefix(r"\\?\") {
+        return verbatim.starts_with(r"UNC\");
+    }
     trimmed.starts_with(r"\\") || trimmed.starts_with("//")
 }
 
@@ -60,7 +63,13 @@ pub fn parse_smb_url(raw: &str) -> Option<SmbUrl> {
 }
 
 fn parse_unc_path(raw: &str) -> Option<SmbUrl> {
-    let trimmed = raw.trim().trim_start_matches(['\\', '/']);
+    if !is_unc_path(raw) {
+        return None;
+    }
+    let trimmed = raw.trim();
+    let trimmed = trimmed
+        .strip_prefix(r"\\?\UNC\")
+        .unwrap_or_else(|| trimmed.trim_start_matches(['\\', '/']));
     parse_host_and_path(&trimmed.replace('\\', "/"))
 }
 
@@ -712,6 +721,19 @@ pub fn list_network_folder(raw: &str, show_hidden: bool) -> Result<Option<Vec<Fo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_windows_paths_are_not_network_shares() {
+        for path in [r"C:\Photos\one.jpg", r"\\?\C:\Photos\one.jpg", r"Photos\one.jpg"] {
+            assert!(!looks_like_network_path(path));
+            assert_eq!(parse_unc_path(path), None);
+            assert_eq!(network_ui_path(Path::new(path)), None);
+        }
+        assert_eq!(
+            parse_unc_path(r"\\?\UNC\server\share\one.jpg"),
+            parse_smb_url("smb://server/share/one.jpg")
+        );
+    }
 
     #[test]
     fn parses_smb_urls_and_unc_paths() {
