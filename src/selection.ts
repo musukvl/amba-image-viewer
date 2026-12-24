@@ -1,5 +1,11 @@
 import type { SelectionItem } from "./types";
 
+export type SelectionView = "grid" | "viewer" | "summary";
+
+export type SelectionState =
+  | { kind: "none" }
+  | { kind: "items"; items: SelectionItem[]; view: SelectionView };
+
 export type ClickModifiers = {
   ctrlKey: boolean;
   metaKey: boolean;
@@ -64,4 +70,60 @@ export function deleteShortcutPaths(
   currentFolder: string,
 ): string[] {
   return actionableSelection(selected, currentFolder).map((item) => item.path);
+}
+
+export function emptySelection(): SelectionState {
+  return { kind: "none" };
+}
+
+export function selectedItems(selection: SelectionState): SelectionItem[] {
+  return selection.kind === "items" ? selection.items : [];
+}
+
+export function isFolderView(selection: SelectionState): boolean {
+  if (selection.kind === "none") {
+    return true;
+  }
+  if (selection.items.length !== 1) {
+    return true;
+  }
+  return selection.view !== "viewer" || Boolean(selection.items[0]?.isDir);
+}
+
+export function selectionFromItems(
+  items: SelectionItem[],
+  stayInFolder = false,
+): SelectionState {
+  if (items.length === 0) {
+    return emptySelection();
+  }
+  if (items.length > 1) {
+    return { kind: "items", items, view: "summary" };
+  }
+  const item = items[0];
+  if (stayInFolder || !item.isJpeg) {
+    return { kind: "items", items, view: "grid" };
+  }
+  return { kind: "items", items, view: "viewer" };
+}
+
+export function selectionAfterClick(options: {
+  item: SelectionItem;
+  current: SelectionState;
+  ordered: SelectionItem[];
+  modifiers: ClickModifiers;
+  lastClickedPath: string | null;
+  stayInFolder?: boolean;
+}): { selection: SelectionState; lastClickedPath: string } {
+  const next = nextSelection({
+    item: options.item,
+    current: selectedItems(options.current),
+    ordered: options.ordered,
+    modifiers: options.modifiers,
+    lastClickedPath: options.lastClickedPath,
+  });
+  return {
+    selection: selectionFromItems(next.selected, options.stayInFolder),
+    lastClickedPath: next.lastClickedPath,
+  };
 }

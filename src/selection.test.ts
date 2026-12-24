@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   deleteShortcutPaths,
+  emptySelection,
+  isFolderView,
   nextSelection,
+  selectionAfterClick,
+  selectionFromItems,
   trashPathsForUi,
 } from "./selection";
 import type { SelectionItem } from "./types";
@@ -69,5 +73,40 @@ describe("destructive UI selection", () => {
       lastClickedPath: null,
     }).selected;
     expect(selected.map((item) => item.path)).toEqual([point.path]);
+  });
+});
+
+describe("explicit selection model", () => {
+  it("opening a folder is distinct from selecting items", () => {
+    const opened = emptySelection();
+    expect(opened).toEqual({ kind: "none" });
+    expect(isFolderView(opened)).toBe(true);
+  });
+
+  it("selecting one JPEG opens the viewer unless the click stays in folder view", () => {
+    const photo = jpeg("a.jpg");
+    expect(selectionFromItems([photo])).toEqual({
+      kind: "items",
+      items: [photo],
+      view: "viewer",
+    });
+    expect(selectionFromItems([photo], true).kind).toBe("items");
+    expect(isFolderView(selectionFromItems([photo], true))).toBe(true);
+  });
+
+  it("click selection records items without treating the open folder as selected", () => {
+    const photo = jpeg("a.jpg");
+    const next = selectionAfterClick({
+      item: photo,
+      current: emptySelection(),
+      ordered: [photo],
+      modifiers: { ctrlKey: false, metaKey: false, shiftKey: false },
+      lastClickedPath: null,
+    });
+    expect(next.selection).toEqual({
+      kind: "items",
+      items: [photo],
+      view: "viewer",
+    });
   });
 });

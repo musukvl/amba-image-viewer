@@ -25,7 +25,6 @@ import {
   openFolder,
   parentFolder,
   pathExists,
-  previewConflicts,
   readImageUrl,
   readMetadata,
   renamePath,
@@ -33,17 +32,36 @@ import {
   trashPaths,
   watchFolder,
 } from "./backend";
+import { AddressBar } from "./components/AddressBar";
+import { ConflictDialog } from "./components/ConflictDialog";
+import { ContextMenu } from "./components/ContextMenu";
 import { FileInfo } from "./components/FileInfo";
 import { FileTree } from "./components/FileTree";
 import { FolderGrid } from "./components/FolderGrid";
 import { JpegViewer } from "./components/JpegViewer";
 import { MapPanel } from "./components/MapPanel";
 import { MetadataPanel } from "./components/MetadataPanel";
+import { RenameDialog } from "./components/RenameDialog";
+import { StatusBar } from "./components/StatusBar";
+import { TrashDialog } from "./components/TrashDialog";
 import { AMBA_DRAG_TYPE, parentPath } from "./format";
 import {
   actionableSelection as actionableSelectionItems,
-  nextSelection,
+  emptySelection,
+  isFolderView,
+  selectedItems,
+  selectionAfterClick,
+  selectionFromItems,
+  type SelectionState,
 } from "./selection";
+import { folderStatus, selectionStatus } from "./status";
+import {
+  detectConflicts,
+  fileName,
+  nextUntitledName,
+  transferSummary,
+  transferWasSkipped,
+} from "./transfer";
 import type {
   ConflictChoice,
   FileMetadata,
@@ -63,8 +81,6 @@ type ClipboardState = {
   mode: "copy" | "cut";
   paths: string[];
 } | null;
-
-type CenterMode = "auto" | "folder";
 
 type TransferState = {
   destDir: string;
@@ -101,41 +117,6 @@ function toSelection(entry: FolderEntry): SelectionItem {
   };
 }
 
-function fileName(path: string): string {
-  const parts = path.split(/[\\/]/);
-  return parts[parts.length - 1] || path;
-}
-
-function nextUntitledName(existing: string[]): string {
-  const names = new Set(existing.map((name) => name.toLowerCase()));
-  if (!names.has("untitled folder")) {
-    return "Untitled Folder";
-  }
-  for (let index = 2; index < 10_000; index += 1) {
-    const candidate = `Untitled Folder ${index}`;
-    if (!names.has(candidate.toLowerCase())) {
-      return candidate;
-    }
-  }
-  return `Untitled Folder ${Date.now()}`;
-}
-
-async function detectConflicts(sources: string[], destDir: string): Promise<string[]> {
-  try {
-    return await previewConflicts(sources, destDir);
-  } catch {
-    const destEntries = await listDir(destDir, true);
-    const names = new Set(destEntries.map((entry) => entry.name));
-    return sources.filter((source) => {
-      const name = fileName(source);
-      const destPath = destDir.endsWith("/") || destDir.endsWith("\\")
-        ? `${destDir}${name}`
-        : `${destDir}/${name}`;
-      return names.has(name) && source !== destPath && parentPath(source) !== destDir;
-    });
-  }
-}
-
 function App() {
   const [ready, setReady] = useState(false);
   const [appLabel, setAppLabel] = useState("Amba");
@@ -144,8 +125,7 @@ function App() {
   const [currentFolder, setCurrentFolder] = useState("");
   const [addressValue, setAddressValue] = useState("");
   const [entries, setEntries] = useState<FolderEntry[]>([]);
-  const [selected, setSelected] = useState<SelectionItem[]>([]);
-  const [centerMode, setCenterMode] = useState<CenterMode>("auto");
+  const [selection, setSelection] = useState<SelectionState>(emptySelection());
   const [showHidden, setShowHidden] = useState(false);
   const [status, setStatus] = useState("Starting…");
   const [statusKind, setStatusKind] = useState<"info" | "error">("info");
@@ -178,6 +158,7 @@ function App() {
   const lastClickedPath = useRef<string | null>(null);
   const transferRef = useRef<TransferState | null>(null);
   const thumbnailsRef = useRef(thumbnails);
+  const selected = selectedItems(selection);
   const selectedRef = useRef(selected);
   const currentFolderRef = useRef(currentFolder);
   const watchTimer = useRef<number | null>(null);
@@ -204,8 +185,7 @@ function App() {
     [jpegEntries],
   );
   const primary = selected.length === 1 ? selected[0] : null;
-  const folderView =
-    selected.length !== 1 || Boolean(primary?.isDir) || centerMode === "folder";
+  const folderView = isFolderView(selection);
   const windowsDrives = filesystemRoots.filter((root) => /^[A-Za-z]:[\\/]?$/.test(root));
   const treeRoot =
     windowsDrives.length > 0
@@ -260,14 +240,16 @@ function App() {
         }
       }
       if (!keepSelection) {
-        setSelected([]);
-        setCenterMode("folder");
+        setSelection(emptySelection());
       } else {
-        setSelected((current) =>
-          current.filter((item) =>
+        setSelection((current) => {
+          const remaining = selectedItems(current).filter((item) =>
             opened.entries.some((entry) => entry.path === item.path),
-          ),
-        );
+          );
+          return remaining.length === 0
+            ? emptySelection()
+            : selectionFromItems(remaining, isFolderView(current));
+        });
       }
       return opened;
     },
@@ -282,14 +264,13 @@ function App() {
         if (requestId !== folderRequest.current) {
           return true;
         }
-        setSelected([]);
-        setCenterMode("folder");
+        setSelection(emptySelection());
         if (watchErrorRef.current) {
           setStatusKind("error");
           setStatus(watchErrorRef.current);
         } else {
           setStatusKind("info");
-          setStatus(`${opened.itemCount} items, ${opened.jpegCount} JPEGs`);
+          setStatus(folderStatus(opened.entries));
         }
         persistReady.current = true;
         await persistState();
@@ -376,8 +357,7 @@ function App() {
           .then(async () => {
             for (const item of selectedRef.current) {
               if (!(await pathExists(item.path))) {
-                setSelected([]);
-                setCenterMode("auto");
+                setSelection(emptySelection());
                 setStatus("Selection cleared");
                 break;
               }
@@ -603,19 +583,14 @@ function App() {
 
   function updateStatusForSelection(next: SelectionItem[]) {
     setStatusKind("info");
-    if (next.length > 1) {
-      setStatus(`${next.length} selected`);
-    } else if (next.length === 1 && !next[0].isDir) {
-      const jpeg = jpegEntries.find((entry) => entry.path === next[0].path);
-      setStatus(
-        jpeg && metadata?.path === jpeg.path && metadata.width && metadata.height
-          ? `${next[0].name}  ${metadata.width}×${metadata.height}`
-          : next[0].name,
-      );
-    } else {
-      const jpegCount = entries.filter((entry) => entry.isJpeg).length;
-      setStatus(`${entries.length} items, ${jpegCount} JPEGs`);
-    }
+    setStatus(
+      selectionStatus({
+        selection: selectionFromItems(next),
+        entries,
+        jpegEntries,
+        metadata,
+      }),
+    );
   }
 
   async function ensureCurrentFolderFor(item: SelectionItem) {
@@ -634,21 +609,17 @@ function App() {
     ordered: SelectionItem[],
     stayInFolder = false,
   ) {
-    const next = nextSelection({
+    const next = selectionAfterClick({
       item,
-      current: selected,
+      current: selection,
       ordered,
       modifiers: event,
       lastClickedPath: lastClickedPath.current,
+      stayInFolder,
     });
     lastClickedPath.current = next.lastClickedPath;
-    setSelected(next.selected);
-    setCenterMode(
-      stayInFolder || next.selected.length !== 1 || !next.selected[0]?.isJpeg
-        ? "folder"
-        : "auto",
-    );
-    updateStatusForSelection(next.selected);
+    setSelection(next.selection);
+    updateStatusForSelection(selectedItems(next.selection));
   }
 
   async function openItem(item: SelectionItem) {
@@ -658,8 +629,7 @@ function App() {
     }
     await ensureCurrentFolderFor(item);
     if (item.isJpeg) {
-      setSelected([item]);
-      setCenterMode("auto");
+      setSelection(selectionFromItems([item]));
       setStatus(item.name);
     }
   }
@@ -711,13 +681,8 @@ function App() {
   async function finishTransfer(state: TransferState) {
     transferRef.current = null;
     setConflictName(null);
-    const verb = state.mode === "copy" ? "Copied" : "Moved";
-    let message = `${verb} ${state.moved} items`;
-    if (state.skipped > 0) {
-      message += `, skipped ${state.skipped}`;
-    }
     setStatusKind(state.partialFailure ? "error" : "info");
-    setStatus(state.partialFailure ?? message);
+    setStatus(state.partialFailure ?? transferSummary(state.mode, state.moved, state.skipped));
     if (state.mode === "cut") {
       setClipboard(null);
     }
@@ -754,7 +719,7 @@ function App() {
           state.mode === "copy"
             ? await copyPaths([source], state.destDir, itemChoice)
             : await movePaths([source], state.destDir, itemChoice);
-        if (result.message.toLowerCase().includes("skipped")) {
+        if (transferWasSkipped(result.message)) {
           state.skipped += 1;
         } else {
           state.moved += 1;
@@ -819,7 +784,7 @@ function App() {
       const result = await trashPaths(targets.map((item) => item.path));
       setStatusKind(result.partialFailure ? "error" : "info");
       setStatus(result.partialFailure ?? result.message);
-      setSelected([]);
+      setSelection(emptySelection());
       await refreshFolder(currentFolder, false);
     } catch (err: unknown) {
       setStatusKind("error");
@@ -862,8 +827,7 @@ function App() {
       const created = opened.entries.find((entry) => entry.name === name);
       if (created) {
         const item = toSelection(created);
-        setSelected([item]);
-        setCenterMode("auto");
+        setSelection(selectionFromItems([item], true));
         await beginRename(item);
       }
     } catch (err: unknown) {
@@ -888,8 +852,7 @@ function App() {
       } else if (event.key === "a" && mod) {
         event.preventDefault();
         const items = folderView ? jpegEntries.map(toSelection) : entries.map(toSelection);
-        setSelected(items);
-        setCenterMode("folder");
+        setSelection(selectionFromItems(items, true));
         setStatus(`${items.length} selected`);
       } else if (event.key === "c" && mod) {
         const paths = actionableSelection().map((item) => item.path);
@@ -931,8 +894,7 @@ function App() {
       return;
     }
     const item = toSelection(next);
-    setSelected([item]);
-    setCenterMode("auto");
+    setSelection(selectionFromItems([item]));
     setStatus(item.name);
   }
 
@@ -987,33 +949,14 @@ function App() {
 
   return (
     <div className="shell">
-      <header className="address-bar" aria-label="Address bar">
-        <span className="address-label">Path</span>
-        <input
-          className="address-input"
-          value={addressValue}
-          spellCheck={false}
-          aria-label="Current folder path"
-          onChange={(event) => setAddressValue(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              void navigateTo(addressValue.trim());
-            }
-            if (event.key === "Escape") {
-              setAddressValue(currentFolder);
-            }
-          }}
-        />
-        <label className="show-hidden">
-          <input
-            type="checkbox"
-            checked={showHidden}
-            onChange={(event) => setShowHidden(event.target.checked)}
-          />
-          Show hidden
-        </label>
-      </header>
+      <AddressBar
+        value={addressValue}
+        showHidden={showHidden}
+        onChange={setAddressValue}
+        onSubmit={(value) => void navigateTo(value)}
+        onReset={() => setAddressValue(currentFolder)}
+        onShowHiddenChange={setShowHidden}
+      />
 
       <div
         className="main-row"
@@ -1183,8 +1126,7 @@ function App() {
                   const entry = jpegEntries.find((item) => item.path === path);
                   if (entry) {
                     const item = toSelection(entry);
-                    setSelected([item]);
-                    setCenterMode("folder");
+                    setSelection(selectionFromItems([item], true));
                     setStatus(item.name);
                     lastClickedPath.current = item.path;
                   }
@@ -1202,164 +1144,75 @@ function App() {
         </aside>
       </div>
 
-      <footer
-        className={`status-bar${statusKind === "error" ? " error" : ""}`}
-        aria-label="Status bar"
-      >
-        <span className="status-text">{status}</span>
-        <span className="status-app">{appLabel}</span>
-      </footer>
+      <StatusBar status={status} statusKind={statusKind} appLabel={appLabel} />
 
       {menu ? (
-        <div className="context-menu" style={{ left: menu.x, top: menu.y }}>
-          <button
-            type="button"
-            onClick={() => {
-              const paths = actionableSelection().map((item) => item.path);
-              if (paths.length > 0) {
-                setClipboard({ mode: "copy", paths });
-              }
-              setMenu(null);
-            }}
-          >
-            Copy
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const paths = actionableSelection().map((item) => item.path);
-              if (paths.length > 0) {
-                setClipboard({ mode: "cut", paths });
-              }
-              setMenu(null);
-            }}
-          >
-            Cut
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void pasteInto(currentFolder);
-              setMenu(null);
-            }}
-          >
-            Paste
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void beginRename();
-              setMenu(null);
-            }}
-          >
-            Rename
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void beginNewFolder();
-              setMenu(null);
-            }}
-          >
-            New folder
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void runTrash();
-              setMenu(null);
-            }}
-          >
-            Move to Trash
-          </button>
-        </div>
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onCopy={() => {
+            const paths = actionableSelection().map((item) => item.path);
+            if (paths.length > 0) {
+              setClipboard({ mode: "copy", paths });
+            }
+            setMenu(null);
+          }}
+          onCut={() => {
+            const paths = actionableSelection().map((item) => item.path);
+            if (paths.length > 0) {
+              setClipboard({ mode: "cut", paths });
+            }
+            setMenu(null);
+          }}
+          onPaste={() => {
+            void pasteInto(currentFolder);
+            setMenu(null);
+          }}
+          onRename={() => {
+            void beginRename();
+            setMenu(null);
+          }}
+          onNewFolder={() => {
+            void beginNewFolder();
+            setMenu(null);
+          }}
+          onTrash={() => {
+            void runTrash();
+            setMenu(null);
+          }}
+        />
       ) : null}
 
       {renameValue != null && renameTarget ? (
-        <div className="dialog-backdrop">
-          <div className="dialog">
-            <p>Rename</p>
-            <input
-              autoFocus
-              value={renameValue}
-              onChange={(event) => setRenameValue(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  void commitRename();
-                }
-                if (event.key === "Escape") {
-                  setRenameValue(null);
-                  setRenameTarget(null);
-                }
-              }}
-            />
-            <div className="dialog-actions">
-              <button type="button" onClick={() => void commitRename()}>
-                Rename
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRenameValue(null);
-                  setRenameTarget(null);
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
+        <RenameDialog
+          value={renameValue}
+          onChange={setRenameValue}
+          onCommit={() => void commitRename()}
+          onCancel={() => {
+            setRenameValue(null);
+            setRenameTarget(null);
+          }}
+        />
       ) : null}
 
       {trashTargets ? (
-        <div className="dialog-backdrop">
-          <div className="dialog">
-            <p>Move {trashTargets.length} item(s) to Trash?</p>
-            <ul className="dialog-list">
-              {trashTargets.map((item) => (
-                <li key={item.path}>{item.name}</li>
-              ))}
-            </ul>
-            <div className="dialog-actions">
-              <button type="button" onClick={() => void confirmTrash()}>
-                Move to Trash
-              </button>
-              <button type="button" onClick={() => setTrashTargets(null)}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
+        <TrashDialog
+          targets={trashTargets}
+          onConfirm={() => void confirmTrash()}
+          onCancel={() => setTrashTargets(null)}
+        />
       ) : null}
 
       {conflictName ? (
-        <div className="dialog-backdrop">
-          <div className="dialog">
-            <p>A file named {conflictName} already exists.</p>
-            <label>
-              <input
-                type="checkbox"
-                checked={applyConflictToRest}
-                onChange={(event) => setApplyConflictToRest(event.target.checked)}
-              />
-              Apply to remaining conflicts
-            </label>
-            <div className="dialog-actions">
-              {(["replace", "skip", "keepBoth"] as ConflictChoice[]).map((choice) => (
-                <button
-                  key={choice}
-                  type="button"
-                  onClick={() => {
-                    setConflictName(null);
-                    void continueTransfer(choice);
-                  }}
-                >
-                  {choice === "keepBoth" ? "Keep both" : choice === "replace" ? "Replace" : "Skip"}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
+        <ConflictDialog
+          name={conflictName}
+          applyToRest={applyConflictToRest}
+          onApplyToRestChange={setApplyConflictToRest}
+          onChoice={(choice) => {
+            setConflictName(null);
+            void continueTransfer(choice);
+          }}
+        />
       ) : null}
     </div>
   );
