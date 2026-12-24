@@ -132,3 +132,25 @@ For a release build on this class of machine:
 - keep folder GPS scans from decoding image pixels
 
 The current listing and cache numbers already meet the first two targets. First-pass generation and data-URL transfer are the remaining risks.
+
+## Electron Lennusadam pass
+
+Date: 2026-12-24  
+Folder: `/home/musuk/Pictures/2026-12-13-lennusadam`  
+Shell: Electron, GPU compositing and WebGL enabled after window load  
+Backend: release `amba-backend` over JSON-RPC
+
+The folder has 145 entries and 48 camera JPEGs. No photo files were modified.
+
+| Operation | Time |
+| --- | ---: |
+| Directory listing | 2.3 ms |
+| Metadata for all 48 JPEGs | 3273 ms |
+| Folder GPS scan | 1.3 ms, 0 points |
+| Thumbnail first pass | 135 ms, all `source=os` |
+| Thumbnail second pass | 113 ms |
+| Open sample JPEG as data URL | 336 ms, 7.7M characters |
+
+The Electron window restored this folder, showed all 48 thumbnails, and opened `DSC01260.ARW.jpg` in the PixiJS viewer. Electron `nativeImage.createThumbnailFromPath` is unavailable on Ubuntu, so this machine used the freedesktop OS cache. macOS and Windows builds will use the Electron thumbnail API.
+
+The remaining transfer cost is still the base64 data URL used for thumbnails and the open photo.

@@ -4,7 +4,6 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
 
 const STATE_FILE_NAME: &str = "ui-state.json";
 const DEFAULT_FILE_TREE_WIDTH: f64 = 240.0;
@@ -75,10 +74,36 @@ pub fn sanitize_pane_sizes(sizes: PaneSizes) -> PaneSizes {
     }
 }
 
-pub fn home_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .home_dir()
-        .map_err(|err| format!("Could not resolve home folder: {err}"))
+pub fn home_dir() -> Result<PathBuf, String> {
+    if let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(home));
+    }
+    if let Some(home) = std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(home));
+    }
+    Err("Could not resolve home folder".to_string())
+}
+
+pub fn app_config_dir() -> Result<PathBuf, String> {
+    if let Ok(override_dir) = std::env::var("AMBA_CONFIG_DIR") {
+        if !override_dir.trim().is_empty() {
+            return Ok(PathBuf::from(override_dir));
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA").filter(|value| !value.is_empty()) {
+            return Ok(PathBuf::from(appdata).join("com.amba.imageviewer"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return Ok(home_dir()?.join("Library/Application Support/com.amba.imageviewer"));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(xdg).join("com.amba.imageviewer"));
+    }
+    Ok(home_dir()?.join(".config/com.amba.imageviewer"))
 }
 
 pub fn resolve_startup_folder(last_folder: Option<&str>, home: &Path) -> (PathBuf, bool) {
@@ -92,17 +117,14 @@ pub fn resolve_startup_folder(last_folder: Option<&str>, home: &Path) -> (PathBu
     (home.to_path_buf(), false)
 }
 
-fn state_file_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|err| format!("Could not resolve app config directory: {err}"))?;
+fn state_file_path() -> Result<PathBuf, String> {
+    let dir = app_config_dir()?;
     fs::create_dir_all(&dir).map_err(|err| format!("Could not create app config directory: {err}"))?;
     Ok(dir.join(STATE_FILE_NAME))
 }
 
-pub fn load_shell_state(app: &AppHandle) -> Result<ShellState, String> {
-    let path = state_file_path(app)?;
+pub fn load_shell_state() -> Result<ShellState, String> {
+    let path = state_file_path()?;
     match fs::read_to_string(&path) {
         Ok(contents) => {
             let parsed: ShellState = serde_json::from_str(&contents)
@@ -117,8 +139,8 @@ pub fn load_shell_state(app: &AppHandle) -> Result<ShellState, String> {
     }
 }
 
-pub fn save_shell_state(app: &AppHandle, state: &ShellState) -> Result<(), String> {
-    let path = state_file_path(app)?;
+pub fn save_shell_state(state: &ShellState) -> Result<(), String> {
+    let path = state_file_path()?;
     let sanitized = ShellState {
         last_folder: state
             .last_folder
@@ -135,9 +157,9 @@ pub fn save_shell_state(app: &AppHandle, state: &ShellState) -> Result<(), Strin
     Ok(())
 }
 
-pub fn startup_state(app: &AppHandle) -> Result<StartupState, String> {
-    let home = home_dir(app)?;
-    let stored = load_shell_state(app).unwrap_or_default();
+pub fn startup_state() -> Result<StartupState, String> {
+    let home = home_dir()?;
+    let stored = load_shell_state().unwrap_or_default();
     let (current, last_folder_missing) =
         resolve_startup_folder(stored.last_folder.as_deref(), &home);
     Ok(StartupState {
@@ -177,17 +199,24 @@ fn restrict_dir(dir: &Path) -> Result<(), String> {
 
 fn probe_writable_dir(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|err| format!("Could not create {}: {err}", dir.display()))?;
-    let probe = dir.join(".amba-write-probe");
+    let probe = dir.join(format!(
+        ".amba-write-probe-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    ));
     fs::write(&probe, b"ok").map_err(|err| format!("Could not write {}: {err}", dir.display()))?;
-    fs::remove_file(&probe).map_err(|err| format!("Could not clean {}: {err}", dir.display()))?;
-    Ok(())
+    match fs::remove_file(&probe) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(format!("Could not clean {}: {err}", dir.display())),
+    }
 }
 
-pub fn prepare_runtime_dirs(app: &AppHandle) -> Result<RuntimeDirs, String> {
-    let app_config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|err| format!("Could not resolve app config directory: {err}"))?;
+pub fn prepare_runtime_dirs() -> Result<RuntimeDirs, String> {
+    let app_config_dir = app_config_dir()?;
     let thumbnail_temp_dir = thumbnail_temp_dir();
     probe_writable_dir(&app_config_dir)?;
     probe_writable_dir(&thumbnail_temp_dir)?;

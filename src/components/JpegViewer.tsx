@@ -50,6 +50,9 @@ export function JpegViewer({
         backgroundAlpha: 0,
         antialias: true,
         resizeTo: host,
+        preference: "webgl",
+        autoDensity: true,
+        resolution: window.devicePixelRatio || 1,
       })
       .then(() => {
         started = true;
@@ -165,6 +168,27 @@ export function JpegViewer({
     }
     host.addEventListener("wheel", onWheel, { passive: false });
     return () => host.removeEventListener("wheel", onWheel);
+  }, [appReady]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || !appReady) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      const app = appRef.current;
+      const sprite = spriteRef.current;
+      if (!app || !sprite) {
+        return;
+      }
+      fitSprite(app, sprite);
+      scaleRef.current = sprite.scale.x;
+      setScale(sprite.scale.x);
+      panRef.current = { x: app.screen.width / 2, y: app.screen.height / 2 };
+      sprite.position.set(panRef.current.x, panRef.current.y);
+    });
+    observer.observe(host);
+    return () => observer.disconnect();
   }, [appReady]);
 
   function destroySprite(app = appRef.current) {

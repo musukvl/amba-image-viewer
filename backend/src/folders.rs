@@ -5,7 +5,6 @@ use std::{
 };
 
 use serde::Serialize;
-use tauri::AppHandle;
 
 use crate::state::home_dir;
 
@@ -176,15 +175,11 @@ pub fn list_directory(path: &Path, show_hidden: bool) -> Result<Vec<FolderEntry>
     Ok(entries)
 }
 
-pub fn open_folder_path(
-    app: &AppHandle,
-    raw_path: &str,
-    show_hidden: bool,
-) -> Result<OpenFolderResult, String> {
+pub fn open_folder_path(raw_path: &str, show_hidden: bool) -> Result<OpenFolderResult, String> {
     if raw_path.trim().is_empty() {
         return Err("Path not found".to_string());
     }
-    let home = home_dir(app)?;
+    let home = home_dir()?;
     let expanded = expand_user_path(raw_path, &home);
     let canonical = canonical_directory(&expanded)?;
     let entries = list_directory(&canonical, show_hidden)?;

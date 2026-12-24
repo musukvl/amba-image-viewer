@@ -25,7 +25,7 @@ The following are out of scope:
 
 | Layer | Choice |
 | --- | --- |
-| Desktop shell | Tauri |
+| Desktop shell | Electron |
 | Frontend | React + TypeScript |
 | Image viewer | PixiJS |
 | Map | Online OpenStreetMap tiles |
@@ -259,8 +259,10 @@ The map uses online OpenStreetMap tiles. Network access is required for tiles.
 Folder view must stay responsive. Thumbnail lookup order for each JPEG:
 
 1. Embedded JPEG thumbnail, if present
-2. Operating system thumbnail cache, if available
+2. Operating system thumbnail, if available
 3. Generate a thumbnail from the JPEG and store it in a temporary folder
+
+On macOS and Windows, Amba reads operating-system thumbnails through Electron `nativeImage.createThumbnailFromPath`. On Ubuntu, Amba reads the freedesktop thumbnail cache. If the operating-system thumbnail is missing, Amba generates one.
 
 Generated thumbnails live under the OS temp directory, in an Amba-specific cache folder. The cache key is derived from absolute path, modified time, and file size. If any of those change, Amba treats the cache entry as stale.
 
@@ -370,7 +372,7 @@ flowchart LR
   UI[ReactUI]
   Pixi[PixiJSViewer]
   Map[OsmMap]
-  IPC[TauriIPC]
+  IPC[ElectronIPC]
   FS[Filesystem]
   Meta[MetadataReaders]
   Thumb[ThumbnailPipeline]
@@ -388,7 +390,7 @@ flowchart LR
 
 ### 15.1 Rust backend
 
-The Tauri backend owns:
+The Electron main process starts a Rust backend and owns:
 
 - Directory listing and file tree data
 - Path validation and navigation

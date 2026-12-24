@@ -1,12 +1,13 @@
 use std::{
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 use notify::{Config, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher};
-use tauri::{AppHandle, Emitter};
 
 use crate::folders::canonical_directory;
+
+pub type WatchEmitter = Arc<dyn Fn(&str, String) + Send + Sync>;
 
 struct WatchInner {
     watcher: Option<RecommendedWatcher>,
@@ -32,29 +33,30 @@ fn lock_error() -> String {
     "Watch lock failed".to_string()
 }
 
-pub fn watch_folder(app: &AppHandle, state: &WatchState, path: PathBuf) -> Result<(), String> {
+pub fn watch_folder(
+    emit: WatchEmitter,
+    state: &WatchState,
+    path: PathBuf,
+) -> Result<(), String> {
     let canonical = canonical_directory(&path)?;
     stop_watch(state)?;
 
-    let handle = app.clone();
     let watched = canonical.clone();
     let mut watcher = RecommendedWatcher::new(
-        move |result: Result<notify::Event, notify::Error>| {
-            match result {
-                Ok(_) => {
-                    let _ = handle.emit("folder-changed", watched.to_string_lossy().to_string());
-                }
-                Err(err) => {
-                    let message = {
-                        let text = err.to_string();
-                        if text.trim().is_empty() {
-                            "Could not watch folder".to_string()
-                        } else {
-                            text
-                        }
-                    };
-                    let _ = handle.emit("folder-watch-error", message);
-                }
+        move |result: Result<notify::Event, notify::Error>| match result {
+            Ok(_) => {
+                emit("folder-changed", watched.to_string_lossy().to_string());
+            }
+            Err(err) => {
+                let message = {
+                    let text = err.to_string();
+                    if text.trim().is_empty() {
+                        "Could not watch folder".to_string()
+                    } else {
+                        text
+                    }
+                };
+                emit("folder-watch-error", message);
             }
         },
         Config::default().with_event_kinds(EventKindMask::CORE),

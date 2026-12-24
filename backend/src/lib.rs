@@ -1,0 +1,268 @@
+mod folders;
+mod metadata;
+mod ops;
+mod state;
+mod thumbnails;
+mod watch;
+
+use std::{
+    io::{self, BufRead, Write},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    thread,
+};
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use folders::{FolderEntry, OpenFolderResult};
+use metadata::{FileMetadata, GeoPoint};
+use ops::{ConflictChoice, FileOpResult};
+use state::{PaneSizes, ShellState};
+use thumbnails::ThumbnailResult;
+use watch::WatchState;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    name: &'static str,
+    version: &'static str,
+    identifier: &'static str,
+}
+
+struct Backend {
+    watch: WatchState,
+    stdout: Mutex<io::Stdout>,
+}
+
+impl Backend {
+    fn new() -> Self {
+        Self {
+            watch: WatchState::default(),
+            stdout: Mutex::new(io::stdout()),
+        }
+    }
+
+    fn write_json(&self, value: &Value) -> Result<(), String> {
+        let mut stdout = self
+            .stdout
+            .lock()
+            .map_err(|_| "Could not write backend response".to_string())?;
+        serde_json::to_writer(&mut *stdout, value)
+            .map_err(|err| format!("Could not encode backend response: {err}"))?;
+        stdout
+            .write_all(b"\n")
+            .and_then(|_| stdout.flush())
+            .map_err(|err| format!("Could not write backend response: {err}"))
+    }
+}
+
+fn arg_string(args: &Value, key: &str) -> Result<String, String> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned)
+        .ok_or_else(|| format!("Missing argument: {key}"))
+}
+
+fn arg_bool(args: &Value, key: &str) -> bool {
+    args.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn arg_strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("Missing argument: {key}"))?
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .map(ToOwned::to_owned)
+                .ok_or_else(|| format!("Invalid argument: {key}"))
+        })
+        .collect()
+}
+
+fn parse_conflict(args: &Value) -> Result<ConflictChoice, String> {
+    match args.get("conflict").and_then(Value::as_str) {
+        Some("replace") => Ok(ConflictChoice::Replace),
+        Some("skip") => Ok(ConflictChoice::Skip),
+        Some("keepBoth") => Ok(ConflictChoice::KeepBoth),
+        _ => Err("Missing argument: conflict".to_string()),
+    }
+}
+
+fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, String> {
+    match cmd {
+        "app_info" => Ok(serde_json::to_value(AppInfo {
+            name: "Amba",
+            version: env!("CARGO_PKG_VERSION"),
+            identifier: "com.amba.imageviewer",
+        })
+        .unwrap()),
+        "load_startup_state" => {
+            state::prepare_runtime_dirs()?;
+            Ok(serde_json::to_value(state::startup_state()?).unwrap())
+        }
+        "save_shell_state" => {
+            let pane_sizes: PaneSizes = serde_json::from_value(
+                args.get("paneSizes")
+                    .cloned()
+                    .ok_or_else(|| "Missing argument: paneSizes".to_string())?,
+            )
+            .map_err(|err| format!("Invalid pane sizes: {err}"))?;
+            let last_folder = args
+                .get("lastFolder")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned);
+            state::save_shell_state(&ShellState {
+                last_folder,
+                pane_sizes,
+            })?;
+            Ok(Value::Null)
+        }
+        "open_folder" => {
+            let result: OpenFolderResult =
+                folders::open_folder_path(&arg_string(args, "path")?, arg_bool(args, "showHidden"))?;
+            Ok(serde_json::to_value(result).unwrap())
+        }
+        "list_dir" => {
+            let path = arg_string(args, "path")?;
+            if path.trim().is_empty() {
+                return Err("Path not found".to_string());
+            }
+            let home = state::home_dir()?;
+            let expanded = folders::expand_user_path(&path, &home);
+            let entries: Vec<FolderEntry> =
+                folders::list_directory(&expanded, arg_bool(args, "showHidden"))?;
+            Ok(serde_json::to_value(entries).unwrap())
+        }
+        "parent_folder" => {
+            let parent = folders::parent_directory(PathBuf::from(arg_string(args, "path")?).as_path())?;
+            Ok(Value::String(parent.to_string_lossy().into_owned()))
+        }
+        "read_metadata" => {
+            let metadata: FileMetadata =
+                metadata::read_metadata(PathBuf::from(arg_string(args, "path")?).as_path())?;
+            Ok(serde_json::to_value(metadata).unwrap())
+        }
+        "folder_geo_points" => {
+            let points: Vec<GeoPoint> = metadata::folder_geo_points(
+                PathBuf::from(arg_string(args, "path")?).as_path(),
+                arg_bool(args, "showHidden"),
+            )?;
+            Ok(serde_json::to_value(points).unwrap())
+        }
+        "try_embedded_thumbnail" => {
+            let thumb = thumbnails::try_embedded_thumbnail(
+                PathBuf::from(arg_string(args, "path")?).as_path(),
+            )?;
+            Ok(serde_json::to_value(thumb).unwrap())
+        }
+        "load_thumbnail" => {
+            let thumb: ThumbnailResult =
+                thumbnails::load_thumbnail(PathBuf::from(arg_string(args, "path")?).as_path())?;
+            Ok(serde_json::to_value(thumb).unwrap())
+        }
+        "read_image_data_url" => {
+            let data_url =
+                thumbnails::read_image_data_url(PathBuf::from(arg_string(args, "path")?).as_path())?;
+            Ok(Value::String(data_url))
+        }
+        "rename_path" => {
+            let result: FileOpResult = ops::rename_path(
+                PathBuf::from(arg_string(args, "path")?).as_path(),
+                &arg_string(args, "newName")?,
+            )?;
+            Ok(serde_json::to_value(result).unwrap())
+        }
+        "preview_conflicts" => {
+            let conflicts = ops::preview_conflicts(
+                &arg_strings(args, "sources")?,
+                PathBuf::from(arg_string(args, "destDir")?).as_path(),
+            );
+            Ok(serde_json::to_value(conflicts).unwrap())
+        }
+        "copy_paths" => {
+            let result = ops::copy_paths(
+                &arg_strings(args, "sources")?,
+                PathBuf::from(arg_string(args, "destDir")?).as_path(),
+                parse_conflict(args)?,
+            )?;
+            Ok(serde_json::to_value(result).unwrap())
+        }
+        "move_paths" => {
+            let result = ops::move_paths(
+                &arg_strings(args, "sources")?,
+                PathBuf::from(arg_string(args, "destDir")?).as_path(),
+                parse_conflict(args)?,
+            )?;
+            Ok(serde_json::to_value(result).unwrap())
+        }
+        "create_folder" => {
+            let result = ops::create_folder(
+                PathBuf::from(arg_string(args, "parent")?).as_path(),
+                &arg_string(args, "name")?,
+            )?;
+            Ok(serde_json::to_value(result).unwrap())
+        }
+        "trash_paths" => {
+            let result = ops::trash_paths(&arg_strings(args, "paths")?)?;
+            Ok(serde_json::to_value(result).unwrap())
+        }
+        "path_exists" => Ok(Value::Bool(
+            PathBuf::from(arg_string(args, "path")?).exists(),
+        )),
+        _ => Err(format!("Unknown command: {cmd}")),
+    }
+}
+
+pub fn run_backend() -> Result<(), String> {
+    let backend = Arc::new(Backend::new());
+    let emit_backend = backend.clone();
+    let emit: watch::WatchEmitter = Arc::new(move |event, payload| {
+        let _ = emit_backend.write_json(&json!({
+            "event": event,
+            "payload": payload,
+        }));
+    });
+
+    let stdin = io::stdin();
+    for line in stdin.lock().lines() {
+        let line = line.map_err(|err| format!("Could not read backend request: {err}"))?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let backend = backend.clone();
+        let emit = emit.clone();
+        thread::spawn(move || {
+            let parsed: Value = match serde_json::from_str(&line) {
+                Ok(value) => value,
+                Err(err) => {
+                    let _ = backend.write_json(&json!({
+                        "ok": false,
+                        "error": format!("Invalid backend request: {err}"),
+                    }));
+                    return;
+                }
+            };
+            let id = parsed.get("id").cloned().unwrap_or(Value::Null);
+            let cmd = parsed.get("cmd").and_then(Value::as_str).unwrap_or("");
+            let args = parsed.get("args").cloned().unwrap_or_else(|| json!({}));
+            let result = if cmd == "watch_folder" {
+                match arg_string(&args, "path") {
+                    Ok(path) => watch::watch_folder(emit, &backend.watch, PathBuf::from(path))
+                        .map(|_| Value::Null),
+                    Err(err) => Err(err),
+                }
+            } else {
+                handle_command(&backend, cmd, &args)
+            };
+            let response = match result {
+                Ok(value) => json!({ "id": id, "ok": true, "result": value }),
+                Err(error) => json!({ "id": id, "ok": false, "error": error }),
+            };
+            let _ = backend.write_json(&response);
+        });
+    }
+    Ok(())
+}

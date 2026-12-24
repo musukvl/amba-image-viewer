@@ -321,7 +321,33 @@ pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
             error: None,
         });
     }
+    if cache_path.is_file() {
+        let cached = fs::read(&cache_path).map_err(|err| io_error_message(err, &cache_path))?;
+        return Ok(ThumbnailResult {
+            path: path.to_string_lossy().into_owned(),
+            data_url: Some(to_data_url(&cached, "image/jpeg")),
+            source: "generated".into(),
+            error: None,
+        });
+    }
     generated_thumbnail(path, &bytes, &cache_path)
+}
+
+pub fn try_embedded_thumbnail(path: &Path) -> Result<Option<ThumbnailResult>, String> {
+    if !is_jpeg_path(path) {
+        return Ok(None);
+    }
+    let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
+    if let Some(embedded) = embedded_jpeg_thumbnail(&bytes) {
+        let oriented = oriented_jpeg_bytes(&embedded).unwrap_or(embedded);
+        return Ok(Some(ThumbnailResult {
+            path: path.to_string_lossy().into_owned(),
+            data_url: Some(to_data_url(&oriented, "image/jpeg")),
+            source: "embedded".into(),
+            error: None,
+        }));
+    }
+    Ok(None)
 }
 
 pub fn read_image_data_url(path: &Path) -> Result<String, String> {

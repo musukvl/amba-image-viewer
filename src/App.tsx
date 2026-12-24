@@ -523,6 +523,24 @@ function App() {
         return thumb.path !== `${entry.path}:${entry.modifiedMs ?? ""}:${entry.size}`;
       });
       let index = 0;
+      const batch: Record<string, ThumbnailResult> = {};
+      let flushTimer: number | null = null;
+      function flushBatch() {
+        flushTimer = null;
+        const next = { ...batch };
+        for (const key of Object.keys(batch)) {
+          delete batch[key];
+        }
+        if (!cancelled && Object.keys(next).length > 0) {
+          setThumbnails((current) => ({ ...current, ...next }));
+        }
+      }
+      function queueThumb(path: string, thumb: ThumbnailResult) {
+        batch[path] = thumb;
+        if (flushTimer == null) {
+          flushTimer = window.setTimeout(flushBatch, 32);
+        }
+      }
       async function worker() {
         while (!cancelled && index < pending.length) {
           const entry = pending[index];
@@ -530,25 +548,19 @@ function App() {
           try {
             const thumb = await loadThumbnail(entry.path);
             if (!cancelled) {
-              setThumbnails((current) => ({
-                ...current,
-                [entry.path]: {
-                  ...thumb,
-                  path: `${entry.path}:${entry.modifiedMs ?? ""}:${entry.size}`,
-                },
-              }));
+              queueThumb(entry.path, {
+                ...thumb,
+                path: `${entry.path}:${entry.modifiedMs ?? ""}:${entry.size}`,
+              });
             }
           } catch (err: unknown) {
             if (!cancelled) {
-              setThumbnails((current) => ({
-                ...current,
-                [entry.path]: {
-                  path: `${entry.path}:${entry.modifiedMs ?? ""}:${entry.size}`,
-                  dataUrl: null,
-                  source: "missing",
-                  error: errorMessage(err),
-                },
-              }));
+              queueThumb(entry.path, {
+                path: `${entry.path}:${entry.modifiedMs ?? ""}:${entry.size}`,
+                dataUrl: null,
+                source: "missing",
+                error: errorMessage(err),
+              });
             }
           }
         }
@@ -556,6 +568,10 @@ function App() {
       await Promise.all(
         Array.from({ length: Math.min(THUMB_CONCURRENCY, pending.length) }, () => worker()),
       );
+      if (flushTimer != null) {
+        window.clearTimeout(flushTimer);
+      }
+      flushBatch();
     }
     void loadThumbs();
     return () => {

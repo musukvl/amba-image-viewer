@@ -2,7 +2,7 @@
 
 Amba is a cross-platform image-first file manager for macOS, Windows, and Ubuntu. It browses the live filesystem, shows JPEG metadata and maps, and uses XMP sidecars. It does not import photos and does not use a database.
 
-The product and architecture contract lives in [spec/SPEC.md](spec/SPEC.md). Amba is a Tauri 2 + React + TypeScript desktop app: live filesystem browsing, JPEG viewing, metadata, map, and sidecar-aware file operations.
+The product and architecture contract lives in [spec/SPEC.md](spec/SPEC.md). Amba is an Electron + React + TypeScript desktop app with a Rust backend for live filesystem browsing, JPEG viewing, metadata, map, and sidecar-aware file operations.
 
 ## Repository structure
 
@@ -12,42 +12,45 @@ flowchart TB
   Spec[spec/SPEC.md]
   Readme[README.md]
   Frontend[src React UI]
-  Backend[src-tauri Rust backend]
+  Shell[electron main process]
+  Backend[backend Rust service]
   Repo --> Spec
   Repo --> Readme
   Repo --> Frontend
+  Repo --> Shell
   Repo --> Backend
 ```
 
 - [spec/SPEC.md](spec/SPEC.md) — v1 specification
 - `src/` — React + TypeScript frontend
-- `src-tauri/` — Tauri 2 / Rust backend
+- `electron/` — Electron shell, GPU window, and OS thumbnail access
+- `backend/` — Rust backend process
 - [README.md](README.md) — repository overview
 
 ## Stack
 
-- Tauri 2 desktop shell
+- Electron desktop shell with GPU acceleration
 - React + TypeScript UI (Vite)
-- Rust backend crate in `src-tauri`
+- Rust backend crate in `backend`
 - English UI
 - Bundle identifier: `com.amba.imageviewer`
-
 - PixiJS image viewer
 - Vanilla OpenStreetMap tiles
+- Thumbnails: embedded JPEG, then OS thumbnail (`nativeImage.createThumbnailFromPath` on macOS and Windows, freedesktop cache on Ubuntu), then generated tmp cache
 
 ## Prerequisites
 
 - [Node.js](https://nodejs.org/) 20 or newer, with npm
 - [Rust](https://rustup.rs/) stable
-- Platform libraries required by Tauri 2. On Ubuntu:
+
+On Ubuntu, Electron needs the usual desktop libraries such as GTK and NSS. The Chromium sandbox helper may also need:
 
 ```bash
-sudo apt update
-sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file \
-  libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+sudo chown root node_modules/electron/dist/chrome-sandbox
+sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
 ```
 
-See the [Tauri prerequisites](https://tauri.app/start/prerequisites/) for macOS and Windows.
+If that helper is not configured, development launches with `--no-sandbox`.
 
 ## Development
 
@@ -60,26 +63,32 @@ npm install
 Run the desktop app in development mode:
 
 ```bash
-npm run tauri dev
+npm run dev
 ```
 
-Build the frontend only:
+Build the frontend and backend:
 
 ```bash
 npm run build
 ```
 
-Build a desktop bundle:
+Run the built app:
 
 ```bash
-npm run tauri build
+npm start
 ```
 
 Run the Rust tests:
 
 ```bash
-cd src-tauri
-cargo test
+npm run backend:test
 ```
 
-The frontend talks to the Rust backend through Tauri IPC. There is no import step and no photo database.
+Measure backend performance on a folder:
+
+```bash
+npm run build
+node scripts/perf-backend.mjs /home/musuk/Pictures/2026-12-13-lennusadam
+```
+
+The frontend talks to the Rust backend through Electron IPC. There is no import step and no photo database.

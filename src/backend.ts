@@ -1,5 +1,3 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ConflictChoice,
   FileMetadata,
@@ -39,8 +37,19 @@ export const DEFAULT_PANE_SIZES: PaneSizes = {
   infoPanelWidth: 300,
 };
 
+function bridge() {
+  if (!window.amba) {
+    throw new Error("Desktop backend unavailable");
+  }
+  return window.amba;
+}
+
+async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  return (await bridge().invoke(cmd, args)) as T;
+}
+
 export function desktopAvailable(): boolean {
-  return isTauri();
+  return Boolean(window.amba);
 }
 
 export async function loadAppInfo(): Promise<AppInfo> {
@@ -137,14 +146,14 @@ export async function pathExists(path: string): Promise<boolean> {
 
 export async function onFolderChanged(
   handler: (path: string) => void,
-): Promise<UnlistenFn> {
-  return listen<string>("folder-changed", (event) => handler(event.payload));
+): Promise<() => void> {
+  return bridge().on("folder-changed", (payload) => handler(String(payload ?? "")));
 }
 
 export async function onFolderWatchError(
   handler: (message: string) => void,
-): Promise<UnlistenFn> {
-  return listen<string>("folder-watch-error", (event) => handler(event.payload));
+): Promise<() => void> {
+  return bridge().on("folder-watch-error", (payload) => handler(String(payload ?? "")));
 }
 
 export function errorMessage(err: unknown): string {
