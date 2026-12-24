@@ -2,29 +2,28 @@
 
 Amba is a cross-platform image-first file manager for macOS, Windows, and Ubuntu. It browses the live filesystem, shows JPEG metadata and maps, and uses XMP sidecars. It does not import photos and does not use a database.
 
-The product and architecture contract lives in [spec/SPEC.md](spec/SPEC.md). Amba is an Electron + React + TypeScript desktop app with a Rust backend for live filesystem browsing, JPEG viewing, metadata, map, and sidecar-aware file operations.
+Amba is an Electron + React + TypeScript desktop app with a Rust backend for live filesystem browsing, JPEG viewing, metadata, map, and sidecar-aware file operations.
 
 ## Repository structure
 
 ```mermaid
 flowchart TB
   Repo[amba-image-viewer]
-  Spec[spec/SPEC.md]
   Readme[README.md]
   Frontend[src React UI]
   Shell[electron main process]
   Backend[backend Rust service]
-  Repo --> Spec
   Repo --> Readme
   Repo --> Frontend
   Repo --> Shell
   Repo --> Backend
 ```
 
-- [spec/SPEC.md](spec/SPEC.md) — v1 specification
 - `src/` — React + TypeScript frontend
 - `electron/` — Electron shell, GPU window, and OS thumbnail access
 - `backend/` — Rust backend process
+- `assets/logo/` — tiger-and-camera emblem
+- `backend/icons/` — generated app icons
 - [README.md](README.md) — repository overview
 
 ## Stack
@@ -77,6 +76,14 @@ Run the built app:
 ```bash
 npm start
 ```
+
+Create a packaged build for the current platform:
+
+```bash
+npm run dist
+```
+
+Packaged files are written to `release/`.
 
 Run the Rust tests:
 

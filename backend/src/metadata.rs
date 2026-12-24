@@ -221,7 +221,7 @@ fn append_xmp_text(
     current: &str,
     in_title: bool,
     in_description: bool,
-    in_subject: bool,
+    in_subject_li: bool,
     title: &mut Option<String>,
     description: &mut Option<String>,
     rating: &mut Option<String>,
@@ -241,18 +241,17 @@ fn append_xmp_text(
             .push_str(value);
         return;
     }
+    if in_subject_li {
+        if let Some(last) = keywords.last_mut() {
+            last.push_str(value);
+        } else {
+            keywords.push(value.to_string());
+        }
+        return;
+    }
     match current {
         "Rating" if rating.is_none() => *rating = Some(value.trim().to_string()),
         "Label" if label.is_none() => *label = Some(value.trim().to_string()),
-        "li" if in_subject => {
-            if let Some(last) = keywords.last_mut() {
-                if !value.starts_with(' ') && last.chars().last() != Some(' ') {
-                    last.push_str(value);
-                    return;
-                }
-            }
-            keywords.push(value.trim().to_string());
-        }
         _ => {}
     }
 }
@@ -278,6 +277,7 @@ fn parse_xmp(
     reader.config_mut().trim_text(false);
     let mut current = String::new();
     let mut in_subject = false;
+    let mut in_subject_li = false;
     let mut in_title = false;
     let mut in_description = false;
     loop {
@@ -287,6 +287,10 @@ fn parse_xmp(
                 read_xmp_attributes(&event, &mut rating, &mut label);
                 match current.as_str() {
                     "subject" => in_subject = true,
+                    "li" if in_subject => {
+                        in_subject_li = true;
+                        keywords.push(String::new());
+                    }
                     "title" => in_title = true,
                     "description" => in_description = true,
                     _ => {}
@@ -305,7 +309,7 @@ fn parse_xmp(
                     &current,
                     in_title,
                     in_description,
-                    in_subject,
+                    in_subject_li,
                     &mut title,
                     &mut description,
                     &mut rating,
@@ -320,7 +324,7 @@ fn parse_xmp(
                     &current,
                     in_title,
                     in_description,
-                    in_subject,
+                    in_subject_li,
                     &mut title,
                     &mut description,
                     &mut rating,
@@ -331,7 +335,11 @@ fn parse_xmp(
             Ok(quick_xml::events::Event::End(event)) => {
                 let name = event.local_name().as_ref().to_string();
                 match name.as_str() {
-                    "subject" => in_subject = false,
+                    "li" => in_subject_li = false,
+                    "subject" => {
+                        in_subject = false;
+                        in_subject_li = false;
+                    }
                     "title" => in_title = false,
                     "description" => in_description = false,
                     _ => {}
@@ -343,6 +351,11 @@ fn parse_xmp(
             _ => {}
         }
     }
+    let keywords = keywords
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .collect();
     Ok((title, description, rating, label, keywords))
 }
 
@@ -765,6 +778,34 @@ mod tests {
         assert_eq!(
             keywords.iter().map(|value| value.trim().to_string()).collect::<Vec<_>>(),
             vec!["Café".to_string()]
+        );
+    }
+
+    #[test]
+    fn xmp_keeps_adjacent_keywords_separate() {
+        let xml = r#"
+            <x:xmpmeta>
+              <rdf:RDF>
+                <rdf:Description>
+                  <dc:subject>
+                    <rdf:Bag>
+                      <rdf:li>harbor</rdf:li>
+                      <rdf:li>crane</rdf:li>
+                      <rdf:li>golden light</rdf:li>
+                    </rdf:Bag>
+                  </dc:subject>
+                </rdf:Description>
+              </rdf:RDF>
+            </x:xmpmeta>
+        "#;
+        let (_, _, _, _, keywords) = parse_xmp(xml).unwrap();
+        assert_eq!(
+            keywords,
+            vec![
+                "harbor".to_string(),
+                "crane".to_string(),
+                "golden light".to_string()
+            ]
         );
     }
 }

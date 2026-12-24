@@ -17,6 +17,7 @@ export function AddressBar({
 }: AddressBarProps) {
   return (
     <header className="address-bar" aria-label="Address bar">
+      <img className="app-logo" src="./logo.png" alt="Amba" width={22} height={22} />
       <span className="address-label">Path</span>
       <input
         className="address-input"

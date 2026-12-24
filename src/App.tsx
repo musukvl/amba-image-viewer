@@ -924,9 +924,6 @@ function App() {
   const selectedJpegIndex = primary
     ? jpegEntries.findIndex((entry) => entry.path === primary.path)
     : -1;
-  const ungeotagged = jpegEntries.filter(
-    (entry) => !geoPoints.some((point) => point.path === entry.path),
-  );
   const selectedGeoCount = geoPoints.length;
   const treeProps = {
     rootPath: currentFolder,
@@ -1138,13 +1135,6 @@ function App() {
               <MapPanel
                 points={geoPoints}
                 selectedPath={primary?.path ?? selected[0]?.path ?? null}
-                emptyLabel={
-                  primary?.isJpeg && !folderView
-                    ? "This photo has no GPS location."
-                    : selected.length > 1
-                      ? "No geotagged JPEGs in this selection."
-                      : "No geotagged JPEGs in this folder."
-                }
                 onSelectPoint={(path) => {
                   const entry = jpegEntries.find((item) => item.path === path);
                   if (entry) {
@@ -1157,10 +1147,6 @@ function App() {
               />
               {geoLoading ? (
                 <p className="placeholder">Scanning folder for GPS…</p>
-              ) : folderView && selected.length <= 1 && ungeotagged.length > 0 ? (
-                <p className="placeholder">
-                  No GPS: {ungeotagged.map((entry) => entry.name).join(", ")}
-                </p>
               ) : null}
             </div>
           </div>

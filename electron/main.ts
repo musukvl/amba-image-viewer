@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BackendProcess } from "./backend-process.js";
 import { allowMediaPath, handleMediaProtocol, registerMediaScheme } from "./media.js";
+import { installLinuxDesktopIcon } from "./linux-desktop.js";
 import { loadThumbnail } from "./thumbnails.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -16,6 +17,26 @@ if (process.platform === "linux" && process.env.OZONE_PLATFORM) {
   app.commandLine.appendSwitch("ozone-platform", process.env.OZONE_PLATFORM);
 }
 registerMediaScheme();
+if (process.platform === "linux") {
+  process.env.CHROME_DESKTOP = "amba.desktop";
+}
+
+function appIconPath(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath, "icons", "icon.png"),
+    path.join(app.getAppPath(), "backend", "icons", "icon.png"),
+  ];
+  return candidates.find((candidate) => nativeImage.createFromPath(candidate).isEmpty() === false);
+}
+
+function appIcon(): Electron.NativeImage | undefined {
+  const iconPath = appIconPath();
+  if (!iconPath) {
+    return undefined;
+  }
+  const icon = nativeImage.createFromPath(iconPath);
+  return icon.isEmpty() ? undefined : icon;
+}
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -26,6 +47,7 @@ function createWindow(): BrowserWindow {
     minHeight: 520,
     backgroundColor: "#1b1b1b",
     autoHideMenuBar: true,
+    icon: appIcon(),
     webPreferences: {
       preload: path.join(here, "preload.js"),
       contextIsolation: true,
@@ -51,6 +73,7 @@ function broadcast(eventName: string, payload: unknown): void {
 }
 
 app.whenReady().then(() => {
+  installLinuxDesktopIcon();
   backend.start();
   handleMediaProtocol();
   backend.on("folder-changed", (payload) => broadcast("folder-changed", payload));

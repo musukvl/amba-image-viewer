@@ -49,6 +49,12 @@ input {
   border-bottom: 1px solid #3c3c3c;
 }
 
+.app-logo {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+}
+
 .address-label {
   color: #9d9d9d;
   font-size: 12px;
@@ -239,7 +245,13 @@ input {
   margin: 8px 0 0;
 }
 
-.meta-list div {
+.meta-section + .meta-section {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #333;
+}
+
+.meta-row {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
   gap: 8px;
@@ -255,6 +267,17 @@ input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.meta-list dd.wrap {
+  overflow: visible;
+  text-overflow: unset;
+  white-space: normal;
+}
+
+.meta-rating dd {
+  letter-spacing: 1px;
+  color: #f0c14b;
 }
 
 .info-stack {
@@ -352,7 +375,6 @@ input {
   text-decoration: none;
 }
 
-.map-empty,
 .map-tile-error {
   flex: 0 0 auto;
   padding: 8px 12px;
@@ -474,6 +496,33 @@ input {
   padding: 16px;
   color: #ffb4a8;
   background: #1b1b1b;
+}
+
+.viewer-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #d6d6d6;
+  background: #1b1b1b;
+}
+
+.viewer-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #555;
+  border-top-color: #d6d6d6;
+  border-radius: 50%;
+  animation: viewer-spin 0.8s linear infinite;
+}
+
+@keyframes viewer-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .dialog-backdrop {

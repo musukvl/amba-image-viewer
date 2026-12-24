@@ -1,12 +1,19 @@
 {
   "name": "amba-image-viewer",
+  "productName": "Amba",
+  "desktopName": "amba.desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "dist-electron/main.js",
+  "author": "Amba",
+  "homepage": "https://github.com/musukvl/amba-image-viewer",
+  "description": "Image-first file manager",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "tsc && vite build && tsc -p electron/tsconfig.json && cargo build --release --manifest-path backend/Cargo.toml",
+    "dist": "npm run build && node scripts/stage-backend.mjs && electron-builder",
+    "pack": "node scripts/stage-backend.mjs && electron-builder",
     "preview": "vite preview",
     "start": "electron . --no-sandbox",
     "backend": "cargo build --manifest-path backend/Cargo.toml",
@@ -14,6 +21,59 @@
     "test": "vitest run",
     "smoke": "node scripts/smoke-release.mjs",
     "perf": "node scripts/perf-backend.mjs"
+  },
+  "build": {
+    "appId": "com.amba.imageviewer",
+    "productName": "Amba",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/backend",
+        "to": "."
+      },
+      {
+        "from": "backend/icons",
+        "to": "icons"
+      }
+    ],
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Graphics",
+      "icon": "backend/icons/icon.png",
+      "synopsis": "Image-first file manager",
+      "maintainer": "Amba <musukvl@users.noreply.github.com>",
+      "syncDesktopName": true,
+      "desktop": {
+        "entry": {
+          "Name": "Amba",
+          "StartupWMClass": "Amba"
+        }
+      }
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "backend/icons/icon.ico"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "backend/icons/icon.icns",
+      "category": "public.app-category.photography"
+    }
   },
   "dependencies": {
     "pixi.js": "^8.24.0",
@@ -26,6 +86,7 @@
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^6.0.2",
     "electron": "^39.2.7",
+    "electron-builder": "^26.18.0",
     "typescript": "~6.0.3",
     "vite": "^8.0.16",
     "vitest": "^5.1.2"

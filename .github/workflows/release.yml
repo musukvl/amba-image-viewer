@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: amba-linux-x64
+            rust_target: ""
+            builder_args: "--linux AppImage deb --x64"
+          - os: windows-latest
+            artifact: amba-win-x64
+            rust_target: ""
+            builder_args: "--win nsis --x64"
+          - os: macos-latest
+            artifact: amba-mac-arm64
+            rust_target: ""
+            builder_args: "--mac dmg --arm64"
+          - os: macos-latest
+            artifact: amba-mac-x64
+            rust_target: "x86_64-apple-darwin"
+            builder_args: "--mac dmg --x64"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run build
+      - if: matrix.rust_target != ''
+        run: rustup target add ${{ matrix.rust_target }} && cargo build --release --manifest-path backend/Cargo.toml --target ${{ matrix.rust_target }}
+      - if: matrix.rust_target == ''
+        run: node scripts/stage-backend.mjs
+      - if: matrix.rust_target != ''
+        env:
+          AMBA_BACKEND_BIN: backend/target/${{ matrix.rust_target }}/release/amba-backend
+        run: node scripts/stage-backend.mjs
+      - run: npx electron-builder ${{ matrix.builder_args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.exe
+            release/*.dmg
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=(artifacts/*)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "No release artifacts were produced."
+            exit 1
+          fi
+          tag="${GITHUB_REF_NAME}"
+          if [[ "$tag" != v* ]]; then
+            tag="v$(node -p "require('./package.json').version")"
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            gh release create "$tag" "${files[@]}" --title "Amba ${tag}" --generate-notes
+          fi

@@ -30,6 +30,7 @@ export function JpegViewer({
   const spriteRef = useRef<Sprite | null>(null);
   const [scale, setScale] = useState(1);
   const [appReady, setAppReady] = useState(false);
+  const [imageReady, setImageReady] = useState(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
   const scaleRef = useRef(1);
@@ -91,10 +92,12 @@ export function JpegViewer({
     if (!src) {
       destroySprite(app);
       setDecodeError(null);
+      setImageReady(false);
       return;
     }
     let cancelled = false;
     setDecodeError(null);
+    setImageReady(false);
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.onload = () => {
@@ -107,6 +110,7 @@ export function JpegViewer({
         setDecodeError(
           `This photo is too large to display (${image.naturalWidth}×${image.naturalHeight}).`,
         );
+        setImageReady(false);
         return;
       }
       destroySprite(appRef.current);
@@ -115,6 +119,7 @@ export function JpegViewer({
         texture = Texture.from(image);
       } catch (err: unknown) {
         setDecodeError(err instanceof Error ? err.message : "JPEG cannot be displayed.");
+        setImageReady(false);
         return;
       }
       const sprite = new Sprite(texture);
@@ -129,11 +134,13 @@ export function JpegViewer({
         y: appRef.current.screen.height / 2,
       };
       sprite.position.set(panRef.current.x, panRef.current.y);
+      setImageReady(true);
     };
     image.onerror = () => {
       if (!cancelled) {
         destroySprite(appRef.current);
         setDecodeError("JPEG cannot be decoded.");
+        setImageReady(false);
       }
     };
     image.src = src;
@@ -269,6 +276,7 @@ export function JpegViewer({
   }
 
   const shownError = error ?? initError ?? decodeError;
+  const loading = !shownError && (!src || !appReady || !imageReady);
 
   return (
     <div className="jpeg-viewer-shell">
@@ -279,13 +287,13 @@ export function JpegViewer({
         <button type="button" onClick={onNext} disabled={!canGoNext}>
           Next
         </button>
-        <button type="button" onClick={() => zoomBy(1.15)} disabled={Boolean(shownError)}>
+        <button type="button" onClick={() => zoomBy(1.15)} disabled={Boolean(shownError) || loading}>
           Zoom in
         </button>
-        <button type="button" onClick={() => zoomBy(1 / 1.15)} disabled={Boolean(shownError)}>
+        <button type="button" onClick={() => zoomBy(1 / 1.15)} disabled={Boolean(shownError) || loading}>
           Zoom out
         </button>
-        <button type="button" onClick={fitCurrent} disabled={Boolean(shownError)}>
+        <button type="button" onClick={fitCurrent} disabled={Boolean(shownError) || loading}>
           Fit
         </button>
       </div>
@@ -296,7 +304,13 @@ export function JpegViewer({
         onWheel={onWheel}
       >
         {shownError ? <div className="viewer-error">{shownError}</div> : null}
-        {!shownError && src ? (
+        {loading ? (
+          <div className="viewer-loading" role="status" aria-live="polite">
+            <span className="viewer-spinner" aria-hidden="true" />
+            Loading…
+          </div>
+        ) : null}
+        {!shownError && imageReady ? (
           <div className="viewer-zoom">{Math.round(scale * 100)}%</div>
         ) : null}
       </div>

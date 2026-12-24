@@ -14,6 +14,11 @@ function backendBinaryName(): string {
 }
 
 export function resolveBackendBinary(): string {
+  const packaged = path.join(process.resourcesPath, backendBinaryName());
+  if (fs.existsSync(packaged)) {
+    return packaged;
+  }
+
   const here = path.dirname(fileURLToPath(import.meta.url));
   const roots = [
     path.resolve(here, ".."),

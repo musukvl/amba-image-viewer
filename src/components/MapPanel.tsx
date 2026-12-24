@@ -5,14 +5,12 @@ import type { GeoPoint } from "../types";
 type MapPanelProps = {
   points: GeoPoint[];
   selectedPath: string | null;
-  emptyLabel: string;
   onSelectPoint?: (path: string) => void;
 };
 
 export function MapPanel({
   points,
   selectedPath,
-  emptyLabel,
   onSelectPoint,
 }: MapPanelProps) {
   const [tileError, setTileError] = useState(false);
@@ -28,7 +26,6 @@ export function MapPanel({
         onSelectPoint={onSelectPoint}
         onTileErrorChange={onTileErrorChange}
       />
-      {points.length === 0 ? <p className="placeholder map-empty">{emptyLabel}</p> : null}
       {tileError ? (
         <div className="map-tile-error">
           <p className="placeholder">Map tiles could not be loaded.</p>

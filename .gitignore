@@ -6,6 +6,7 @@ dist/
 dist-electron/
 dist-ssr/
 build/
+release/
 target/
 backend/target/
 
