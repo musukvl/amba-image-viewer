@@ -2,21 +2,27 @@ import type { ConflictChoice } from "../types";
 
 type ConflictDialogProps = {
   name: string;
+  isDir?: boolean;
   applyToRest: boolean;
   onApplyToRestChange: (value: boolean) => void;
   onChoice: (choice: ConflictChoice) => void;
+  onCancel: () => void;
 };
 
 export function ConflictDialog({
   name,
+  isDir = false,
   applyToRest,
   onApplyToRestChange,
   onChoice,
+  onCancel,
 }: ConflictDialogProps) {
   return (
     <div className="dialog-backdrop">
       <div className="dialog">
-        <p>A file named {name} already exists.</p>
+        <p>
+          {isDir ? "A folder" : "A file"} named {name} already exists.
+        </p>
         <label>
           <input
             type="checkbox"
@@ -31,6 +37,9 @@ export function ConflictDialog({
               {choice === "keepBoth" ? "Keep both" : choice === "replace" ? "Replace" : "Skip"}
             </button>
           ))}
+          <button type="button" onClick={onCancel}>
+            Cancel
+          </button>
         </div>
       </div>
     </div>

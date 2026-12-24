@@ -213,10 +213,13 @@ input {
   flex-direction: column;
   min-height: 0;
   padding: 0;
-  overflow: auto;
+  overflow: hidden;
 }
 
 .map-body > .placeholder {
+  flex: 0 0 auto;
+  max-height: 4.8em;
+  overflow: auto;
   padding: 8px 12px;
 }
 
@@ -263,9 +266,9 @@ input {
 .map-panel {
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   width: 100%;
-  min-height: 140px;
+  min-height: 0;
 }
 
 .osm-map {

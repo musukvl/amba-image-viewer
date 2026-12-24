@@ -12,4 +12,9 @@ describe("parentPath", () => {
     expect(parentPath("/home/musuk/photo.jpg")).toBe("/home/musuk");
     expect(parentPath("/photo.jpg")).toBe("/");
   });
+
+  it("finds the parent of a non-UTF-8 encoded path", () => {
+    const encoded = `amba-bytes:${Buffer.from("/tmp/amba-nonutf8-open/p\u00ff.jpg", "binary").toString("hex")}`;
+    expect(parentPath(encoded)).toBe("/tmp/amba-nonutf8-open");
+  });
 });

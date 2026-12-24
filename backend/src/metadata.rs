@@ -406,9 +406,7 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
     let is_jpeg = !is_dir && jpeg_named;
     let mut result = FileMetadata {
         name,
-        path: crate::folders::simplify_path(path.to_path_buf())
-            .to_string_lossy()
-            .into_owned(),
+        path: crate::folders::ui_path(&crate::folders::simplify_path(path.to_path_buf())),
         is_dir,
         is_jpeg,
         size: if is_dir { 0 } else { metadata.len() },
@@ -516,7 +514,8 @@ pub fn folder_geo_points(folder: &Path, show_hidden: bool) -> Result<Vec<GeoPoin
     let entries = crate::folders::list_directory(folder, show_hidden)?;
     let mut points = Vec::new();
     for entry in entries.into_iter().filter(|entry| entry.is_jpeg) {
-        let Some((latitude, longitude)) = jpeg_gps(Path::new(&entry.path)) else {
+        let jpeg_path = crate::folders::decode_ui_path(&entry.path);
+        let Some((latitude, longitude)) = jpeg_gps(&jpeg_path) else {
             continue;
         };
         points.push(GeoPoint {

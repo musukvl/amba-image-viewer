@@ -15,7 +15,55 @@ export function formatTime(ms: number | null): string {
   return new Date(ms).toLocaleString();
 }
 
+const NON_UTF8_PREFIX = "amba-bytes:";
+
+function decodeUiBytes(path: string): Uint8Array | null {
+  if (!path.startsWith(NON_UTF8_PREFIX)) {
+    return null;
+  }
+  const hex = path.slice(NON_UTF8_PREFIX.length);
+  if (hex.length % 2 !== 0) {
+    return null;
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let index = 0; index < bytes.length; index += 1) {
+    const value = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+    if (Number.isNaN(value)) {
+      return null;
+    }
+    bytes[index] = value;
+  }
+  return bytes;
+}
+
+function encodeUiBytes(bytes: Uint8Array): string {
+  return `${NON_UTF8_PREFIX}${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function uiPathFromBytes(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return encodeUiBytes(bytes);
+  }
+}
+
 export function parentPath(path: string): string {
+  const encoded = decodeUiBytes(path);
+  if (encoded) {
+    let end = encoded.length;
+    while (end > 1 && encoded[end - 1] === 0x2f) {
+      end -= 1;
+    }
+    let index = end - 1;
+    while (index >= 0 && encoded[index] !== 0x2f) {
+      index -= 1;
+    }
+    if (index <= 0) {
+      return uiPathFromBytes(encoded.slice(0, 1));
+    }
+    return uiPathFromBytes(encoded.slice(0, index));
+  }
   const normalized = path.replace(/[\\/]+$/, "");
   if (/^[A-Za-z]:$/.test(normalized)) {
     return `${normalized}\\`;

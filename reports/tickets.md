@@ -43,12 +43,12 @@ Amba now runs as an Electron app. Earlier P0 file-loss, viewer, and watcher defe
 | [#85](https://github.com/musukvl/amba-image-viewer/issues/85) | Support case-only renames on Windows and macOS | Done |
 | [#54](https://github.com/musukvl/amba-image-viewer/issues/54) | Populate the OS thumbnail cache and generate thumbnails through OS APIs | Done on Ubuntu: validates and writes the freedesktop cache. macOS/Windows generate through Electron `nativeImage.createThumbnailFromPath`. |
 | [#74](https://github.com/musukvl/amba-image-viewer/issues/74) | Split App.tsx around an explicit selection model | Done |
+| [#87](https://github.com/musukvl/amba-image-viewer/issues/87) | Fix remaining low-priority status, keyboard, rename and map issues | Done |
 
 ## Still open
 
 | Issue | Ticket |
 | --- | --- |
 | [#86](https://github.com/musukvl/amba-image-viewer/issues/86) | Decide how RAW + JPEG pairs share a sidecar |
-| [#87](https://github.com/musukvl/amba-image-viewer/issues/87) | Fix remaining low-priority status, keyboard, rename and map issues |
 
 Issue [#86](https://github.com/musukvl/amba-image-viewer/issues/86) is still a product question. The Lennusadam folder stores sidecars as `DSC01260.xmp` beside `DSC01260.ARW.jpg`, which current pairing does not attach.

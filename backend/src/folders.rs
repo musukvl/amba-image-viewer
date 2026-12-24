@@ -39,6 +39,57 @@ pub fn io_error_message(err: io::Error, path: &Path) -> String {
     }
 }
 
+const NON_UTF8_PREFIX: &str = "amba-bytes:";
+
+pub fn ui_path(path: &Path) -> String {
+    match path.to_str() {
+        Some(text) => text.to_string(),
+        None => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::ffi::OsStrExt;
+                let hex = path
+                    .as_os_str()
+                    .as_bytes()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>();
+                format!("{NON_UTF8_PREFIX}{hex}")
+            }
+            #[cfg(not(unix))]
+            {
+                path.to_string_lossy().into_owned()
+            }
+        }
+    }
+}
+
+pub fn decode_ui_path(raw: &str) -> PathBuf {
+    if let Some(hex) = raw.strip_prefix(NON_UTF8_PREFIX) {
+        if hex.len() % 2 == 0 {
+            let mut bytes = Vec::with_capacity(hex.len() / 2);
+            let mut valid = true;
+            for index in (0..hex.len()).step_by(2) {
+                match u8::from_str_radix(&hex[index..index + 2], 16) {
+                    Ok(byte) => bytes.push(byte),
+                    Err(_) => {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+            if valid {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::ffi::OsStringExt;
+                    return PathBuf::from(std::ffi::OsString::from_vec(bytes));
+                }
+            }
+        }
+    }
+    PathBuf::from(raw)
+}
+
 pub fn expand_user_path(raw: &str, home: &Path) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed == "~" {
@@ -56,10 +107,24 @@ pub fn is_jpeg_name(name: &str) -> bool {
 }
 
 pub fn is_jpeg_path(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .map(is_jpeg_name)
-        .unwrap_or(false)
+    let Some(name) = path.file_name() else {
+        return false;
+    };
+    if let Some(text) = name.to_str() {
+        return is_jpeg_name(text);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let lower = name
+            .as_bytes()
+            .iter()
+            .map(|byte| byte.to_ascii_lowercase())
+            .collect::<Vec<_>>();
+        return lower.ends_with(b".jpg") || lower.ends_with(b".jpeg");
+    }
+    #[cfg(not(unix))]
+    false
 }
 
 pub fn names_equal(left: &str, right: &str) -> bool {
@@ -205,9 +270,7 @@ fn entry_from_path(path: &Path) -> Result<FolderEntry, String> {
         size: if is_dir { 0 } else { metadata.len() },
         modified_ms: system_time_ms(metadata.modified()),
         created_ms: system_time_ms(metadata.created()),
-        path: simplify_path(path.to_path_buf())
-            .to_string_lossy()
-            .into_owned(),
+        path: ui_path(&simplify_path(path.to_path_buf())),
         name,
     })
 }
@@ -246,12 +309,17 @@ pub fn open_folder_path(raw_path: &str, show_hidden: bool) -> Result<OpenFolderR
         return Err("Path not found".to_string());
     }
     let home = home_dir()?;
-    let expanded = expand_user_path(raw_path, &home);
+    let decoded = decode_ui_path(raw_path);
+    let expanded = if decoded.to_str().is_some() {
+        expand_user_path(decoded.to_str().unwrap_or(raw_path), &home)
+    } else {
+        decoded
+    };
     let canonical = canonical_directory(&expanded)?;
     let entries = list_directory(&canonical, show_hidden)?;
     let jpeg_count = entries.iter().filter(|entry| entry.is_jpeg).count();
     Ok(OpenFolderResult {
-        path: canonical.to_string_lossy().into_owned(),
+        path: ui_path(&canonical),
         item_count: entries.len(),
         jpeg_count,
         entries,
@@ -460,6 +528,27 @@ mod tests {
     }
 
     #[test]
+    fn non_utf8_paths_round_trip_through_ui_encoding() {
+        #[cfg(unix)]
+        {
+            use std::ffi::OsString;
+            use std::os::unix::ffi::OsStringExt;
+            let dir = temp_dir("non-utf8");
+            let name = OsString::from_vec(vec![b'p', 0xff, b'.', b'j', b'p', b'g']);
+            let path = dir.join(&name);
+            File::create(&path).unwrap();
+            let entries = list_directory(&dir, false).unwrap();
+            let encoded = entries
+                .iter()
+                .find(|entry| entry.path.starts_with("amba-bytes:"))
+                .expect("non-utf8 path should be encoded");
+            let decoded = decode_ui_path(&encoded.path);
+            assert!(decoded.is_file());
+            assert_eq!(decoded, path);
+        }
+    }
+
+    #[test]
     fn filesystem_roots_are_usable_directories() {
         let roots = list_filesystem_roots();
         assert!(!roots.is_empty());
@@ -474,6 +563,13 @@ mod tests {
         assert!(is_jpeg_path(Path::new("/tmp/Photo.JPG")));
         assert!(is_jpeg_path(Path::new("/tmp/shot.jpeg")));
         assert!(!is_jpeg_path(Path::new("/tmp/photo.jpg.xmp")));
+        #[cfg(unix)]
+        {
+            use std::ffi::OsString;
+            use std::os::unix::ffi::OsStringExt;
+            let raw = PathBuf::from(OsString::from_vec(vec![b'p', 0xff, b'.', b'j', b'p', b'g']));
+            assert!(is_jpeg_path(&raw));
+        }
     }
 
     #[test]

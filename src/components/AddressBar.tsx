@@ -38,7 +38,10 @@ export function AddressBar({
         <input
           type="checkbox"
           checked={showHidden}
-          onChange={(event) => onShowHiddenChange(event.target.checked)}
+          onChange={(event) => {
+            onShowHiddenChange(event.target.checked);
+            event.currentTarget.blur();
+          }}
         />
         Show hidden
       </label>

@@ -72,12 +72,15 @@ export function deleteShortcutPaths(
   return actionableSelection(selected, currentFolder).map((item) => item.path);
 }
 
+const EMPTY_SELECTION: SelectionState = { kind: "none" };
+const EMPTY_ITEMS: SelectionItem[] = [];
+
 export function emptySelection(): SelectionState {
-  return { kind: "none" };
+  return EMPTY_SELECTION;
 }
 
 export function selectedItems(selection: SelectionState): SelectionItem[] {
-  return selection.kind === "items" ? selection.items : [];
+  return selection.kind === "items" ? selection.items : EMPTY_ITEMS;
 }
 
 export function isFolderView(selection: SelectionState): boolean {

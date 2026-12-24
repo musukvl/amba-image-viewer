@@ -64,6 +64,10 @@ fn arg_string(args: &Value, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Missing argument: {key}"))
 }
 
+fn arg_path(args: &Value, key: &str) -> Result<PathBuf, String> {
+    Ok(folders::decode_ui_path(&arg_string(args, key)?))
+}
+
 fn arg_bool(args: &Value, key: &str) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
@@ -131,47 +135,52 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
                 return Err("Path not found".to_string());
             }
             let home = state::home_dir()?;
-            let expanded = folders::expand_user_path(&path, &home);
+            let decoded = folders::decode_ui_path(&path);
+            let expanded = if let Some(text) = decoded.to_str() {
+                folders::expand_user_path(text, &home)
+            } else {
+                decoded
+            };
             let entries: Vec<FolderEntry> =
                 folders::list_directory(&expanded, arg_bool(args, "showHidden"))?;
             Ok(serde_json::to_value(entries).unwrap())
         }
         "list_roots" => Ok(serde_json::to_value(folders::list_filesystem_roots()).unwrap()),
         "parent_folder" => {
-            let parent = folders::parent_directory(PathBuf::from(arg_string(args, "path")?).as_path())?;
-            Ok(Value::String(parent.to_string_lossy().into_owned()))
+            let parent = folders::parent_directory(arg_path(args, "path")?.as_path())?;
+            Ok(Value::String(folders::ui_path(&parent)))
         }
         "read_metadata" => {
             let metadata: FileMetadata =
-                metadata::read_metadata(PathBuf::from(arg_string(args, "path")?).as_path())?;
+                metadata::read_metadata(arg_path(args, "path")?.as_path())?;
             Ok(serde_json::to_value(metadata).unwrap())
         }
         "folder_geo_points" => {
             let points: Vec<GeoPoint> = metadata::folder_geo_points(
-                PathBuf::from(arg_string(args, "path")?).as_path(),
+                arg_path(args, "path")?.as_path(),
                 arg_bool(args, "showHidden"),
             )?;
             Ok(serde_json::to_value(points).unwrap())
         }
         "try_embedded_thumbnail" => {
             let thumb = thumbnails::try_embedded_thumbnail(
-                PathBuf::from(arg_string(args, "path")?).as_path(),
+                arg_path(args, "path")?.as_path(),
             )?;
             Ok(serde_json::to_value(thumb).unwrap())
         }
         "load_thumbnail" => {
             let thumb: ThumbnailResult =
-                thumbnails::load_thumbnail(PathBuf::from(arg_string(args, "path")?).as_path())?;
+                thumbnails::load_thumbnail(arg_path(args, "path")?.as_path())?;
             Ok(serde_json::to_value(thumb).unwrap())
         }
         "read_image_path" => {
             let image_path =
-                thumbnails::read_image_path(PathBuf::from(arg_string(args, "path")?).as_path())?;
+                thumbnails::read_image_path(arg_path(args, "path")?.as_path())?;
             Ok(Value::String(image_path))
         }
         "rename_path" => {
             let result: FileOpResult = ops::rename_path(
-                PathBuf::from(arg_string(args, "path")?).as_path(),
+                arg_path(args, "path")?.as_path(),
                 &arg_string(args, "newName")?,
             )?;
             Ok(serde_json::to_value(result).unwrap())
@@ -179,14 +188,14 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
         "preview_conflicts" => {
             let conflicts = ops::preview_conflicts(
                 &arg_strings(args, "sources")?,
-                PathBuf::from(arg_string(args, "destDir")?).as_path(),
+                arg_path(args, "destDir")?.as_path(),
             );
             Ok(serde_json::to_value(conflicts).unwrap())
         }
         "copy_paths" => {
             let result = ops::copy_paths(
                 &arg_strings(args, "sources")?,
-                PathBuf::from(arg_string(args, "destDir")?).as_path(),
+                arg_path(args, "destDir")?.as_path(),
                 parse_conflict(args)?,
             )?;
             Ok(serde_json::to_value(result).unwrap())
@@ -194,14 +203,14 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
         "move_paths" => {
             let result = ops::move_paths(
                 &arg_strings(args, "sources")?,
-                PathBuf::from(arg_string(args, "destDir")?).as_path(),
+                arg_path(args, "destDir")?.as_path(),
                 parse_conflict(args)?,
             )?;
             Ok(serde_json::to_value(result).unwrap())
         }
         "create_folder" => {
             let result = ops::create_folder(
-                PathBuf::from(arg_string(args, "parent")?).as_path(),
+                arg_path(args, "parent")?.as_path(),
                 &arg_string(args, "name")?,
             )?;
             Ok(serde_json::to_value(result).unwrap())
@@ -211,7 +220,7 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
             Ok(serde_json::to_value(result).unwrap())
         }
         "path_exists" => Ok(Value::Bool(
-            PathBuf::from(arg_string(args, "path")?).exists(),
+            arg_path(args, "path")?.exists(),
         )),
         _ => Err(format!("Unknown command: {cmd}")),
     }
@@ -251,7 +260,11 @@ pub fn run_backend() -> Result<(), String> {
             let args = parsed.get("args").cloned().unwrap_or_else(|| json!({}));
             let result = if cmd == "watch_folder" {
                 match arg_string(&args, "path") {
-                    Ok(path) => watch::watch_folder(emit, &backend.watch, PathBuf::from(path))
+                    Ok(path) => watch::watch_folder(
+                        emit,
+                        &backend.watch,
+                        folders::decode_ui_path(&path),
+                    )
                         .map(|_| Value::Null),
                     Err(err) => Err(err),
                 }

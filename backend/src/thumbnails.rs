@@ -37,6 +37,12 @@ fn absolute_path(path: &Path) -> PathBuf {
 
 fn cache_key(path: &Path, modified_ms: i64, size: u64) -> String {
     let mut hasher = Sha256::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        hasher.update(absolute_path(path).as_os_str().as_bytes());
+    }
+    #[cfg(not(unix))]
     hasher.update(absolute_path(path).to_string_lossy().as_bytes());
     hasher.update(modified_ms.to_le_bytes());
     hasher.update(size.to_le_bytes());
@@ -141,7 +147,32 @@ fn read_jpeg_header_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+fn exif_embedded_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
+    let exif = Reader::new()
+        .read_from_container(&mut Cursor::new(bytes))
+        .ok()?;
+    let offset = exif
+        .get_field(Tag::JPEGInterchangeFormat, In::THUMBNAIL)?
+        .value
+        .get_uint(0)? as usize;
+    let length = exif
+        .get_field(Tag::JPEGInterchangeFormatLength, In::THUMBNAIL)?
+        .value
+        .get_uint(0)? as usize;
+    let tiff_start = bytes.windows(6).position(|window| window == b"Exif\0\0")? + 6;
+    let start = tiff_start.checked_add(offset)?;
+    let end = start.checked_add(length)?;
+    let slice = bytes.get(start..end)?;
+    if slice.len() >= 4 && slice[0] == 0xFF && slice[1] == 0xD8 {
+        return Some(slice.to_vec());
+    }
+    None
+}
+
 fn embedded_jpeg_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
+    if let Some(thumb) = exif_embedded_thumbnail(bytes) {
+        return Some(thumb);
+    }
     if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
         return None;
     }
@@ -326,12 +357,15 @@ fn os_thumbnail(path: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         let uri = linux_file_uri(path);
-        let digest = md5_hex(uri.as_bytes());
+        let relaxed_uri = uri.replace("%28", "(").replace("%29", ")");
         let root = linux_thumbnail_root()?;
-        for size in ["large", "x-large", "xx-large", "normal"] {
-            let candidate = root.join(size).join(format!("{digest}.png"));
-            if candidate.is_file() && os_thumbnail_is_fresh(path, &candidate, &uri) {
-                return Some(candidate);
+        for candidate_uri in [uri.as_str(), relaxed_uri.as_str()] {
+            let digest = md5_hex(candidate_uri.as_bytes());
+            for size in ["large", "x-large", "xx-large", "normal"] {
+                let candidate = root.join(size).join(format!("{digest}.png"));
+                if candidate.is_file() && os_thumbnail_is_fresh(path, &candidate, candidate_uri) {
+                    return Some(candidate);
+                }
             }
         }
     }
@@ -413,8 +447,8 @@ fn thumbnail_file_result(
     source: &str,
 ) -> ThumbnailResult {
     ThumbnailResult {
-        path: path.to_string_lossy().into_owned(),
-        file_path: Some(file_path.to_string_lossy().into_owned()),
+        path: crate::folders::ui_path(path),
+        file_path: Some(crate::folders::ui_path(file_path)),
         mime: Some(mime.to_string()),
         source: source.into(),
         error: None,
@@ -423,7 +457,7 @@ fn thumbnail_file_result(
 
 fn missing_thumbnail(path: &Path, error: impl Into<String>) -> ThumbnailResult {
     ThumbnailResult {
-        path: path.to_string_lossy().into_owned(),
+        path: crate::folders::ui_path(path),
         file_path: None,
         mime: None,
         source: "missing".into(),
@@ -609,7 +643,7 @@ pub fn read_image_path(path: &Path) -> Result<String, String> {
     }
     let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
     image::load_from_memory(&bytes).map_err(|err| format!("JPEG cannot be decoded: {err}"))?;
-    Ok(absolute_path(path).to_string_lossy().into_owned())
+    Ok(crate::folders::ui_path(&absolute_path(path)))
 }
 
 #[cfg(test)]

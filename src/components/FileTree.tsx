@@ -1,5 +1,5 @@
 import { MouseEvent, useEffect, useRef, useState } from "react";
-import { AMBA_DRAG_TYPE } from "../format";
+import { AMBA_DRAG_TYPE, parentPath as parentPathFromFormat } from "../format";
 import type { FolderEntry, SelectionItem } from "../types";
 
 type FileTreeProps = {
@@ -57,6 +57,10 @@ function displayName(path: string): string {
 }
 
 function parentPath(path: string): string | null {
+  if (path.startsWith("amba-bytes:")) {
+    const parent = parentPathFromFormat(path);
+    return parent === path ? null : parent;
+  }
   const trimmed = stripTrailingSeparators(path);
   if (!trimmed || trimmed === "/") {
     return null;
@@ -168,6 +172,8 @@ export function FileTree({
   const nodesRef = useRef(nodes);
   const loadSeqRef = useRef(0);
   const previousRootRef = useRef(rootsKey);
+  const collapsedRef = useRef<Set<string>>(new Set());
+  const previousFolderRef = useRef(folderPath);
   nodesRef.current = nodes;
 
   useEffect(() => {
@@ -229,10 +235,16 @@ export function FileTree({
         );
       }
 
+      if (previousFolderRef.current !== folderPath) {
+        previousFolderRef.current = folderPath;
+        collapsedRef.current.clear();
+      }
       const activeRoot =
         rootPaths.find((path) => folderPath && isUnderOrEqual(path, folderPath)) ?? rootPaths[0];
-      const chain = ancestorChain(activeRoot, folderPath);
-      const expanded = new Set<string>([...rootPaths, ...chain]);
+      const chain = ancestorChain(activeRoot, folderPath).filter(
+        (path) => !collapsedRef.current.has(path),
+      );
+      const expanded = new Set<string>([...rootPaths.filter((path) => !collapsedRef.current.has(path)), ...chain]);
       if (!rootChanged) {
         for (const [path, node] of Object.entries(nodesRef.current)) {
           if (node.expanded) {
@@ -258,12 +270,14 @@ export function FileTree({
   async function toggleFolder(path: string) {
     const current = nodesRef.current[path];
     if (current?.expanded) {
+      collapsedRef.current.add(path);
       setNodes((prev) => ({
         ...prev,
         [path]: { ...(prev[path] ?? { loading: false, children: null }), expanded: false },
       }));
       return;
     }
+    collapsedRef.current.delete(path);
     setNodes((prev) => ({
       ...prev,
       [path]: {

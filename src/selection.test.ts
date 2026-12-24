@@ -4,6 +4,7 @@ import {
   emptySelection,
   isFolderView,
   nextSelection,
+  selectedItems,
   selectionAfterClick,
   selectionFromItems,
   trashPathsForUi,
@@ -92,6 +93,10 @@ describe("explicit selection model", () => {
     });
     expect(selectionFromItems([photo], true).kind).toBe("items");
     expect(isFolderView(selectionFromItems([photo], true))).toBe(true);
+  });
+
+  it("empty selection reuses the same item list", () => {
+    expect(selectedItems(emptySelection())).toBe(selectedItems(emptySelection()));
   });
 
   it("click selection records items without treating the open folder as selected", () => {

@@ -28,7 +28,7 @@ struct TransferUnit {
     sidecar: Option<PathBuf>,
 }
 
-fn validate_name(name: &str) -> Result<(), String> {
+fn validate_name(name: &str) -> Result<&str, String> {
     let trimmed = name.trim();
     if trimmed.is_empty()
         || trimmed == "."
@@ -38,7 +38,7 @@ fn validate_name(name: &str) -> Result<(), String> {
     {
         return Err("Rename failed: invalid name".into());
     }
-    Ok(())
+    Ok(trimmed)
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
@@ -171,14 +171,25 @@ fn split_name(name: &str) -> (String, Option<String>) {
     (stem, ext)
 }
 
-pub fn numbered_name(name: &str, index: u32) -> String {
+fn looks_like_file_extension(ext: &str) -> bool {
+    let lower = ext.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "jpg" | "jpeg" | "jpe" | "png" | "gif" | "webp" | "xmp" | "tif" | "tiff" | "txt"
+    )
+}
+
+pub fn numbered_name_for(name: &str, index: u32, is_dir: bool) -> String {
     if index == 0 {
         return name.to_string();
     }
+    if is_dir {
+        return format!("{name} ({index})");
+    }
     let (stem, ext) = split_name(name);
     match ext {
-        Some(ext) => format!("{stem} ({index}).{ext}"),
-        None => format!("{stem} ({index})"),
+        Some(ext) if looks_like_file_extension(&ext) => format!("{stem} ({index}).{ext}"),
+        _ => format!("{name} ({index})"),
     }
 }
 
@@ -191,8 +202,9 @@ pub fn keep_both_path(dest: &Path) -> PathBuf {
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or("file");
+    let is_dir = dest.is_dir();
     for index in 1..10_000 {
-        let candidate = parent.join(numbered_name(original, index));
+        let candidate = parent.join(numbered_name_for(original, index, is_dir));
         if !candidate.exists() {
             return candidate;
         }
@@ -205,8 +217,9 @@ fn keep_both_primary_name(
     primary_name: &str,
     sidecar_name_for_primary: impl Fn(&str) -> Option<String>,
 ) -> String {
+    let is_dir = dest_dir.join(primary_name).is_dir();
     for index in 0..10_000 {
-        let candidate_name = numbered_name(primary_name, index);
+        let candidate_name = numbered_name_for(primary_name, index, is_dir);
         let primary_dest = dest_dir.join(&candidate_name);
         let sidecar_busy = sidecar_name_for_primary(&candidate_name)
             .map(|sidecar_name| dest_dir.join(sidecar_name).exists())
@@ -395,7 +408,7 @@ fn folder_into_itself(source: &Path, dest_dir: &Path) -> bool {
 }
 
 pub fn rename_path(path: &Path, new_name: &str) -> Result<FileOpResult, String> {
-    validate_name(new_name)?;
+    let new_name = validate_name(new_name)?;
     fs::metadata(path).map_err(|err| io_error_message(err, path))?;
     let dest = path.with_file_name(new_name);
     if dest.exists() && !same_file(path, &dest) {
@@ -443,7 +456,10 @@ fn canonical_key(path: &Path) -> PathBuf {
 }
 
 fn independent_sources(sources: &[String]) -> Vec<String> {
-    let paths: Vec<PathBuf> = sources.iter().map(PathBuf::from).collect();
+    let paths: Vec<PathBuf> = sources
+        .iter()
+        .map(|source| crate::folders::decode_ui_path(source))
+        .collect();
     let selected: HashSet<PathBuf> = paths.iter().map(|path| canonical_key(path)).collect();
     let mut covered_sidecars = HashSet::new();
     for path in &paths {
@@ -462,7 +478,7 @@ fn independent_sources(sources: &[String]) -> Vec<String> {
     sources
         .iter()
         .filter(|source| {
-            let path = PathBuf::from(source);
+            let path = crate::folders::decode_ui_path(source);
             let key = canonical_key(&path);
             if covered_sidecars.contains(&key) {
                 return false;
@@ -488,7 +504,7 @@ fn transfer_paths(
     let mut partial = None;
 
     for source in sources {
-        let source_path = PathBuf::from(source);
+        let source_path = crate::folders::decode_ui_path(&source);
         fs::metadata(&source_path).map_err(|err| io_error_message(err, &source_path))?;
         if folder_into_itself(&source_path, &dest_dir) {
             return Err("Cannot move or copy a folder into itself".into());
@@ -634,7 +650,7 @@ pub fn preview_conflicts(sources: &[String], dest_dir: &Path) -> Result<Vec<Stri
     let sources = independent_sources(sources);
     let mut conflicts = Vec::new();
     for source in sources {
-        let source_path = PathBuf::from(&source);
+        let source_path = crate::folders::decode_ui_path(&source);
         fs::metadata(&source_path).map_err(|err| io_error_message(err, &source_path))?;
         let unit = unit_for(&source_path);
         if dest_conflict_for_unit(&unit, &dest_dir) {
@@ -661,7 +677,7 @@ pub fn move_paths(
 }
 
 pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> {
-    validate_name(name)?;
+    let name = validate_name(name)?;
     let parent = crate::folders::canonical_directory(parent)?;
     let dest = parent.join(name);
     if dest.exists() {
@@ -679,7 +695,7 @@ pub fn trash_paths(paths: &[String]) -> Result<FileOpResult, String> {
     let mut count = 0usize;
     let mut partial = None;
     for path in paths {
-        let source = PathBuf::from(path);
+        let source = crate::folders::decode_ui_path(&path);
         fs::metadata(&source).map_err(|err| io_error_message(err, &source))?;
         let unit = unit_for(&source);
         match trash::delete(&unit.primary) {
@@ -729,8 +745,26 @@ mod tests {
 
     #[test]
     fn keep_both_suffix_for_extensionless_names() {
-        assert_eq!(numbered_name("Album", 1), "Album (1)");
-        assert_eq!(numbered_name("photo.jpg.xmp", 1), "photo.jpg (1).xmp");
+        assert_eq!(numbered_name_for("Album", 1, false), "Album (1)");
+        assert_eq!(numbered_name_for("photo.jpg.xmp", 1, false), "photo.jpg (1).xmp");
+        assert_eq!(
+            numbered_name_for("2024.12.24 Party", 1, false),
+            "2024.12.24 Party (1)"
+        );
+        assert_eq!(
+            numbered_name_for("2024.12.24 Party", 1, true),
+            "2024.12.24 Party (1)"
+        );
+    }
+
+    #[test]
+    fn rename_trims_surrounding_spaces() {
+        let dir = temp_dir("rename-trim");
+        let source = dir.join("photo.jpg");
+        File::create(&source).unwrap();
+        rename_path(&source, " trip.jpg ").unwrap();
+        assert!(dir.join("trip.jpg").is_file());
+        assert!(!dir.join(" trip.jpg ").exists());
     }
 
     fn listed_name(dir: &Path, expected: &str) -> String {

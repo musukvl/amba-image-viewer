@@ -354,7 +354,12 @@ function App() {
           return;
         }
         void refreshFolder(folder, true)
-          .then(async () => {
+          .then(async (opened) => {
+            if (selectedRef.current.length === 0) {
+              setStatusKind("info");
+              setStatus(folderStatus(opened.entries));
+              return;
+            }
             for (const item of selectedRef.current) {
               if (!(await pathExists(item.path))) {
                 setSelection(emptySelection());
@@ -449,6 +454,10 @@ function App() {
           if (!cancelled) {
             setMetadata(next);
             setGeoPoints(folderPoints);
+            if (!folderView && next.width && next.height) {
+              setStatusKind("info");
+              setStatus(`${next.name}  ${next.width}×${next.height}`);
+            }
           }
           return;
         }
@@ -805,12 +814,21 @@ function App() {
       return;
     }
     try {
-      const result = await renamePath(renameTarget.path, renameValue);
+      const nextName = renameValue.trim();
+      const wasPrimary = primary?.path === renameTarget.path;
+      const stayInFolder = folderView;
+      const result = await renamePath(renameTarget.path, nextName);
       setRenameValue(null);
       setRenameTarget(null);
       setStatusKind(result.partialFailure ? "error" : "info");
       setStatus(result.partialFailure ?? result.message);
-      await refreshFolder(currentFolder, true);
+      const opened = await refreshFolder(currentFolder, true);
+      if (wasPrimary) {
+        const renamed = opened.entries.find((entry) => entry.name === nextName);
+        if (renamed) {
+          setSelection(selectionFromItems([toSelection(renamed)], stayInFolder));
+        }
+      }
     } catch (err: unknown) {
       setStatusKind("error");
       setStatus(errorMessage(err));
@@ -839,32 +857,37 @@ function App() {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+      const typingTarget =
+        target &&
+        (target.tagName === "TEXTAREA" ||
+          (target.tagName === "INPUT" && (target as HTMLInputElement).type !== "checkbox"));
+      if (typingTarget) {
         return;
       }
       if (renameValue != null || conflictName || trashTargets || menu) {
         return;
       }
       const mod = event.ctrlKey || event.metaKey;
-      if (event.key === "h" && mod) {
+      const key = event.key.toLowerCase();
+      if (key === "h" && mod) {
         event.preventDefault();
         setShowHidden((value) => !value);
-      } else if (event.key === "a" && mod) {
+      } else if (key === "a" && mod) {
         event.preventDefault();
         const items = folderView ? jpegEntries.map(toSelection) : entries.map(toSelection);
         setSelection(selectionFromItems(items, true));
         setStatus(`${items.length} selected`);
-      } else if (event.key === "c" && mod) {
+      } else if (key === "c" && mod) {
         const paths = actionableSelection().map((item) => item.path);
         if (paths.length > 0) {
           setClipboard({ mode: "copy", paths });
         }
-      } else if (event.key === "x" && mod) {
+      } else if (key === "x" && mod) {
         const paths = actionableSelection().map((item) => item.path);
         if (paths.length > 0) {
           setClipboard({ mode: "cut", paths });
         }
-      } else if (event.key === "v" && mod) {
+      } else if (key === "v" && mod) {
         void pasteInto(currentFolder);
       } else if (event.key === "Delete") {
         void runTrash();
@@ -1206,11 +1229,18 @@ function App() {
       {conflictName ? (
         <ConflictDialog
           name={conflictName}
+          isDir={entries.some((entry) => entry.name === conflictName && entry.isDir)}
           applyToRest={applyConflictToRest}
           onApplyToRestChange={setApplyConflictToRest}
           onChoice={(choice) => {
             setConflictName(null);
             void continueTransfer(choice);
+          }}
+          onCancel={() => {
+            transferRef.current = null;
+            setConflictName(null);
+            setStatusKind("info");
+            setStatus("Transfer cancelled");
           }}
         />
       ) : null}

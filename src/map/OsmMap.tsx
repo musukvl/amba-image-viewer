@@ -43,6 +43,8 @@ export function OsmMap({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<MapView>({ lat: 20, lon: 0, zoom: MIN_ZOOM });
   const [tileStatus, setTileStatus] = useState<Record<string, "ok" | "error">>({});
+  const wheelDeltaRef = useRef(0);
+  const [tileRetry, setTileRetry] = useState(0);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -141,7 +143,12 @@ export function OsmMap({
       onPointerUp={onPointerUp}
       onWheel={(event) => {
         event.preventDefault();
-        zoomBy(event.deltaY < 0 ? 1 : -1);
+        wheelDeltaRef.current += event.deltaY;
+        if (Math.abs(wheelDeltaRef.current) < 40) {
+          return;
+        }
+        zoomBy(wheelDeltaRef.current < 0 ? 1 : -1);
+        wheelDeltaRef.current = 0;
       }}
     >
       <div className="osm-map-tiles">
@@ -149,7 +156,7 @@ export function OsmMap({
           <img
             key={tile.key}
             className="osm-map-tile"
-            src={tile.url}
+            src={tileRetry > 0 ? `${tile.url}${tile.url.includes("?") ? "&" : "?"}retry=${tileRetry}` : tile.url}
             alt=""
             draggable={false}
             style={{ left: tile.left, top: tile.top }}
@@ -158,13 +165,21 @@ export function OsmMap({
                 current[tile.url] === "ok" ? current : { ...current, [tile.url]: "ok" },
               )
             }
-            onError={() =>
+            onError={() => {
               setTileStatus((current) =>
                 current[tile.url] === "error"
                   ? current
                   : { ...current, [tile.url]: "error" },
-              )
-            }
+              );
+              window.setTimeout(() => {
+                setTileRetry((value) => value + 1);
+                setTileStatus((current) => {
+                  const next = { ...current };
+                  delete next[tile.url];
+                  return next;
+                });
+              }, 1500);
+            }}
           />
         ))}
       </div>
