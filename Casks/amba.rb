@@ -1,10 +1,10 @@
 cask "amba" do
   arch arm: "arm64", intel: "x64"
 
-  version "0.6.2"
+  version "0.6.3"
   on_macos do
-    sha256 arm:   "7c6598e690a573c8500fd1c29e2691928854ec4924100c405a489f98f6f465f4",
-           intel: "3b3828743a51539ccdec4cf1c78000e9b0e21a9b86ee9b553a8b81a5bba42293"
+    sha256 arm:   "2a14aa1f7a5f42d95dce236c09c3081a04b25b85dacd0545b28cfe35b0bc91e0",
+           intel: "ce6a4da5a0bc7196150ac103f202ee9e2b4d49b56ab94e8ec30df3ecfeb21c72"
   end
 
   url "https://github.com/musukvl/amba-image-viewer/releases/download/v#{version}/Amba-#{version}-mac-#{arch}.dmg"
