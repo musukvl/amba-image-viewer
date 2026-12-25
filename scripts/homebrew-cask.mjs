@@ -23,7 +23,7 @@ const homepage = `https://github.com/${repository}`;
 const isPrivate = process.env.REPOSITORY_PRIVATE !== "false";
 const url = isPrivate
   ? `url "https://api.github.com/repos/${repository}/releases/assets/#{arch}",
-      header: ["Accept: application/octet-stream", "Authorization: Bearer #{ENV["HOMEBREW_AMBA_TOKEN"]}"]`
+      header: ["Accept: application/octet-stream", "Authorization: Bearer #{ENV["HOMEBREW_GITHUB_API_TOKEN"]}"]`
   : `url "${homepage}/releases/download/v#{version}/Amba-#{version}-mac-#{arch}.dmg"`;
 
 console.log(`cask "amba" do

@@ -12,7 +12,7 @@ function generate(assets, isPrivate = true) {
       ...process.env,
       GITHUB_REPOSITORY: "owner/viewer",
       REPOSITORY_PRIVATE: String(isPrivate),
-      HOMEBREW_AMBA_TOKEN: "test-secret",
+      HOMEBREW_GITHUB_API_TOKEN: "test-secret",
     },
   });
 }
@@ -25,7 +25,7 @@ test("private cask pairs both asset IDs with their digests and defers authentica
   expect(stdout).toContain(`arm:   "${"a".repeat(64)}"`);
   expect(stdout).toContain(`intel: "${"b".repeat(64)}"`);
   expect(stdout).toContain("https://api.github.com/repos/owner/viewer/releases/assets/#{arch}");
-  expect(stdout).toContain('ENV["HOMEBREW_AMBA_TOKEN"]');
+  expect(stdout).toContain('ENV["HOMEBREW_GITHUB_API_TOKEN"]');
   expect(stdout).not.toContain("test-secret");
 });
 

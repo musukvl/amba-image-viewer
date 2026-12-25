@@ -11,7 +11,7 @@ This repository doubles as a Homebrew tap. While it is private, use a GitHub acc
 ```bash
 brew tap musukvl/amba https://github.com/musukvl/amba-image-viewer.git
 brew trust --cask musukvl/amba/amba
-HOMEBREW_AMBA_TOKEN="$(gh auth token --hostname github.com)" brew install --cask musukvl/amba/amba
+HOMEBREW_GITHUB_API_TOKEN="$(gh auth token --hostname github.com)" brew install --cask musukvl/amba/amba
 ```
 
 Homebrew picks the Apple Silicon or Intel DMG and verifies its SHA-256 digest. To upgrade, run `brew update` and repeat the last command with `upgrade` in place of `install`.
