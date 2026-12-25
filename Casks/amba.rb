@@ -1,5 +1,5 @@
 cask "amba" do
-  arch arm: "939878682", intel: "939878684"
+  arch arm: "arm64", intel: "x64"
 
   version "0.6.1"
   on_macos do
@@ -7,8 +7,7 @@ cask "amba" do
            intel: "20e47bf7c6edf5bc62b18fc1102e65a94b3718421052a3bfb981a3aa5d3d9f23"
   end
 
-  url "https://api.github.com/repos/musukvl/amba-image-viewer/releases/assets/#{arch}",
-      header: ["Accept: application/octet-stream", "Authorization: Bearer #{ENV["HOMEBREW_GITHUB_API_TOKEN"]}"]
+  url "https://github.com/musukvl/amba-image-viewer/releases/download/v#{version}/Amba-#{version}-mac-#{arch}.dmg"
   name "Amba"
   desc "Image-first file manager"
   homepage "https://github.com/musukvl/amba-image-viewer"
