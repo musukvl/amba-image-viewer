@@ -79,6 +79,17 @@ jobs:
           if ((Get-FileHash "$dest/resources/amba-backend.exe").Hash -ne (Get-FileHash build/backend/amba-backend.exe).Hash) {
             throw "Installed backend differs from the release build"
           }
+          $classes = "HKCU:\Software\Classes"
+          foreach ($ext in "jpg", "jpeg", "arw", "xmp") {
+            $choices = Get-Item "$classes\.$ext\OpenWithProgids"
+            if ($choices.GetValueNames() -notcontains "Amba.ImageViewer") { throw "Missing Open with registration for .$ext" }
+          }
+          foreach ($verb in "Directory\shell\Amba", "Directory\Background\shell\Amba", "Drive\shell\Amba", "Amba.ImageViewer\shell\open") {
+            $command = (Get-Item "$classes\$verb\command").GetValue("")
+            if (!$command.StartsWith('"' + $dest + '\Amba.exe" -- "')) { throw "Incorrect launch command for $verb" }
+          }
+          $actual = & "$dest/Amba.exe" --version | Out-String
+          if ($actual.Trim() -ne $version) { throw "Unexpected Amba version $actual" }
       - name: Verify the app and backend inside the DMG
         if: runner.os == 'macOS'
         env:

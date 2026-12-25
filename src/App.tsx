@@ -284,8 +284,14 @@ function App() {
         setFilesystemRoots(roots);
         setNetworkRoots(network);
         setPaneSizes(clampPaneSizes(startup.paneSizes, window.innerWidth));
-        await navigateTo(startup.currentFolder);
-        if (startup.lastFolderMissing) {
+        await navigateTo(
+          startup.currentFolder,
+          startup.selectedPath ? { path: startup.selectedPath, mode: "inspect" } : undefined,
+          startup.showHidden,
+        );
+        if (startup.launchError) {
+          notify(startup.launchError, true);
+        } else if (startup.lastFolderMissing) {
           setStatus("Last folder is unavailable; opened home folder");
         }
         setOperation("startup", null);

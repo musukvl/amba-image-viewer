@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseLaunch } from "../electron/launch.ts";
+
+describe("desktop command line", () => {
+  it("skips Electron's app argument and flags without restoring a bogus folder", () => {
+    expect(parseLaunch(["electron", ".", "--no-sandbox"], true).launchPath).toBeUndefined();
+    expect(parseLaunch(["Amba.exe", "--updated"], false).launchPath).toBeUndefined();
+  });
+
+  it("prints the app version in packaged and development builds", () => {
+    expect(parseLaunch(["Amba.exe", "--version"], false).version).toBe(true);
+    expect(parseLaunch(["electron", ".", "--no-sandbox", "--version"], true).version).toBe(true);
+  });
+
+  it("uses the caller's working directory and preserves special characters", () => {
+    const file = "folder with spaces/Õhtu #1%.jpg";
+    expect(parseLaunch(["electron", ".", "--no-sandbox", file], true).launchPath).toBe(path.resolve(file));
+    expect(parseLaunch(["Amba", pathToFileURL(file).href], false).launchPath).toBe(path.resolve(file));
+    expect(parseLaunch(["Amba", "--", "--version"], false).launchPath).toBe(path.resolve("--version"));
+    expect(parseLaunch(["Amba", "."], false).launchPath).toBe(process.cwd());
+    expect(parseLaunch(["Amba", "smb://nas/photo"], false).launchPath).toBe("smb://nas/photo");
+  });
+});

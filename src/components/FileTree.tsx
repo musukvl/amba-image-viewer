@@ -26,6 +26,10 @@ type TreeNodeState = {
   children: FolderEntry[] | null;
 };
 
+function revealRow(row: HTMLDivElement | null) {
+  row?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 function stripTrailingSeparators(path: string): string {
   if (!path) {
     return path;
@@ -361,6 +365,7 @@ export function FileTree({
       return (
         <li key={entry.path}>
           <div
+            ref={selected && selectedPaths.size === 1 ? revealRow : undefined}
             className={`tree-item${selected ? " selected" : ""}${entry.isDir ? " folder" : ""}${
               isCurrentFolder ? " current-folder" : ""
             }`}

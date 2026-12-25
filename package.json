@@ -3,11 +3,12 @@
   "productName": "Amba",
   "desktopName": "amba.desktop",
   "private": true,
-  "version": "0.6.1",
+  "version": "0.6.2",
   "type": "module",
   "main": "dist-electron/main.js",
   "author": "Amba",
   "homepage": "https://github.com/musukvl/amba-image-viewer",
+  "repository": "https://github.com/musukvl/amba-image-viewer.git",
   "description": "Image-first file manager",
   "scripts": {
     "dev": "node scripts/dev.mjs",
@@ -50,6 +51,12 @@
         "deb"
       ],
       "category": "Graphics",
+      "mimeTypes": [
+        "inode/directory",
+        "image/jpeg",
+        "image/x-sony-arw",
+        "application/x-xmp"
+      ],
       "icon": "backend/icons/icon.png",
       "synopsis": "Image-first file manager",
       "maintainer": "Amba <musukvl@users.noreply.github.com>",
@@ -60,6 +67,14 @@
           "StartupWMClass": "Amba"
         }
       }
+    },
+    "deb": {
+      "executableArgs": [
+        "%f"
+      ]
+    },
+    "nsis": {
+      "include": "scripts/windows-shell.nsh"
     },
     "win": {
       "target": [

@@ -6,7 +6,13 @@ import { BackendProcess } from "./backend-process.js";
 import { allowMediaPath, handleMediaProtocol, registerMediaScheme } from "./media.js";
 import { installLinuxDesktopIcon } from "./linux-desktop.js";
 import { loadThumbnail } from "./thumbnails.js";
+import { parseLaunch } from "./launch.js";
 
+const launch = parseLaunch(process.argv, Boolean(process.defaultApp));
+if (launch.version) {
+  console.log(app.getVersion());
+  process.exit(0);
+}
 const here = path.dirname(fileURLToPath(import.meta.url));
 const backend = new BackendProcess();
 
@@ -94,7 +100,10 @@ app.whenReady().then(() => {
   ipcMain.handle("amba:invoke", async (_event, cmd: string, args: Record<string, unknown>) => {
     if (cmd === "load_startup_state") {
       const { lastFolder, paneSizes } = await settings.load();
-      const resolved = await backend.invoke("resolve_startup_folder", { lastFolder });
+      const resolved = await backend.invoke("resolve_startup_folder", {
+        lastFolder,
+        launchPath: launch.launchPath,
+      });
       return { ...(resolved as object), paneSizes };
     }
     if (cmd === "save_shell_state") {

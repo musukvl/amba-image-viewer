@@ -27,8 +27,50 @@ pub fn resolve_startup_folder(last_folder: Option<&str>, home: &Path) -> (PathBu
     (home.to_path_buf(), false)
 }
 
-pub fn startup_folder(last: Option<&str>) -> Result<serde_json::Value, String> {
+fn launch_target(raw: &str) -> Result<(String, Option<String>, bool), String> {
+    use crate::folders;
+
+    if crate::network::is_smb_server_url(raw) {
+        return Ok((raw.to_string(), None, false));
+    }
+    let path = folders::decode_ui_path(raw);
+    let metadata = fs::metadata(&path).map_err(|err| folders::io_error_message(err, &path))?;
+    let hidden = path.components().any(|part| {
+        matches!(part, std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.'))
+    }) || folders::is_hidden_entry("", &metadata);
+    if metadata.is_dir() {
+        return Ok((folders::ui_path(&path), None, hidden));
+    }
+    // Match the listing's canonical directory without following a file symlink.
+    let parent = folders::canonical_directory(path.parent().ok_or("Missing parent folder")?)?;
+    let name = path.file_name().ok_or("Missing file name")?;
+    Ok((
+        folders::ui_path(&parent),
+        Some(folders::ui_path(&parent.join(name))),
+        hidden,
+    ))
+}
+
+pub fn startup_folder(
+    last: Option<&str>,
+    launch: Option<&str>,
+) -> Result<serde_json::Value, String> {
     let home = home_dir()?;
+    let mut launch_error = None;
+    if let Some(raw) = launch {
+        match launch_target(raw) {
+            Ok((folder, selection, hidden)) => {
+                return Ok(serde_json::json!({
+                    "currentFolder": folder,
+                    "homeFolder": crate::folders::ui_path(&home),
+                    "lastFolderMissing": false,
+                    "selectedPath": selection,
+                    "showHidden": hidden,
+                }));
+            }
+            Err(error) => launch_error = Some(format!("Could not open {raw}: {error}")),
+        }
+    }
     let (current, last_folder_missing) = resolve_startup_folder(last, &home);
     let current = crate::folders::simplify_path(current);
     let home = crate::folders::simplify_path(home);
@@ -41,6 +83,7 @@ pub fn startup_folder(last: Option<&str>) -> Result<serde_json::Value, String> {
         "currentFolder": current_folder,
         "homeFolder": crate::folders::ui_path(&home),
         "lastFolderMissing": last_folder_missing,
+        "launchError": launch_error,
     }))
 }
 
@@ -121,5 +164,28 @@ mod tests {
         let (resolved, missing_flag) = resolve_startup_folder(Some(last.to_str().unwrap()), &home);
         assert_eq!(resolved, last);
         assert!(!missing_flag);
+    }
+
+    #[test]
+    fn explicit_folder_and_file_override_restore_and_match_the_listing() {
+        let dir = std::env::temp_dir().join("amba launch #1");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(".Öö.txt");
+        fs::write(&file, b"example").unwrap();
+        let last = Some("unavailable-saved-path");
+        let folder = startup_folder(last, dir.to_str()).unwrap();
+        assert_eq!(folder["currentFolder"], crate::folders::ui_path(&dir));
+        assert!(folder["selectedPath"].is_null());
+        assert_eq!(folder["lastFolderMissing"], false);
+
+        let opened = startup_folder(last, file.to_str()).unwrap();
+        let listed = crate::folders::folder_result(&dir, true).unwrap();
+        assert_eq!(opened["currentFolder"], listed.path);
+        assert_eq!(opened["showHidden"], true);
+        assert!(listed.entries.iter().any(|row| row.path == opened["selectedPath"]));
+
+        let missing = startup_folder(dir.to_str(), dir.join("absent.jpg").to_str()).unwrap();
+        assert_eq!(missing["currentFolder"], folder["currentFolder"]);
+        assert!(missing["launchError"].as_str().unwrap().contains("absent.jpg"));
     }
 }

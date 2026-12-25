@@ -84,8 +84,8 @@ export function useFolderSession(
   );
 
   const navigateTo = useCallback(
-    (path: string, target?: NavigationTarget) =>
-      load(path, "navigate", pendingHidden.current, target),
+    (path: string, target?: NavigationTarget, showHidden = pendingHidden.current) =>
+      load(path, "navigate", showHidden, target),
     [load],
   );
   const refreshFolder = useCallback(

@@ -23,6 +23,9 @@ export type StartupState = {
   currentFolder: string;
   homeFolder: string;
   lastFolderMissing: boolean;
+  selectedPath?: string | null;
+  showHidden?: boolean;
+  launchError?: string | null;
   paneSizes: PaneSizes;
 };
 

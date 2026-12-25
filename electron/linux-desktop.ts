@@ -17,6 +17,7 @@ function quote(value: string): string {
 }
 
 function desktopEntry(appRoot: string, iconPath: string): string {
+  const { build } = JSON.parse(fs.readFileSync(path.join(appRoot, "package.json"), "utf8"));
   const exec = [
     "env",
     "OZONE_PLATFORM=x11",
@@ -34,7 +35,8 @@ Type=Application
 Version=1.0
 Name=Amba
 Comment=Image-first file manager
-Exec=${exec}
+Exec=${exec} %f
+MimeType=${build.linux.mimeTypes.join(";")};
 Path=${appRoot}
 Icon=${iconPath}
 Terminal=false
@@ -74,9 +76,7 @@ export function installLinuxDesktopIcon(): void {
   }
 
   const desktop = desktopEntry(appRoot, sourceIcon);
-  writeIfChanged(path.join(share, "applications", `${DESKTOP_ID}.desktop`), desktop);
   writeIfChanged(path.join(share, "applications", "amba.desktop"), desktop);
-  writeIfChanged(path.join(share, "applications", "Amba.desktop"), desktop);
   spawnSync("update-desktop-database", [path.join(share, "applications")], { stdio: "ignore" });
   spawnSync("gtk-update-icon-cache", ["-f", "-t", path.join(share, "icons", "hicolor")], {
     stdio: "ignore",

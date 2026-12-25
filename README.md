@@ -22,6 +22,37 @@ Download and run `Amba-<version>-win-x64.exe` from the [latest release](https://
 
 The workflow does not configure Apple notarization or Windows publisher signing. You may see a platform security warning on first launch or install.
 
+### GNOME
+
+Install the `.deb` from the [latest release](https://github.com/musukvl/amba-image-viewer/releases/latest) on Debian or Ubuntu. In Files, right-click a folder, JPEG or Sony ARW and choose **Open With → Amba**. The AppImage also includes a desktop entry for use with an AppImage integration tool.
+
+### Open a folder or select a file
+
+On Windows, right-click a folder, drive or the background of an open folder and choose **Open with Amba**. On Windows 11, look under **Show more options**. For JPEG, ARW and XMP files, choose **Open with → Amba**.
+
+Opening a file shows its parent folder in the address bar and selects the file in the tree. The corresponding photo stays selected in the grid, including when you choose a member of a RAW/JPEG pair. Double-click to enter the viewer.
+
+The command line accepts one folder or file, including relative paths and local `file://` URLs. With no path, Amba restores the last folder. Use `--version` to print the app version and exit.
+
+After installing the Debian package, run
+
+```bash
+amba-image-viewer ~/Pictures
+amba-image-viewer "Photos/holiday 01.jpg"
+amba-image-viewer --version
+```
+
+In PowerShell, use the installed executable. Adjust the path if you chose a different install location.
+
+```powershell
+$amba = "$env:LOCALAPPDATA\Programs\amba-image-viewer\Amba.exe"
+& $amba "$HOME\Pictures"
+& $amba ".\Photos\holiday 01.jpg"
+& $amba --version | Out-String
+```
+
+From a built checkout, use `npm start -- ./Photos` or `npm start -- --version`.
+
 ## Data flow
 
 | Layer | Responsibility | Entry points |

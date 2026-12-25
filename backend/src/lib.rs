@@ -146,7 +146,8 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
         "resolve_startup_folder" => {
             state::prepare_runtime_dirs()?;
             let last = args.get("lastFolder").and_then(Value::as_str);
-            Ok(state::startup_folder(last)?)
+            let launch = args.get("launchPath").and_then(Value::as_str);
+            state::startup_folder(last, launch)
         }
         "open_folder" => {
             let result: OpenFolderResult =

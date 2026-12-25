@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import electron from "electron";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const vitePort = 1420;
@@ -12,7 +13,7 @@ function run(command, args, extraEnv = {}) {
     cwd: root,
     stdio: "inherit",
     env: { ...process.env, ...extraEnv },
-    shell: process.platform === "win32",
+    shell: process.platform === "win32" && command === "npx",
   });
   children.push(child);
   return child;
@@ -51,7 +52,7 @@ await waitForExit(run("npx", ["tsc", "-p", "electron/tsconfig.json"]), "electron
 run("npx", ["vite", "--port", String(vitePort), "--strictPort"]);
 await waitForVite(vitePort);
 
-run("npx", ["electron", ".", "--no-sandbox", "--ozone-platform=x11"], {
+const app = run(electron, [".", "--no-sandbox", "--ozone-platform=x11", ...process.argv.slice(2)], {
   VITE_DEV_SERVER_URL: `http://127.0.0.1:${vitePort}`,
   OZONE_PLATFORM: "x11",
 });
@@ -65,3 +66,4 @@ function shutdown() {
 
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
+app.on("exit", shutdown);
