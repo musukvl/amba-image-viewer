@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { parentPath } from "./format";
+import { isFolderAncestor, parentPath, rebasePath } from "./format";
+
+describe("rebasePath", () => {
+  it.each([
+    ["C:\\Photos", "C:\\Album", "\\Day 1"],
+    ["/home/me/Photos", "/home/me/Album", "/Day 1"],
+    ["smb://nas/photo/A", "smb://nas/photo/B%20C", "/Day%201"],
+  ])("moves the active folder and its descendants under %s", (from, to, suffix) => {
+    expect(rebasePath(from, from, to)).toBe(to);
+    expect(rebasePath(from + suffix, from, to)).toBe(to + suffix);
+    expect(rebasePath(from + "2", from, to)).toBe(from + "2");
+    expect(isFolderAncestor(from, from + suffix)).toBe(true);
+    expect(isFolderAncestor(from, from + "2")).toBe(false);
+  });
+});
 
 describe("parentPath", () => {
   it("returns the drive root for a file stored at the drive root", () => {

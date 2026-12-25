@@ -26,9 +26,9 @@ describe("file shortcuts", () => {
 
   it("accepts Delete and preserves Backspace navigation outside Mac selections", () => {
     const backspace = { ...plain, key: "Backspace", code: "Backspace" };
-    expect(fileShortcut({ ...plain, key: "Delete", code: "NumpadDecimal" })).toBe("trash");
-    expect(fileShortcut({ ...plain, key: "Unidentified", code: "Delete" })).toBe("trash");
+    expect(fileShortcut({ ...plain, key: "Delete", code: "NumpadDecimal" })).toBe("delete");
+    expect(fileShortcut({ ...plain, key: "Unidentified", code: "Delete" })).toBe("delete");
     expect(fileShortcut(backspace)).toBeNull();
-    expect(fileShortcut(backspace, true)).toBe("trash");
+    expect(fileShortcut(backspace, true)).toBe("delete");
   });
 });

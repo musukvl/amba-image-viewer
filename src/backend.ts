@@ -5,6 +5,7 @@ import type {
   FolderEntry,
   GeoPoint,
   Histogram,
+  RenameTarget,
   StorageLocation,
   ThumbnailResult,
 } from "./types";
@@ -120,12 +121,16 @@ export async function readImageUrl(path: string, revision: string): Promise<stri
   return invoke<string>("read_image_url", { path, revision });
 }
 
+export function openWith(path: string): Promise<void> {
+  return invoke("open_with", { path });
+}
+
 export async function imageHistogram(path: string): Promise<Histogram> {
   return invoke<Histogram>("image_histogram", { path });
 }
 
-export async function renamePath(path: string, newName: string): Promise<FileOpResult> {
-  return invoke<FileOpResult>("rename_path", { path, newName });
+export async function renamePath({ path, kind }: RenameTarget, newName: string) {
+  return invoke<[string, string][]>("rename_path", { path, kind, newName });
 }
 
 export function writeClipboardFiles(paths: string[]): Promise<void> {
@@ -156,12 +161,14 @@ export async function createFolder(parent: string, name: string): Promise<FileOp
   return invoke<FileOpResult>("create_folder", { parent, name });
 }
 
-export async function previewTrash(paths: string[]): Promise<string[]> {
-  return invoke<string[]>("preview_trash", { paths });
+export type DeleteTarget = { path: string; isDir: boolean };
+
+export async function previewDelete(paths: string[]): Promise<DeleteTarget[]> {
+  return invoke<DeleteTarget[]>("preview_delete", { paths });
 }
 
-export async function trashPaths(paths: string[], confirmed: string[]): Promise<FileOpResult> {
-  return invoke<FileOpResult>("trash_paths", { paths, confirmed });
+export async function deletePaths(paths: string[], confirmed: DeleteTarget[]): Promise<FileOpResult> {
+  return invoke<FileOpResult>("delete_paths", { paths, confirmed });
 }
 
 export async function watchFolder(path: string): Promise<void> {

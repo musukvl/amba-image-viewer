@@ -1,6 +1,6 @@
-use std::{fs, path::Path};
+use std::{fs, io, path::Path};
 
-use crate::folders::{self, io_error_message, is_jpeg_path};
+use crate::folders::{self, is_jpeg_path};
 use crate::photoshot;
 
 fn u16_from(bytes: &[u8], le: bool) -> u16 {
@@ -211,11 +211,26 @@ fn encode_app1(tiff: &[u8]) -> Result<Vec<u8>, String> {
     Ok(app1)
 }
 
+// Windows SMB can report a brief sharing violation as access denied. Only retry
+// the failed operation, never replay a whole shot or a partially written stream.
+fn retry_io<T>(mut operation: impl FnMut(usize) -> io::Result<T>) -> io::Result<T> {
+    let delays = [60, 120, 240, 480, 800];
+    for (attempt, delay) in delays.into_iter().enumerate() {
+        match operation(attempt) {
+            Err(err) if cfg!(windows) && matches!(err.raw_os_error(), Some(5 | 32 | 33)) => {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    operation(delays.len())
+}
+
 pub fn write_jpeg_gps(path: &Path, latitude: f64, longitude: f64) -> Result<(), String> {
     if !is_jpeg_path(path) {
         return Err(format!("{} is not a JPEG", path.display()));
     }
-    let jpeg = fs::read(path).map_err(|err| io_error_message(err, path))?;
+    let jpeg = retry_io(|_| crate::photo_io::bytes(path)).map_err(|err| format!("Could not read JPEG: {err}"))?;
     if jpeg.len() < 2 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
         return Err(format!("Could not write GPS to {}", path.display()));
     }
@@ -235,30 +250,53 @@ pub fn write_jpeg_gps(path: &Path, latitude: f64, longitude: f64) -> Result<(), 
         out.extend_from_slice(&app1);
         out.extend_from_slice(&jpeg[2..]);
     }
-    replace_file(path, &out, true)
+    replace_file(path, &out, Some(&jpeg))
 }
 
 // Stage beside the destination so a failed write cannot truncate an original.
-fn replace_file(path: &Path, bytes: &[u8], overwrite: bool) -> Result<(), String> {
+fn replace_file(path: &Path, bytes: &[u8], original: Option<&[u8]>) -> Result<(), String> {
     use std::io::Write;
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))
-        .map_err(|err| io_error_message(err, path))?;
+    if original == Some(bytes) {
+        return Ok(());
+    }
+    let parent = path.parent().unwrap_or(Path::new("."));
+    let mut tmp = retry_io(|_| tempfile::NamedTempFile::new_in(parent))
+        .map_err(|err| format!("Could not create a temporary file in {}: {err}", parent.display()))?;
     tmp.write_all(bytes)
-        .map_err(|err| io_error_message(err, path))?;
-    if overwrite {
-        let metadata = fs::symlink_metadata(path).map_err(|err| io_error_message(err, path))?;
+        .and_then(|_| tmp.as_file().sync_all())
+        .map_err(|err| format!("Could not write temporary file: {err}"))?;
+    if original.is_some() {
+        let metadata = retry_io(|_| fs::symlink_metadata(path))
+            .map_err(|err| format!("Could not check file attributes: {err}"))?;
         if !metadata.is_file() || metadata.permissions().readonly() {
-            return Err(format!("Cannot update {}", path.display()));
+            return Err("Cannot update a read-only file or link".into());
         }
+        #[cfg(unix)]
         tmp.as_file()
             .set_permissions(metadata.permissions())
-            .map_err(|err| io_error_message(err, path))?;
-        tmp.persist(path)
-    } else {
-        tmp.persist_noclobber(path)
+            .map_err(|err| format!("Could not preserve file permissions: {err}"))?;
     }
-    .map_err(|err| io_error_message(err.error, path))?;
-    Ok(())
+    // Close the write handle before asking the server to rename the staged file.
+    // A failed persist returns ownership of the same temporary path for retry.
+    let mut staged = Some(tmp.into_temp_path());
+    retry_io(|attempt| {
+        if let Some(before) = original {
+            if attempt > 0 && crate::photo_io::bytes(path)? != before {
+                return Err(io::Error::other("File changed during save. Review it and try again."));
+            }
+        }
+        let temp = staged.take().expect("failed persist returns its temporary path");
+        let result = crate::photo_io::change(|| if original.is_some() {
+            temp.persist(path)
+        } else {
+            temp.persist_noclobber(path)
+        });
+        result.map_err(|err| {
+            staged = Some(err.path);
+            err.error
+        })
+    })
+    .map_err(|err| format!("Could not {} file: {err}", if original.is_some() { "replace" } else { "create" }))
 }
 
 fn xmp_coord(value: f64, positive: char, negative: char) -> String {
@@ -370,30 +408,37 @@ fn write_shot_gps(
         .unwrap_or_else(|| shot.path.with_file_name(name));
     let xml = match canonical.or(legacy) {
         Some(file) => {
-            fs::read_to_string(&file.path).map_err(|err| io_error_message(err, &file.path))?
+            retry_io(|_| crate::photo_io::text(&file.path))
+                .map_err(|err| format!("{}: Could not read XMP: {err}", file.path.display()))?
         }
         None => String::new(),
     };
-    let updated = updated_xmp(&xml, latitude, longitude)?;
-    replace_file(&path, &updated, canonical.is_some())?;
+    let updated = updated_xmp(&xml, latitude, longitude).map_err(|err| {
+        let source = canonical.or(legacy).map(|file| &file.path).unwrap_or(&path);
+        format!("{}: {err}", source.display())
+    })?;
+    replace_file(&path, &updated, canonical.map(|_| xml.as_bytes()))
+        .map_err(|err| format!("{}: {err}", path.display()))?;
     if let Some(old) = legacy {
-        let contents = fs::read(&old.path).map_err(|err| io_error_message(err, &old.path))?;
+        let contents = retry_io(|_| crate::photo_io::bytes(&old.path))
+            .map_err(|err| format!("{}: Could not read legacy XMP: {err}", old.path.display()))?;
         if contents != xml.as_bytes() {
             let mut backup = old.path.with_file_name(format!("{}.bak", old.name));
             let mut index = 1;
             while backup
                 .try_exists()
-                .map_err(|err| io_error_message(err, &backup))?
+                .map_err(|err| format!("Could not check {}: {err}", backup.display()))?
             {
                 backup = old
                     .path
                     .with_file_name(format!("{}.{}.bak", old.name, index));
                 index += 1;
             }
-            replace_file(&backup, &contents, false)
-                .map_err(|err| format!("Could not back up {}: {err}", old.path.display()))?;
+            replace_file(&backup, &contents, None)
+                .map_err(|err| format!("{}: {err}", backup.display()))?;
         }
-        fs::remove_file(&old.path).map_err(|err| io_error_message(err, &old.path))?;
+        crate::photo_io::change(|| fs::remove_file(&old.path))
+            .map_err(|err| format!("Could not remove legacy XMP {}: {err}", old.path.display()))?;
     }
     Ok(())
 }
@@ -434,7 +479,7 @@ pub fn set_photo_positions(
     for (path, shot) in targets {
         let jpegs = if let Some(shot) = shot {
             if let Err(err) = write_shot_gps(&shot, latitude, longitude) {
-                errors.push(format!("{}: {err}", path.display()));
+                errors.push(err);
                 crate::folder_cache::invalidate(&path);
                 continue;
             }
@@ -483,6 +528,70 @@ mod tests {
         let meta = metadata::read_metadata(path).unwrap();
         assert!((meta.latitude.unwrap() - latitude).abs() < 1e-6);
         assert!((meta.longitude.unwrap() - longitude).abs() < 1e-6);
+    }
+
+    #[test]
+    fn existing_sidecar_is_never_overwritten_during_create() {
+        let dir = temp_dir("create-conflict");
+        let file = dir.join("A.xmp");
+        fs::write(&file, "other edits").unwrap();
+        assert!(replace_file(&file, b"new", None).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"other edits");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn short_sharing_violation_retries_the_staged_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_dir("brief-lock");
+        let file = dir.join("A.xmp");
+        fs::write(&file, "before").unwrap();
+        let reader = fs::File::options().read(true).share_mode(1).open(&file).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(reader);
+        });
+        replace_file(&file, b"after", Some(b"before")).unwrap();
+        release.join().unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"after");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn retry_does_not_replace_another_editors_changes() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_dir("changed-during-lock");
+        let file = dir.join("A.xmp");
+        fs::write(&file, "other edits").unwrap();
+        let _reader = fs::File::options().read(true).share_mode(1).open(&file).unwrap();
+        let err = replace_file(&file, b"after", Some(b"before")).unwrap_err();
+        assert!(err.contains("File changed"));
+        assert_eq!(fs::read(&file).unwrap(), b"other edits");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn persistent_lock_names_the_xmp_and_preserves_every_original() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_dir("persistent-lock");
+        let raw = dir.join("A.ARW");
+        let sidecar = dir.join("A.xmp");
+        let photo = dir.join("A.ARW.jpg");
+        fs::write(&raw, "raw").unwrap();
+        fs::write(&sidecar, EMPTY_XMP).unwrap();
+        jpeg(&photo);
+        let before = fs::read(&photo).unwrap();
+        let _reader = fs::File::options().read(true).share_mode(1).open(&sidecar).unwrap();
+        let err = set_photo_positions(&[folders::ui_path(&raw)], 42.0, 3.0).unwrap_err();
+        assert!(err.contains("A.xmp") && err.contains("replace"), "{err}");
+        assert!(!err.contains("A.ARW"));
+        assert_eq!(fs::read_to_string(&sidecar).unwrap(), EMPTY_XMP);
+        assert_eq!(fs::read(&photo).unwrap(), before);
+        assert_eq!(fs::read(&raw).unwrap(), b"raw");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
     }
 
     #[test]

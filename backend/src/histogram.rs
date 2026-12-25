@@ -42,7 +42,10 @@ pub fn image_histogram(path: &Path) -> Result<Histogram, String> {
             }
         }
     }
-    let image = image::open(&viewable).map_err(|err| {
+    // Close the source before CPU-heavy decoding, including on network shares.
+    let bytes = crate::photo_io::bytes(&viewable)
+        .map_err(|err| crate::folders::io_error_message(err, &viewable))?;
+    let image = image::load_from_memory(&bytes).map_err(|err| {
         if photoshot::is_arw_path(path) || photoshot::is_arw_path(&photoshot::display_image_path(path))
         {
             format!("ARW cannot be rendered: {err}")
@@ -50,7 +53,8 @@ pub fn image_histogram(path: &Path) -> Result<Histogram, String> {
             format!("JPEG cannot be decoded: {err}")
         }
     })?;
-    let rgb = image.to_rgb8();
+    drop(bytes);
+    let rgb = image.into_rgb8();
     let (width, height) = rgb.dimensions();
     let pixels = u64::from(width) * u64::from(height);
     let step = if pixels > 2_000_000 { 2 } else { 1 };

@@ -55,7 +55,7 @@ export function operationsStatus(operations: Record<string, string>): string | n
 export function selectionStatus(options: {
   selection: SelectionState;
   entries: FolderEntry[];
-  jpegEntries: FolderEntry[];
+  preview: FolderEntry | null;
   metadata: FileMetadata | null;
   shotCount?: number;
 }): string {
@@ -64,13 +64,13 @@ export function selectionStatus(options: {
     return `${selected.length} selected`;
   }
   if (selected.length === 1 && !selected[0].isDir) {
-    const jpeg = options.jpegEntries.find((entry) => entry.path === selected[0].path);
-    return jpeg &&
-      options.metadata?.path === jpeg.path &&
+    const name = options.preview?.name ?? selected[0].name;
+    return options.preview &&
+      options.metadata?.path === options.preview.path &&
       options.metadata.width &&
       options.metadata.height
-      ? `${selected[0].name}  ${options.metadata.width}×${options.metadata.height}`
-      : selected[0].name;
+      ? `${name}  ${options.metadata.width}×${options.metadata.height}`
+      : name;
   }
   if (!isFolderView(options.selection) && selected[0]) {
     return selected[0].name;

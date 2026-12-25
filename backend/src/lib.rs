@@ -5,7 +5,9 @@ mod gps_write;
 mod histogram;
 mod metadata;
 mod network;
+mod open_with;
 mod ops;
+mod photo_io;
 mod photoshot;
 #[cfg(windows)]
 mod portable;
@@ -28,7 +30,7 @@ use serde_json::{Value, json};
 
 use folders::{FolderEntry, OpenFolderResult};
 use metadata::{FileMetadata, GeoPoint};
-use ops::{ConflictChoice, FileOpResult};
+use ops::ConflictChoice;
 use thumbnails::ThumbnailResult;
 use watch::WatchState;
 
@@ -120,7 +122,7 @@ fn invalidate_after_command(cmd: &str, args: &Value) {
                 }
             }
         }
-        "trash_paths" | "set_photo_positions" => {
+        "delete_paths" | "set_photo_positions" => {
             if let Ok(paths) = arg_strings(args, "paths") {
                 for path in paths {
                     folder_cache::invalidate(&folders::decode_ui_path(&path));
@@ -185,6 +187,12 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             let path = arg_path(args, "path")?;
             Ok(Value::String(folders::local_fs_ui_path(&path)))
         }
+        "open_with" => {
+            let path = arg_path(args, "path")?;
+            let owner = args["owner"].as_str().and_then(|s| s.parse().ok());
+            open_with::show(&path, owner)?;
+            Ok(Value::Null)
+        }
         "parent_folder" => {
             let raw = arg_string(args, "path")?;
             if let Some(parent) = network::parent_network_url(&raw) {
@@ -242,9 +250,10 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             Ok(Value::String(message))
         }
         "rename_path" => {
-            let result: FileOpResult = ops::rename_path(
+            let result = ops::rename_target(
                 arg_path(args, "path")?.as_path(),
                 &arg_string(args, "newName")?,
+                &arg_string(args, "kind")?,
             )?;
             Ok(serde_json::to_value(result).unwrap())
         }
@@ -283,12 +292,11 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             )?;
             Ok(serde_json::to_value(result).unwrap())
         }
-        "preview_trash" => Ok(json!(ops::selection_paths(&arg_strings(args, "paths")?)?)),
-        "trash_paths" => {
-            let result = ops::trash_paths(
-                &arg_strings(args, "paths")?,
-                &arg_strings(args, "confirmed")?,
-            )?;
+        "preview_delete" => Ok(json!(ops::preview_delete(&arg_strings(args, "paths")?)?)),
+        "delete_paths" => {
+            let confirmed: Vec<ops::DeleteTarget> = serde_json::from_value(args["confirmed"].clone())
+                .map_err(|_| "Missing or invalid deletion confirmation".to_string())?;
+            let result = ops::delete_paths(&arg_strings(args, "paths")?, &confirmed)?;
             Ok(serde_json::to_value(result).unwrap())
         }
         "path_exists" => {
@@ -328,7 +336,7 @@ pub fn run_backend() -> Result<(), String> {
             let result = if cmd == "watch_folder" {
                 match arg_string(&args, "path") {
                     Ok(path) => {
-                        if path.starts_with("device://") || network::is_smb_server_url(&path) {
+                        if path.is_empty() || path.starts_with("device://") || network::is_smb_server_url(&path) {
                             watch::stop_watch(&backend.watch).map(|_| Value::Null)
                         } else {
                             let local = folders::decode_ui_path(&path);

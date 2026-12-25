@@ -146,6 +146,7 @@ export function JpegViewer({
     image.src = src;
     return () => {
       cancelled = true;
+      if (!image.complete) image.removeAttribute("src");
     };
   }, [appReady, src]);
 

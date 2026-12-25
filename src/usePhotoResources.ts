@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { errorMessage, imageHistogram, readImageUrl, readMetadata } from "./backend";
 import type { SelectionItem } from "./types";
-import { inspectorTarget, metadataRevision, previewRevision, type FolderIndex } from "./session";
+import { inspectorTarget, metadataRevision, previewFile, previewRevision, type FolderIndex } from "./session";
 import {
   folderName,
   loadingImageStatus,
@@ -66,6 +66,7 @@ export function usePhotoResources(
 ) {
   const primary = selected.length === 1 ? selected[0] : null;
   const photo = primary?.isJpeg ? index.cards.get(primary.path) : null;
+  const preview = photo && previewFile(photo, index);
   const pixelKey = photo ? previewRevision(photo, index) : "";
   const file = primary && !primary.isDir ? inspectorTarget(primary, focus, index) : null;
   const metadataPath = selected.length > 1 ? "" : (file?.path ?? folder);
@@ -79,17 +80,17 @@ export function usePhotoResources(
   );
   const histogram = useResource(
     "histogram",
-    photo?.path ?? "",
+    preview?.path ?? "",
     pixelKey,
-    loadingHistogramStatus(photo?.name ?? ""),
+    loadingHistogramStatus(preview?.name ?? ""),
     imageHistogram,
     setOperation,
   );
   const image = useResource(
     "image",
-    viewer && photo ? photo.path : "",
+    viewer && preview ? preview.path : "",
     pixelKey,
-    loadingImageStatus(photo?.name ?? ""),
+    loadingImageStatus(preview?.name ?? ""),
     readImageUrl,
     setOperation,
   );

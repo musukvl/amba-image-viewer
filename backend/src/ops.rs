@@ -7,6 +7,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::folders::{io_error_message, is_jpeg_path, names_equal};
+use crate::photo_io::change;
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -112,13 +113,13 @@ fn rename_on_disk(from: &Path, to: &Path) -> Result<(), String> {
     let case_only = from_name.eq_ignore_ascii_case(&to_name) && same_file(from, to);
     if case_only {
         let temp = unique_rename_temp(from);
-        fs::rename(from, &temp).map_err(|err| io_error_message(err, from))?;
-        if let Err(err) = fs::rename(&temp, to) {
-            let _ = fs::rename(&temp, from);
+        change(|| fs::rename(from, &temp)).map_err(|err| io_error_message(err, from))?;
+        if let Err(err) = change(|| fs::rename(&temp, to)) {
+            let _ = change(|| fs::rename(&temp, from));
             return Err(io_error_message(err, to));
         }
     } else {
-        fs::rename(from, to).map_err(|err| io_error_message(err, from))?;
+        change(|| fs::rename(from, to)).map_err(|err| io_error_message(err, from))?;
     }
     match stored_file_name(to) {
         Some(stored) if stored == to_name => Ok(()),
@@ -339,7 +340,7 @@ fn trash_existing(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Ok(());
     }
-    trash::delete(path).map_err(|err| format!("Could not move to Trash: {err}"))
+    change(|| trash::delete(path)).map_err(|err| format!("Could not move to Trash: {err}"))
 }
 
 fn discard_path(path: &Path) {
@@ -388,7 +389,7 @@ fn replace_path(source: &Path, dest: &Path, move_items: bool) -> Result<(), Stri
 
     let staged = unique_sibling(dest);
     let moved_source = if move_items {
-        if fs::rename(source, &staged).is_ok() {
+        if change(|| fs::rename(source, &staged)).is_ok() {
             true
         } else {
             copy_one(source, &staged)?;
@@ -401,18 +402,18 @@ fn replace_path(source: &Path, dest: &Path, move_items: bool) -> Result<(), Stri
 
     if let Err(err) = trash_existing(dest) {
         if moved_source {
-            let _ = fs::rename(&staged, source);
+            let _ = change(|| fs::rename(&staged, source));
         } else {
             discard_path(&staged);
         }
         return Err(err);
     }
-    fs::rename(&staged, dest).map_err(|err| io_error_message(err, &staged))?;
+    change(|| fs::rename(&staged, dest)).map_err(|err| io_error_message(err, &staged))?;
     if move_items && !moved_source {
         if source.is_dir() {
-            fs::remove_dir_all(source).map_err(|err| io_error_message(err, source))?;
+            change(|| fs::remove_dir_all(source)).map_err(|err| io_error_message(err, source))?;
         } else {
-            fs::remove_file(source).map_err(|err| io_error_message(err, source))?;
+            change(|| fs::remove_file(source)).map_err(|err| io_error_message(err, source))?;
         }
     }
     Ok(())
@@ -422,14 +423,14 @@ fn move_one(source: &Path, dest: &Path) -> Result<(), String> {
     if same_path(source, dest) {
         return Ok(());
     }
-    if fs::rename(source, dest).is_ok() {
+    if change(|| fs::rename(source, dest)).is_ok() {
         return Ok(());
     }
     copy_one(source, dest)?;
     if source.is_dir() {
-        fs::remove_dir_all(source).map_err(|err| io_error_message(err, source))
+        change(|| fs::remove_dir_all(source)).map_err(|err| io_error_message(err, source))
     } else {
-        fs::remove_file(source).map_err(|err| io_error_message(err, source))
+        change(|| fs::remove_file(source)).map_err(|err| io_error_message(err, source))
     }
 }
 
@@ -442,44 +443,69 @@ fn folder_into_itself(source: &Path, dest_dir: &Path) -> bool {
     dest == source || dest.starts_with(&source)
 }
 
-pub fn rename_path(path: &Path, new_name: &str) -> Result<FileOpResult, String> {
+// Return the actual UI paths, including SMB escaping, so the viewer can follow
+// the same member and the folder tree can follow a renamed ancestor.
+pub fn rename_target(path: &Path, new_name: &str, kind: &str) -> Result<Vec<(String, String)>, String> {
     let new_name = validate_name(new_name)?;
-    fs::metadata(path).map_err(|err| io_error_message(err, path))?;
-    let unit = unit_for(path);
-    let dest = unit.primary.with_file_name(new_name);
-    if dest.exists() && !same_file(&unit.primary, &dest) {
-        return Err("Rename failed: name already exists".into());
+    let info = fs::metadata(path).map_err(|err| io_error_message(err, path))?;
+    let raw = crate::folders::ui_path(path);
+    if path.file_name().is_none()
+        || crate::network::parse_network_url(&raw).is_some_and(|url| url.rest.is_empty())
+    {
+        return Err("Cannot rename a drive or network share".into());
     }
-    for extra in &unit.extras {
-        let extra_dest = dest.with_file_name(extra_dest_name(extra, &unit.primary, new_name));
-        if extra_dest.exists() && !same_file(extra, &extra_dest) {
+    match kind {
+        "folder" | "file" if (kind == "folder" && info.is_dir()) || (kind == "file" && info.is_file()) => {
+            apply_renames(vec![(path.to_owned(), path.with_file_name(new_name))])
+        }
+        "shot" if info.is_file() => rename_shot(path, new_name),
+        _ => Err("The rename target changed. Select it again.".into()),
+    }
+}
+
+fn rename_shot(path: &Path, new_stem: &str) -> Result<Vec<(String, String)>, String> {
+    if let Some(parent) = path.parent() {
+        crate::folder_cache::invalidate(parent);
+    }
+    let shot = crate::photoshot::shot_for_path(path)
+        .filter(|shot| shot.path.file_name() == path.file_name())
+        .ok_or("The photoshot changed. Select it again.")?;
+    let old_stem = path.file_stem().and_then(|s| s.to_str()).ok_or("Missing shot name")?;
+    let mut moves = Vec::new();
+    for member in shot.members() {
+        // Preserve the exact extension chain and casing, including .ARW.jpg and .ARW.xmp.
+        let suffix = member.name.get(old_stem.len()..)
+            .filter(|suffix| suffix.starts_with('.') && member.name[..old_stem.len()].eq_ignore_ascii_case(old_stem))
+            .ok_or("A photoshot member has an unexpected name")?;
+        let dest = member.path.with_file_name(format!("{new_stem}{suffix}"));
+        moves.push((member.path.clone(), dest));
+    }
+    apply_renames(moves)
+}
+
+fn apply_renames(moves: Vec<(PathBuf, PathBuf)>) -> Result<Vec<(String, String)>, String> {
+    let mut destinations = HashSet::new();
+    for (from, to) in &moves {
+        fs::symlink_metadata(from).map_err(|err| io_error_message(err, from))?;
+        if !destinations.insert(to) || (to.symlink_metadata().is_ok() && !same_file(from, to)) {
             return Err("Rename failed: name already exists".into());
         }
     }
-    if stored_file_name(&unit.primary).as_deref() != Some(new_name) {
-        rename_on_disk(&unit.primary, &dest)?;
-    }
-    for extra in unit.extras {
-        let extra_dest = dest.with_file_name(extra_dest_name(&extra, &unit.primary, new_name));
-        let wanted = extra_dest
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("");
-        if stored_file_name(&extra).as_deref() != Some(wanted) {
-            if let Err(err) = rename_on_disk(&extra, &extra_dest) {
-                return Ok(FileOpResult {
-                    message: format!("Renamed to {new_name}"),
-                    partial_failure: Some(format!(
-                        "Partial failure: photoshot renamed, but a paired file failed: {err}"
-                    )),
-                });
+    for (index, (from, to)) in moves.iter().enumerate() {
+        if let Err(mut err) = rename_on_disk(from, to) {
+            for (original, renamed) in moves[..index].iter().rev() {
+                if (original.exists() && !same_file(original, renamed))
+                    || rename_on_disk(renamed, original).is_err()
+                {
+                    err.push_str(&format!(" Could not restore {}.", original.display()));
+                }
             }
+            return Err(err);
         }
     }
-    Ok(FileOpResult {
-        message: format!("Renamed to {new_name}"),
-        partial_failure: None,
-    })
+    Ok(moves.iter().map(|(from, to)| {
+        (crate::folders::ui_path(from), crate::folders::ui_path(to))
+    }).collect())
 }
 
 fn canonical_key(path: &Path) -> PathBuf {
@@ -734,9 +760,9 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> 
     })
 }
 
-// Expand logical items to physical files for the clipboard and Trash confirmation.
+// Expand logical items to physical files for the clipboard and deletion confirmation.
 // Never rediscover members while deleting them, since removing the primary can change grouping.
-pub fn selection_paths(paths: &[String]) -> Result<Vec<String>, String> {
+fn selection_files(paths: &[String]) -> Result<Vec<(PathBuf, fs::FileType)>, String> {
     let mut parents = HashSet::new();
     for raw in paths {
         let path = crate::folders::decode_ui_path(raw);
@@ -752,36 +778,76 @@ pub fn selection_paths(paths: &[String]) -> Result<Vec<String>, String> {
         let source = crate::folders::decode_ui_path(&raw);
         let unit = unit_for(&source);
         for target in std::iter::once(unit.primary).chain(unit.extras) {
-            fs::symlink_metadata(&target).map_err(|err| io_error_message(err, &target))?;
             if seen.insert(target.clone()) {
-                targets.push(crate::folders::ui_path(&target));
+                let info = fs::symlink_metadata(&target).map_err(|err| io_error_message(err, &target))?;
+                targets.push((target, info.file_type()));
             }
         }
     }
     Ok(targets)
 }
 
-pub fn trash_paths(paths: &[String], confirmed: &[String]) -> Result<FileOpResult, String> {
-    let targets = selection_paths(paths)?;
-    if targets != confirmed {
-        return Err("The files in this selection changed. Review the Trash list again.".into());
+pub fn selection_paths(paths: &[String]) -> Result<Vec<String>, String> {
+    Ok(selection_files(paths)?.iter().map(|(path, _)| crate::folders::ui_path(path)).collect())
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteTarget {
+    path: String,
+    is_dir: bool,
+}
+
+fn delete_plan(paths: &[String]) -> Result<Vec<(PathBuf, fs::FileType, DeleteTarget)>, String> {
+    selection_files(paths)?.into_iter().map(|(path, kind)| {
+        let raw = crate::folders::ui_path(&path);
+        let share_root = crate::network::parse_network_url(&raw).is_some_and(|url| url.rest.is_empty());
+        if !path.is_absolute() || path.file_name().is_none() || share_root {
+            return Err(format!("Cannot delete a drive or network share: {raw}"));
+        }
+        Ok((path, kind, DeleteTarget { path: raw, is_dir: kind.is_dir() }))
+    }).collect()
+}
+
+pub fn preview_delete(paths: &[String]) -> Result<Vec<DeleteTarget>, String> {
+    Ok(delete_plan(paths)?.into_iter().map(|(_, _, target)| target).collect())
+}
+
+fn delete_one(path: &Path, kind: fs::FileType) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        if kind.is_symlink_dir() {
+            return fs::remove_dir(path);
+        }
+    }
+    if kind.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+pub fn delete_paths(paths: &[String], confirmed: &[DeleteTarget]) -> Result<FileOpResult, String> {
+    let plan = delete_plan(paths)?;
+    if !plan.iter().map(|(_, _, target)| target).eq(confirmed) {
+        return Err("The selection changed. Review the files again before deleting.".into());
     }
     let mut count = 0;
     let mut partial_failure = None;
-    for raw in targets {
-        let target = crate::folders::decode_ui_path(&raw);
-        if let Err(err) = trash::delete(&target) {
-            let message = format!("Could not move {raw} to Trash: {err}");
+    for (path, kind, target) in plan {
+        if let Err(err) = change(|| delete_one(&path, kind)) {
+            let message = format!("Could not delete {}: {err}", target.path);
             if count == 0 {
                 return Err(message);
             }
-            partial_failure = Some(format!("Moved {count} items to Trash. {message}"));
+            partial_failure = Some(format!("Deleted {count} items. {message}"));
             break;
         }
         count += 1;
     }
     Ok(FileOpResult {
-        message: format!("Moved {count} items to Trash"),
+        message: format!("Deleted {count} items"),
         partial_failure,
     })
 }
@@ -829,7 +895,7 @@ mod tests {
         let dir = temp_dir("rename-trim");
         let source = dir.join("photo.jpg");
         File::create(&source).unwrap();
-        rename_path(&source, " trip.jpg ").unwrap();
+        rename_target(&source, " trip.jpg ", "file").unwrap();
         assert!(dir.join("trip.jpg").is_file());
         assert!(!dir.join(" trip.jpg ").exists());
     }
@@ -849,7 +915,7 @@ mod tests {
         let source = dir.join("photo.jpg");
         File::create(&source).unwrap();
         File::create(dir.join("photo.jpg.xmp")).unwrap();
-        rename_path(&source, "Photo.jpg").unwrap();
+        rename_target(&source, "Photo", "shot").unwrap();
         assert_eq!(listed_name(&dir, "photo.jpg"), "Photo.jpg");
         assert_eq!(listed_name(&dir, "photo.jpg.xmp"), "Photo.jpg.xmp");
     }
@@ -859,7 +925,7 @@ mod tests {
         let dir = temp_dir("rename-same");
         let source = dir.join("photo.jpg");
         File::create(&source).unwrap();
-        rename_path(&source, "photo.jpg").unwrap();
+        rename_target(&source, "photo.jpg", "file").unwrap();
         assert_eq!(listed_name(&dir, "photo.jpg"), "photo.jpg");
         assert!(source.exists());
     }
@@ -871,7 +937,7 @@ mod tests {
         let dest = dir.join("trip.jpg");
         File::create(&source).unwrap();
         File::create(&dest).unwrap();
-        let err = rename_path(&source, "trip.jpg").unwrap_err();
+        let err = rename_target(&source, "trip.jpg", "file").unwrap_err();
         assert_eq!(err, "Rename failed: name already exists");
         assert!(source.exists());
         assert!(dest.exists());
@@ -883,7 +949,7 @@ mod tests {
         let jpeg = dir.join("photo.jpg");
         File::create(&jpeg).unwrap();
         File::create(dir.join("photo.jpg.xmp")).unwrap();
-        rename_path(&jpeg, "trip.jpg").unwrap();
+        rename_target(&jpeg, "trip", "shot").unwrap();
         assert!(dir.join("trip.jpg").exists());
         assert!(dir.join("trip.jpg.xmp").exists());
         assert!(!dir.join("photo.jpg").exists());
@@ -896,7 +962,7 @@ mod tests {
         let jpeg = dir.join("photo.jpg");
         File::create(&jpeg).unwrap();
         File::create(dir.join("photo.xmp")).unwrap();
-        rename_path(&jpeg, "trip.jpg").unwrap();
+        rename_target(&jpeg, "trip", "shot").unwrap();
         assert!(dir.join("trip.jpg").exists());
         assert!(dir.join("trip.xmp").exists());
         assert!(!dir.join("photo.xmp").exists());
@@ -1207,11 +1273,11 @@ mod tests {
     }
 
     #[test]
-    fn trash_jpeg_also_trashes_paired_sidecar() {
-        let dir = temp_dir("trash-sidecar");
-        write_pair(&dir, "photo.jpg", "photo.jpg.xmp", b"jpeg-trash", b"xmp-trash");
+    fn delete_jpeg_also_deletes_paired_sidecar() {
+        let dir = temp_dir("delete-sidecar");
+        write_pair(&dir, "photo.jpg", "photo.jpg.xmp", b"jpeg", b"xmp");
         let paths = &[dir.join("photo.jpg").to_string_lossy().into_owned()];
-        trash_paths(paths, &selection_paths(paths).unwrap()).unwrap();
+        delete_paths(paths, &preview_delete(paths).unwrap()).unwrap();
         assert!(!dir.join("photo.jpg").exists());
         assert!(!dir.join("photo.jpg.xmp").exists());
     }
@@ -1235,12 +1301,58 @@ mod tests {
     }
 
     #[test]
+    fn rename_shot_preserves_all_suffixes_and_leaves_other_renderings_alone() {
+        let dir = temp_dir("rename-all-members");
+        let suffixes = [".ARW", ".ARW.jpg", ".JPG", ".xmp", ".ARW.xmp"];
+        for suffix in suffixes {
+            fs::write(dir.join(format!("DSC1{suffix}")), suffix).unwrap();
+        }
+        fs::write(dir.join("DSC1-edit.jpg"), "edit").unwrap();
+        let moves = rename_target(&dir.join("DSC1.ARW"), "Snow 2.5", "shot").unwrap();
+        assert_eq!(moves.len(), suffixes.len());
+        for suffix in suffixes {
+            assert!(!dir.join(format!("DSC1{suffix}")).exists());
+            assert_eq!(fs::read_to_string(dir.join(format!("Snow 2.5{suffix}"))).unwrap(), suffix);
+        }
+        assert!(dir.join("DSC1-edit.jpg").is_file());
+    }
+
+    #[test]
+    fn rename_shot_checks_all_collisions_before_renaming_anything() {
+        let dir = temp_dir("rename-shot-conflict");
+        for name in ["DSC1.ARW", "DSC1.ARW.jpg", "DSC1.xmp", "Snow.xmp"] {
+            fs::write(dir.join(name), name).unwrap();
+        }
+        assert!(rename_target(&dir.join("DSC1.ARW"), "Snow", "shot").is_err());
+        assert!(dir.join("DSC1.ARW").is_file());
+        assert!(dir.join("DSC1.ARW.jpg").is_file());
+        assert!(dir.join("DSC1.xmp").is_file());
+        assert_eq!(fs::read_to_string(dir.join("Snow.xmp")).unwrap(), "Snow.xmp");
+    }
+
+    #[test]
+    fn rename_folder_and_single_file_keep_other_members_intact() {
+        let dir = temp_dir("rename-folder");
+        let old = dir.join("old");
+        let new = dir.join("new");
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("DSC1.ARW"), "raw").unwrap();
+        fs::write(old.join("DSC1.ARW.jpg"), "jpg").unwrap();
+        let changed = rename_target(&old, "new", "folder").unwrap();
+        assert_eq!(changed, vec![(crate::folders::ui_path(&old), crate::folders::ui_path(&new))]);
+        assert!(!old.exists());
+        rename_target(&new.join("DSC1.ARW.jpg"), "Only.jpg", "file").unwrap();
+        assert!(new.join("DSC1.ARW").is_file());
+        assert!(new.join("Only.jpg").is_file());
+    }
+
+    #[test]
     fn rename_photoshot_renames_paired_members() {
         let dir = temp_dir("rename-shot");
         fs::write(dir.join("AAAA.arw"), b"arw").unwrap();
         fs::write(dir.join("AAAA.arw.jpg"), b"jpeg").unwrap();
         fs::write(dir.join("AAAA.xmp"), b"<x/>").unwrap();
-        rename_path(&dir.join("AAAA.arw"), "BBBB.arw").unwrap();
+        rename_target(&dir.join("AAAA.arw"), "BBBB", "shot").unwrap();
         assert!(dir.join("BBBB.arw").is_file());
         assert!(dir.join("BBBB.arw.jpg").is_file());
         assert!(dir.join("BBBB.xmp").is_file());
@@ -1269,8 +1381,8 @@ mod tests {
     }
 
     #[test]
-    fn trash_plan_deduplicates_and_requires_reconfirmation_when_members_change() {
-        let dir = temp_dir("trash-plan");
+    fn delete_plan_deduplicates_and_requires_reconfirmation_when_members_change() {
+        let dir = temp_dir("delete-plan");
         let raw = dir.join("a.arw");
         let jpeg = dir.join("a.jpg");
         let rendering = dir.join("a-edit.jpg");
@@ -1281,10 +1393,10 @@ mod tests {
             crate::folders::ui_path(&raw),
             crate::folders::ui_path(&jpeg),
         ];
-        let plan = selection_paths(&paths).unwrap();
-        assert_eq!(plan, paths);
+        let plan = preview_delete(&paths).unwrap();
+        assert!(plan.iter().map(|target| &target.path).eq(&paths));
         fs::write(dir.join("a.xmp"), b"xmp").unwrap();
-        assert!(trash_paths(&paths, &plan).unwrap_err().contains("changed"));
+        assert!(delete_paths(&paths, &plan).unwrap_err().contains("changed"));
         assert_eq!(
             selection_paths(&[crate::folders::ui_path(&raw)]).unwrap(),
             vec![
@@ -1302,15 +1414,53 @@ mod tests {
     }
 
     #[test]
-    fn trash_photoshot_removes_arw_jpeg_and_sidecar() {
-        let dir = temp_dir("trash-shot");
+    fn delete_photoshot_removes_arw_jpeg_and_sidecar() {
+        let dir = temp_dir("delete-shot");
         fs::write(dir.join("AAAA.arw"), b"arw-bytes").unwrap();
         fs::write(dir.join("AAAA.jpg"), b"jpeg-bytes").unwrap();
         fs::write(dir.join("AAAA.xmp"), b"<x:xmpmeta></x:xmpmeta>").unwrap();
         let paths = &[dir.join("AAAA.arw").to_string_lossy().into_owned()];
-        trash_paths(paths, &selection_paths(paths).unwrap()).unwrap();
+        delete_paths(paths, &preview_delete(paths).unwrap()).unwrap();
         assert!(!dir.join("AAAA.arw").exists());
         assert!(!dir.join("AAAA.jpg").exists());
         assert!(!dir.join("AAAA.xmp").exists());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn delete_requires_fresh_confirmation_if_a_file_becomes_a_folder() {
+        let dir = temp_dir("delete-type");
+        let target = dir.join("item");
+        fs::write(&target, b"file").unwrap();
+        let paths = [crate::folders::ui_path(&target)];
+        let before = preview_delete(&paths).unwrap();
+        assert!(!before[0].is_dir);
+        fs::remove_file(&target).unwrap();
+        fs::create_dir(&target).unwrap();
+        let child = target.join("child");
+        fs::write(&child, b"child").unwrap();
+        assert!(delete_paths(&paths, &before).unwrap_err().contains("changed"));
+        assert!(child.exists());
+        let after = preview_delete(&paths).unwrap();
+        assert!(after[0].is_dir);
+        delete_paths(&paths, &after).unwrap();
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn deleting_alternate_jpeg_leaves_the_rest_of_the_shot_alone() {
+        let dir = temp_dir("delete-alternate");
+        for name in ["DSC.ARW", "DSC.ARW.jpg", "DSC.jpg", "DSC.xmp"] {
+            fs::write(dir.join(name), b"member").unwrap();
+        }
+        let paths = [crate::folders::ui_path(&dir.join("DSC.jpg"))];
+        let plan = preview_delete(&paths).unwrap();
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].path, paths[0]);
+        delete_paths(&paths, &plan).unwrap();
+        assert!(!dir.join("DSC.jpg").exists());
+        for name in ["DSC.ARW", "DSC.ARW.jpg", "DSC.xmp"] {
+            assert!(dir.join(name).exists());
+        }
     }
 }

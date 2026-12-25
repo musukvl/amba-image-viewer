@@ -5,7 +5,8 @@ import { shellSettings } from "./settings.js";
 import { BackendProcess } from "./backend-process.js";
 import { allowMediaPath, handleMediaProtocol, registerMediaScheme } from "./media.js";
 import { installLinuxDesktopIcon } from "./linux-desktop.js";
-import { loadThumbnail } from "./thumbnails.js";
+import { electronThumbnailsAvailable, loadThumbnail } from "./thumbnails.js";
+import { viewerReads } from "./viewer-reads.js";
 import { parseLaunch } from "./launch.js";
 
 const launch = parseLaunch(process.argv, Boolean(process.defaultApp));
@@ -125,10 +126,18 @@ app.whenReady().then(() => {
         ? { ...thumb, url: versionedMediaUrl(thumb.url, args.revision) }
         : thumb;
     }
+    if (cmd === "open_with") {
+      const owner = BrowserWindow.fromWebContents(_event.sender);
+      const handle = process.platform === "win32" ? owner?.getNativeWindowHandle() : undefined;
+      return backend.invoke(cmd, {
+        path: args.path,
+        owner: handle && (handle.length === 8 ? handle.readBigUInt64LE() : handle.readUInt32LE()).toString(),
+      });
+    }
     if (cmd === "read_image_url") {
       const filePath = String(args.path ?? "");
       const resolved = String(await backend.invoke("read_image_path", { path: filePath }));
-      const url = allowMediaPath(resolved);
+      const url = allowMediaPath(resolved, "preview");
       return versionedMediaUrl(url, args.revision);
     }
     if (cmd === "open_position_editor") {
@@ -210,8 +219,12 @@ app.whenReady().then(() => {
       return {
         hardwareAcceleration: !app.commandLine.hasSwitch("disable-gpu"),
         features: app.getGPUFeatureStatus(),
-        electronThumbnails: typeof nativeImage.createThumbnailFromPath === "function",
+        electronThumbnails: electronThumbnailsAvailable(),
       };
+    }
+    if (process.platform === "win32" &&
+        ["set_photo_positions", "rename_path", "delete_paths", "move_paths", "copy_paths"].includes(cmd)) {
+      return viewerReads.change(() => backend.invoke(cmd, args));
     }
     return backend.invoke(cmd, args);
   });
@@ -223,7 +236,7 @@ app.whenReady().then(() => {
     console.log("Amba GPU status", app.getGPUFeatureStatus());
     console.log(
       "Electron OS thumbnails",
-      typeof nativeImage.createThumbnailFromPath === "function" ? "available" : "unavailable",
+      electronThumbnailsAvailable() ? "available" : "unavailable",
     );
   });
 
