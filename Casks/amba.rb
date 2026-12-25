@@ -1,14 +1,14 @@
 cask "amba" do
-  arch arm: "936777224", intel: "936777230"
+  arch arm: "939878682", intel: "939878684"
 
-  version "0.6.0"
+  version "0.6.1"
   on_macos do
-    sha256 arm:   "bda87d4d676bb2b83880db9bdf8a411778bf47ed6e37708adda744e0c916fda7",
-           intel: "ec54193736539dac4cd6e6dc92bfdde6164156ee60f1e369b83f6d3d848acbe9"
+    sha256 arm:   "85c5b815a9d57ff1e28c6e18fa7ca177dd724aac216c9784e6a27fce05e7f3ab",
+           intel: "20e47bf7c6edf5bc62b18fc1102e65a94b3718421052a3bfb981a3aa5d3d9f23"
   end
 
   url "https://api.github.com/repos/musukvl/amba-image-viewer/releases/assets/#{arch}",
-      header: ["Accept: application/octet-stream", "Authorization: Bearer #{ENV["HOMEBREW_AMBA_TOKEN"]}"]
+      header: ["Accept: application/octet-stream", "Authorization: Bearer #{ENV["HOMEBREW_GITHUB_API_TOKEN"]}"]
   name "Amba"
   desc "Image-first file manager"
   homepage "https://github.com/musukvl/amba-image-viewer"
