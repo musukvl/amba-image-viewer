@@ -1,3 +1,4 @@
+mod clipboard;
 mod folder_cache;
 mod folders;
 mod gps_write;
@@ -35,6 +36,7 @@ struct AppInfo {
 }
 
 struct Backend {
+    clipboard: clipboard::FileClipboard,
     watch: WatchState,
     stdout: Mutex<io::Stdout>,
 }
@@ -42,6 +44,7 @@ struct Backend {
 impl Backend {
     fn new() -> Self {
         Self {
+            clipboard: clipboard::FileClipboard::default(),
             watch: WatchState::default(),
             stdout: Mutex::new(io::stdout()),
         }
@@ -132,7 +135,7 @@ fn parse_conflict(args: &Value) -> Result<ConflictChoice, String> {
     }
 }
 
-fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, String> {
+fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, String> {
     match cmd {
         "app_info" => Ok(serde_json::to_value(AppInfo {
             name: "Amba",
@@ -224,11 +227,16 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
             )?;
             Ok(serde_json::to_value(result).unwrap())
         }
+        "write_clipboard_files" => {
+            backend.clipboard.write(&arg_strings(args, "paths")?)?;
+            Ok(Value::Null)
+        }
+        "read_clipboard_files" => Ok(json!(backend.clipboard.read()?)),
         "preview_conflicts" => {
             let conflicts = ops::preview_conflicts(
                 &arg_strings(args, "sources")?,
                 arg_path(args, "destDir")?.as_path(),
-            );
+            )?;
             Ok(serde_json::to_value(conflicts).unwrap())
         }
         "copy_paths" => {
@@ -254,7 +262,7 @@ fn handle_command(_backend: &Backend, cmd: &str, args: &Value) -> Result<Value, 
             )?;
             Ok(serde_json::to_value(result).unwrap())
         }
-        "preview_trash" => Ok(json!(ops::trash_plan(&arg_strings(args, "paths")?)?)),
+        "preview_trash" => Ok(json!(ops::selection_paths(&arg_strings(args, "paths")?)?)),
         "trash_paths" => {
             let result = ops::trash_paths(
                 &arg_strings(args, "paths")?,

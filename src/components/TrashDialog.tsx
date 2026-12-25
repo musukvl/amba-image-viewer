@@ -15,7 +15,7 @@ export function TrashDialog({ targets, onConfirm, onCancel }: TrashDialogProps) 
           ))}
         </ul>
         <div className="dialog-actions">
-          <button type="button" onClick={onConfirm}>
+          <button type="button" autoFocus onClick={onConfirm}>
             Move to Trash
           </button>
           <button type="button" onClick={onCancel}>

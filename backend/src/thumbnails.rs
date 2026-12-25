@@ -794,6 +794,7 @@ mod tests {
         assert_eq!(result.source, "embedded");
     }
 
+    #[cfg(unix)]
     #[test]
     fn linux_thumbnail_uri_is_encoded_file_uri() {
         let uri = linux_file_uri(Path::new("/tmp/amba photos/a b.jpg"));

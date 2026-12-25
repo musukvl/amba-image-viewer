@@ -510,16 +510,19 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
     }
 
     if let Some(shot) = crate::photoshot::shot_for_path(path) {
-        let shot_member = paths_equal(&shot.path, path)
+        // The snapshot already matched the canonical parent directory. The caller
+        // may use a different spelling of it (macOS /var or Windows short paths).
+        let matches = |member: &Path| member.file_name() == path.file_name();
+        let shot_member = matches(&shot.path)
             || shot
                 .arw
                 .as_ref()
-                .map(|member| paths_equal(&member.path, path))
+                .map(|member| matches(&member.path))
                 .unwrap_or(false)
             || shot
                 .preview_jpeg
                 .as_ref()
-                .map(|member| paths_equal(&member.path, path))
+                .map(|member| matches(&member.path))
                 .unwrap_or(false);
         let stamp = crate::folder_cache::shot_stamp(&shot);
         if shot_member {
@@ -530,7 +533,7 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
         let rendering = shot
             .renderings
             .iter()
-            .any(|member| paths_equal(&member.path, path));
+            .any(|member| matches(&member.path));
         if rendering {
             fill_image_metadata(&mut result, path)?;
             set_position(&mut result, standalone_gps(path));
@@ -551,12 +554,6 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
     fill_image_metadata(&mut result, path)?;
     set_position(&mut result, standalone_gps(path));
     Ok(result)
-}
-
-fn paths_equal(left: &Path, right: &Path) -> bool {
-    crate::folders::simplify_path(left.to_path_buf())
-        == crate::folders::simplify_path(right.to_path_buf())
-        || left == right
 }
 
 fn fill_if_empty(target: &mut Option<String>, value: Option<String>) {

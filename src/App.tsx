@@ -21,11 +21,13 @@ import {
   loadStartupState,
   movePaths,
   openPositionEditor,
+  readClipboardFiles,
   renamePath,
   saveShellState,
   previewTrash,
   type PositionSaved,
   trashPaths,
+  writeClipboardFiles,
 } from "./backend";
 import { readLastPhotoPosition, writeLastPhotoPosition } from "./lastPosition";
 import { AddressBar } from "./components/AddressBar";
@@ -44,6 +46,7 @@ import { RenameDialog } from "./components/RenameDialog";
 import { StatusBar } from "./components/StatusBar";
 import { TrashDialog } from "./components/TrashDialog";
 import { AMBA_DRAG_TYPE, parentPath } from "./format";
+import { fileShortcut } from "./shortcuts";
 import {
   actionableSelection as actionableSelectionItems,
   selectedItems,
@@ -115,7 +118,8 @@ function App() {
     folder: "",
     items: [],
   });
-  const [clipboard, setClipboard] = useState<ClipboardState>(null);
+  const clipboard = useRef<ClipboardState>(null);
+  const clipboardWrite = useRef(Promise.resolve());
   const [renameValue, setRenameValue] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<SelectionItem | null>(null);
   const [conflictName, setConflictName] = useState<string | null>(null);
@@ -471,8 +475,8 @@ function App() {
     setConflictName(null);
     setStatusKind(state.partialFailure ? "error" : "info");
     setStatus(state.partialFailure ?? transferSummary(state.mode, state.moved, state.skipped));
-    if (state.mode === "cut") {
-      setClipboard(null);
+    if (state.mode === "cut" && clipboard.current?.mode === "cut") {
+      clipboard.current = null;
     }
     await refreshFolder(currentFolder, true);
   }
@@ -487,22 +491,22 @@ function App() {
     }
     while (state.remaining.length > 0) {
       const source = state.remaining[0];
-      const conflicts = await detectConflicts([source], state.destDir);
-      let itemChoice: ConflictChoice = "keepBoth";
-      if (conflicts.length > 0) {
-        if (state.applyRest) {
-          itemChoice = state.applyRest;
-        } else if (choice) {
-          itemChoice = choice;
-          choice = undefined;
-        } else {
-          setConflictName(fileName(source));
-          setApplyConflictToRest(false);
-          return;
-        }
-      }
-      state.remaining.shift();
       try {
+        const conflicts = await detectConflicts([source], state.destDir);
+        let itemChoice: ConflictChoice = "keepBoth";
+        if (conflicts.length > 0) {
+          if (state.applyRest) {
+            itemChoice = state.applyRest;
+          } else if (choice) {
+            itemChoice = choice;
+            choice = undefined;
+          } else {
+            setConflictName(fileName(source));
+            setApplyConflictToRest(false);
+            return;
+          }
+        }
+        state.remaining.shift();
         const result =
           state.mode === "copy"
             ? await copyPaths([source], state.destDir, itemChoice)
@@ -542,11 +546,41 @@ function App() {
     await continueTransfer();
   }
 
+  function copySelection(mode: "copy" | "cut") {
+    const paths = actionableSelection().map((item) => item.path);
+    if (!paths.length) return;
+    const selection = { mode, paths };
+    clipboard.current = selection;
+    const items = paths.length === 1 ? "1 item" : `${paths.length} items`;
+    notify(`${items} ready to ${mode === "copy" ? "copy" : "move"}`);
+    if (mode === "cut") return;
+
+    // Serialize writes so a quick second copy or paste cannot race the first one.
+    clipboardWrite.current = clipboardWrite.current.then(async () => {
+      if (clipboard.current !== selection) return;
+      try {
+        await writeClipboardFiles(paths);
+        if (clipboard.current === selection) clipboard.current = null;
+      } catch {
+        if (clipboard.current === selection) notify(`${items} ready to copy within Amba only`);
+      }
+    });
+  }
+
   async function pasteInto(destDir: string) {
-    if (!clipboard) {
-      return;
+    if (!destDir || transferRef.current) return;
+    try {
+      await clipboardWrite.current;
+      const local = clipboard.current;
+      const paths = local?.paths ?? (await readClipboardFiles());
+      if (!paths.length) {
+        notify("No files on the clipboard");
+        return;
+      }
+      await startTransfer(paths, destDir, local?.mode ?? "copy");
+    } catch (err) {
+      notify(errorMessage(err), true);
     }
-    await startTransfer(clipboard.paths, destDir, clipboard.mode);
   }
 
   function actionableSelection(items: SelectionItem[] = selected): SelectionItem[] {
@@ -653,17 +687,38 @@ function App() {
         target &&
         (target.tagName === "TEXTAREA" ||
           (target.tagName === "INPUT" && (target as HTMLInputElement).type !== "checkbox"));
-      if (typingTarget) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        typingTarget ||
+        target?.isContentEditable
+      ) {
         return;
       }
       if (event.key === "Escape") {
         setMenu(null);
+        trashRequest.current++;
         setTrashTargets(null);
         return;
       }
-      if (renameValue != null || conflictName || trashTargets || menu) {
+      if (renameValue != null || conflictName || trashTargets) {
         return;
       }
+      const action = fileShortcut(
+        event,
+        selected.length > 0 && navigator.platform.startsWith("Mac"),
+      );
+      if (action) {
+        if (action === "copy" && window.getSelection()?.toString()) return;
+        event.preventDefault();
+        if (event.repeat) return;
+        setMenu(null);
+        if (action === "trash") void runTrash();
+        else if (action === "paste") void pasteInto(currentFolder);
+        else copySelection(action);
+        return;
+      }
+      if (menu) return;
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
       if (key === "h" && mod) {
@@ -673,20 +728,6 @@ function App() {
         event.preventDefault();
         const items = jpegEntries.map(toSelection);
         setSelection(selectionFromItems(items, true));
-      } else if (key === "c" && mod) {
-        const paths = actionableSelection().map((item) => item.path);
-        if (paths.length > 0) {
-          setClipboard({ mode: "copy", paths });
-        }
-      } else if (key === "x" && mod) {
-        const paths = actionableSelection().map((item) => item.path);
-        if (paths.length > 0) {
-          setClipboard({ mode: "cut", paths });
-        }
-      } else if (key === "v" && mod) {
-        void pasteInto(currentFolder);
-      } else if (event.key === "Delete") {
-        void runTrash();
       } else if (event.key === "F2") {
         void beginRename();
       } else if (key === "p" && mod && event.shiftKey) {
@@ -780,7 +821,7 @@ function App() {
         value={addressValue}
         showHidden={requestedHidden}
         onChange={setAddressValue}
-        onSubmit={(value) => void navigateTo(value)}
+        onSubmit={async (value) => Boolean(await navigateTo(value))}
         onReset={() => setAddressValue(currentFolder)}
         onShowHiddenChange={setShowHidden}
       />
@@ -945,17 +986,11 @@ function App() {
           x={menu.x}
           y={menu.y}
           onCopy={() => {
-            const paths = actionableSelection().map((item) => item.path);
-            if (paths.length > 0) {
-              setClipboard({ mode: "copy", paths });
-            }
+            copySelection("copy");
             setMenu(null);
           }}
           onCut={() => {
-            const paths = actionableSelection().map((item) => item.path);
-            if (paths.length > 0) {
-              setClipboard({ mode: "cut", paths });
-            }
+            copySelection("cut");
             setMenu(null);
           }}
           onPaste={() => {

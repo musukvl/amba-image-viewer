@@ -44,7 +44,7 @@ export function transferSummary(
   skipped: number,
 ): string {
   const verb = mode === "copy" ? "Copied" : "Moved";
-  let message = `${verb} ${moved} items`;
+  let message = `${verb} ${moved} ${moved === 1 ? "item" : "items"}`;
   if (skipped > 0) {
     message += `, skipped ${skipped}`;
   }

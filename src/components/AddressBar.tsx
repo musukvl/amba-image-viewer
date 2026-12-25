@@ -2,7 +2,7 @@ type AddressBarProps = {
   value: string;
   showHidden: boolean;
   onChange: (value: string) => void;
-  onSubmit: (value: string) => void;
+  onSubmit: (value: string) => Promise<boolean>;
   onReset: () => void;
   onShowHiddenChange: (value: boolean) => void;
 };
@@ -25,10 +25,11 @@ export function AddressBar({
         spellCheck={false}
         aria-label="Current folder path"
         onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => {
+        onKeyDown={async (event) => {
           if (event.key === "Enter") {
             event.preventDefault();
-            onSubmit(value.trim());
+            const input = event.currentTarget;
+            if (await onSubmit(value.trim())) input.blur();
           }
           if (event.key === "Escape") {
             onReset();

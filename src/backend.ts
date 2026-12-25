@@ -120,6 +120,14 @@ export async function renamePath(path: string, newName: string): Promise<FileOpR
   return invoke<FileOpResult>("rename_path", { path, newName });
 }
 
+export function writeClipboardFiles(paths: string[]): Promise<void> {
+  return invoke("write_clipboard_files", { paths });
+}
+
+export function readClipboardFiles(): Promise<string[]> {
+  return invoke("read_clipboard_files");
+}
+
 export async function copyPaths(
   sources: string[],
   destDir: string,

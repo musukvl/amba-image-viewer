@@ -1,6 +1,6 @@
 [package]
 name = "amba-image-viewer"
-version = "0.6.0"
+version = "0.6.1"
 description = "Amba image-first file manager backend"
 authors = ["Amba"]
 edition = "2024"
@@ -23,6 +23,7 @@ trash = "5.4.2"
 sha2 = "0.11.3"
 quick-xml = "0.43.0"
 memchr = "2.8"
+arboard = { version = "3.7.0", default-features = false }
 
 [profile.release]
 codegen-units = 1

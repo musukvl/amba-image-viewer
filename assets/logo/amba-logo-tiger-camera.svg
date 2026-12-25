@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Amba logo: tiger with a photo camera">
+  <rect width="1024" height="1024" rx="220" fill="#161310"/>
+
+  <path d="M268 318 L214 168 L392 246 Z" fill="#e8922c"/>
+  <path d="M756 318 L810 168 L632 246 Z" fill="#e8922c"/>
+  <path d="M286 292 L252 206 L368 252 Z" fill="#f3c48a"/>
+  <path d="M738 292 L772 206 L656 252 Z" fill="#f3c48a"/>
+
+  <ellipse cx="512" cy="430" rx="292" ry="268" fill="#e8922c"/>
+
+  <path d="M248 470 C220 520 236 590 292 612 C268 560 262 516 276 476 Z" fill="#d9781c"/>
+  <path d="M776 470 C804 520 788 590 732 612 C756 560 762 516 748 476 Z" fill="#d9781c"/>
+
+  <path d="M512 176 C548 214 560 246 548 286 C528 248 496 248 476 286 C464 246 476 214 512 176 Z" fill="#1a140e"/>
+  <path d="M292 292 C338 318 356 360 338 402 C318 362 286 348 258 368 C250 334 264 308 292 292 Z" fill="#1a140e"/>
+  <path d="M732 292 C686 318 668 360 686 402 C706 362 738 348 766 368 C774 334 760 308 732 292 Z" fill="#1a140e"/>
+  <path d="M248 430 C286 438 308 466 302 506 C276 478 252 472 232 490 C226 462 232 442 248 430 Z" fill="#1a140e"/>
+  <path d="M776 430 C738 438 716 466 722 506 C748 478 772 472 792 490 C798 462 792 442 776 430 Z" fill="#1a140e"/>
+
+  <ellipse cx="512" cy="512" rx="148" ry="112" fill="#f6e2c4"/>
+  <ellipse cx="448" cy="508" rx="18" ry="14" fill="#1a140e"/>
+  <ellipse cx="576" cy="508" rx="18" ry="14" fill="#1a140e"/>
+  <path d="M512 492 C528 492 540 504 536 518 C530 532 494 532 488 518 C484 504 496 492 512 492 Z" fill="#1a140e"/>
+  <path d="M512 528 C512 548 492 562 470 554" fill="none" stroke="#1a140e" stroke-width="10" stroke-linecap="round"/>
+  <path d="M512 528 C512 548 532 562 554 554" fill="none" stroke="#1a140e" stroke-width="10" stroke-linecap="round"/>
+
+  <ellipse cx="404" cy="392" rx="42" ry="48" fill="#f6e2c4"/>
+  <ellipse cx="620" cy="392" rx="42" ry="48" fill="#f6e2c4"/>
+  <ellipse cx="408" cy="398" rx="22" ry="28" fill="#1a140e"/>
+  <ellipse cx="624" cy="398" rx="22" ry="28" fill="#1a140e"/>
+  <circle cx="416" cy="388" r="8" fill="#ffffff"/>
+  <circle cx="632" cy="388" r="8" fill="#ffffff"/>
+
+  <path d="M356 348 C386 328 430 332 452 356" fill="none" stroke="#1a140e" stroke-width="14" stroke-linecap="round"/>
+  <path d="M668 348 C638 328 594 332 572 356" fill="none" stroke="#1a140e" stroke-width="14" stroke-linecap="round"/>
+
+  <rect x="292" y="560" width="440" height="268" rx="42" fill="#2a2723"/>
+  <rect x="318" y="586" width="388" height="216" rx="28" fill="#1a1714"/>
+  <rect x="430" y="528" width="164" height="52" rx="14" fill="#2a2723"/>
+  <circle cx="512" cy="548" r="16" fill="#d8d2c8"/>
+  <rect x="332" y="608" width="72" height="28" rx="8" fill="#3d3832"/>
+  <circle cx="668" cy="622" r="16" fill="#c9a227"/>
+
+  <circle cx="512" cy="694" r="118" fill="#3a3530"/>
+  <circle cx="512" cy="694" r="96" fill="#1a1714"/>
+  <circle cx="512" cy="694" r="74" fill="#2bb8c9"/>
+  <circle cx="512" cy="694" r="34" fill="#0d3d46"/>
+  <circle cx="536" cy="670" r="16" fill="#d9fbff"/>
+
+  <ellipse cx="318" cy="760" rx="54" ry="42" fill="#e8922c"/>
+  <ellipse cx="706" cy="760" rx="54" ry="42" fill="#e8922c"/>
+  <path d="M286 748 C300 736 322 736 334 750" fill="none" stroke="#1a140e" stroke-width="8" stroke-linecap="round"/>
+  <path d="M674 748 C688 736 710 736 722 750" fill="none" stroke="#1a140e" stroke-width="8" stroke-linecap="round"/>
+</svg>

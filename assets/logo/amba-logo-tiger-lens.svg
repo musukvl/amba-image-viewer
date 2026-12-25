@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Amba mark: tiger head with a camera lens for an eye">
+  <rect width="1024" height="1024" rx="220" fill="#111111"/>
+
+  <path d="M268 360 L208 188 L404 278 Z" fill="#e8922c"/>
+  <path d="M756 360 L816 188 L620 278 Z" fill="#e8922c"/>
+  <path d="M286 338 L246 230 L384 284 Z" fill="#f3c48a"/>
+  <path d="M738 338 L778 230 L640 284 Z" fill="#f3c48a"/>
+  <ellipse cx="512" cy="520" rx="312" ry="292" fill="#e8922c"/>
+
+  <path d="M512 248 L548 360 L512 332 L476 360 Z" fill="#1a140e"/>
+  <path d="M292 390 L360 430 L300 470 Z" fill="#1a140e"/>
+  <path d="M732 390 L664 430 L724 470 Z" fill="#1a140e"/>
+  <path d="M250 530 L318 552 L262 600 Z" fill="#1a140e"/>
+  <path d="M774 530 L706 552 L762 600 Z" fill="#1a140e"/>
+  <path d="M360 300 L392 360 L340 372 Z" fill="#1a140e"/>
+  <path d="M664 300 L632 360 L684 372 Z" fill="#1a140e"/>
+
+  <ellipse cx="400" cy="500" rx="70" ry="78" fill="#f4e2c6"/>
+  <ellipse cx="404" cy="508" rx="34" ry="42" fill="#1a140e"/>
+  <circle cx="418" cy="492" r="12" fill="#ffffff"/>
+
+  <circle cx="636" cy="508" r="92" fill="#2c2c2c"/>
+  <circle cx="636" cy="508" r="70" fill="#1aa3b5"/>
+  <circle cx="636" cy="508" r="36" fill="#0b3c44"/>
+  <circle cx="658" cy="486" r="14" fill="#d7fbff"/>
+
+  <ellipse cx="512" cy="640" rx="128" ry="92" fill="#f4e2c6"/>
+  <ellipse cx="470" cy="628" rx="16" ry="12" fill="#1a140e"/>
+  <ellipse cx="554" cy="628" rx="16" ry="12" fill="#1a140e"/>
+  <path d="M512 612 C528 612 538 626 534 640 L490 640 C486 626 496 612 512 612 Z" fill="#1a140e"/>
+  <path d="M512 652 C512 678 486 694 460 684" fill="none" stroke="#1a140e" stroke-width="12" stroke-linecap="round"/>
+  <path d="M512 652 C512 678 538 694 564 684" fill="none" stroke="#1a140e" stroke-width="12" stroke-linecap="round"/>
+</svg>

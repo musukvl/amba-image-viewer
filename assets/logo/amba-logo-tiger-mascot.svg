@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Amba mascot: tiger cub with a camera around its neck">
+  <rect width="1024" height="1024" rx="220" fill="#f4ead8"/>
+
+  <!-- body -->
+  <ellipse cx="512" cy="760" rx="230" ry="150" fill="#e8922c"/>
+  <ellipse cx="512" cy="790" rx="120" ry="80" fill="#f4e2c6"/>
+
+  <!-- ears -->
+  <path d="M286 292 L236 150 L400 232 Z" fill="#e8922c"/>
+  <path d="M738 292 L788 150 L624 232 Z" fill="#e8922c"/>
+  <path d="M302 272 L270 190 L378 236 Z" fill="#f4c48a"/>
+  <path d="M722 272 L754 190 L646 236 Z" fill="#f4c48a"/>
+
+  <!-- head -->
+  <ellipse cx="512" cy="400" rx="250" ry="230" fill="#e8922c"/>
+
+  <path d="M512 186 C540 220 548 248 538 278 C520 248 504 248 486 278 C476 248 484 220 512 186 Z" fill="#1a140e"/>
+  <path d="M312 300 C350 322 364 358 348 392 C332 358 304 348 280 364 C274 336 286 316 312 300 Z" fill="#1a140e"/>
+  <path d="M712 300 C674 322 660 358 676 392 C692 358 720 348 744 364 C750 336 738 316 712 300 Z" fill="#1a140e"/>
+
+  <ellipse cx="512" cy="470" rx="120" ry="90" fill="#f4e2c6"/>
+  <ellipse cx="470" cy="466" rx="14" ry="11" fill="#1a140e"/>
+  <ellipse cx="554" cy="466" rx="14" ry="11" fill="#1a140e"/>
+  <path d="M512 452 C526 452 534 464 530 476 L494 476 C490 464 498 452 512 452 Z" fill="#1a140e"/>
+  <path d="M512 484 C512 502 494 514 476 506" fill="none" stroke="#1a140e" stroke-width="9" stroke-linecap="round"/>
+  <path d="M512 484 C512 502 530 514 548 506" fill="none" stroke="#1a140e" stroke-width="9" stroke-linecap="round"/>
+
+  <ellipse cx="418" cy="378" rx="34" ry="40" fill="#f4e2c6"/>
+  <ellipse cx="606" cy="378" rx="34" ry="40" fill="#f4e2c6"/>
+  <ellipse cx="422" cy="384" rx="18" ry="24" fill="#1a140e"/>
+  <ellipse cx="610" cy="384" rx="18" ry="24" fill="#1a140e"/>
+  <circle cx="428" cy="376" r="6" fill="#ffffff"/>
+  <circle cx="616" cy="376" r="6" fill="#ffffff"/>
+
+  <!-- strap -->
+  <path d="M392 560 C420 620 604 620 632 560" fill="none" stroke="#2a2723" stroke-width="18" stroke-linecap="round"/>
+
+  <!-- camera -->
+  <rect x="372" y="600" width="280" height="176" rx="28" fill="#2a2723"/>
+  <rect x="456" y="576" width="112" height="36" rx="10" fill="#2a2723"/>
+  <circle cx="512" cy="688" r="62" fill="#1aa3b5"/>
+  <circle cx="512" cy="688" r="28" fill="#0b3c44"/>
+  <circle cx="530" cy="670" r="10" fill="#d7fbff"/>
+  <circle cx="608" cy="628" r="12" fill="#c9a227"/>
+
+  <!-- paws -->
+  <ellipse cx="392" cy="748" rx="42" ry="34" fill="#e8922c"/>
+  <ellipse cx="632" cy="748" rx="42" ry="34" fill="#e8922c"/>
+</svg>

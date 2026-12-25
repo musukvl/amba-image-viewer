@@ -600,6 +600,11 @@ mod tests {
             let dir = temp_dir("non-utf8");
             let name = OsString::from_vec(vec![b'p', 0xff, b'.', b'j', b'p', b'g']);
             let path = dir.join(&name);
+            assert_eq!(decode_ui_path(&ui_path(&path)), path);
+            // APFS rejects invalid UTF-8 filenames before they can be listed.
+            if cfg!(target_os = "macos") {
+                return;
+            }
             File::create(&path).unwrap();
             let entries = list_directory(&dir, false).unwrap();
             let encoded = entries

@@ -210,7 +210,7 @@ fn looks_like_file_extension(ext: &str) -> bool {
     let lower = ext.to_ascii_lowercase();
     matches!(
         lower.as_str(),
-        "jpg" | "jpeg" | "jpe" | "png" | "gif" | "webp" | "xmp" | "tif" | "tiff" | "txt"
+        "jpg" | "jpeg" | "jpe" | "arw" | "png" | "gif" | "webp" | "xmp" | "tif" | "tiff" | "txt"
     )
 }
 
@@ -486,7 +486,7 @@ fn canonical_key(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn independent_sources(sources: &[String]) -> Vec<String> {
+pub fn independent_sources(sources: &[String]) -> Vec<String> {
     let paths: Vec<PathBuf> = sources
         .iter()
         .map(|source| crate::folders::decode_ui_path(source))
@@ -499,8 +499,13 @@ fn independent_sources(sources: &[String]) -> Vec<String> {
         .collect();
     let mut covered_extras = HashSet::new();
     for path in &paths {
+        let source_key = canonical_key(path);
         for extra in unit_for(path).extras {
-            covered_extras.insert(canonical_key(&extra));
+            // A selected preview can itself be an extra of its RAW primary.
+            let key = canonical_key(&extra);
+            if key != source_key {
+                covered_extras.insert(key);
+            }
         }
     }
 
@@ -516,15 +521,7 @@ fn independent_sources(sources: &[String]) -> Vec<String> {
             {
                 return false;
             }
-            if covered_extras.contains(&key)
-                && paths.iter().any(|other| {
-                    !same_path(other, &path)
-                        && unit_for(other)
-                            .extras
-                            .iter()
-                            .any(|extra| canonical_key(extra) == key)
-                })
-            {
+            if covered_extras.contains(&key) {
                 return false;
             }
             let primary = canonical_key(&unit_for(&path).primary);
@@ -737,9 +734,9 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> 
     })
 }
 
-// Resolve the exact list once per preview/confirmation. Never rediscover members
-// while deleting them, since removing the primary can change grouping.
-pub fn trash_plan(paths: &[String]) -> Result<Vec<String>, String> {
+// Expand logical items to physical files for the clipboard and Trash confirmation.
+// Never rediscover members while deleting them, since removing the primary can change grouping.
+pub fn selection_paths(paths: &[String]) -> Result<Vec<String>, String> {
     let mut parents = HashSet::new();
     for raw in paths {
         let path = crate::folders::decode_ui_path(raw);
@@ -765,7 +762,7 @@ pub fn trash_plan(paths: &[String]) -> Result<Vec<String>, String> {
 }
 
 pub fn trash_paths(paths: &[String], confirmed: &[String]) -> Result<FileOpResult, String> {
-    let targets = trash_plan(paths)?;
+    let targets = selection_paths(paths)?;
     if targets != confirmed {
         return Err("The files in this selection changed. Review the Trash list again.".into());
     }
@@ -1068,6 +1065,27 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_round_trip_duplicates_a_photoshot_once_in_place() {
+        let dir = temp_dir("clipboard-shot");
+        let raw = dir.join("shot.ARW");
+        write_pair(&dir, "shot.jpg", "shot.xmp", b"jpeg", b"xmp");
+        fs::write(&raw, b"raw").unwrap();
+        let selected = vec![crate::folders::ui_path(&raw)];
+        let files = selection_paths(&selected).unwrap();
+        assert_eq!(files.len(), 3);
+        let sources = independent_sources(&files);
+        assert_eq!(sources, selected);
+        copy_paths(&sources, &dir, ConflictChoice::KeepBoth).unwrap();
+        for ext in ["ARW", "jpg", "xmp"] {
+            assert_eq!(
+                fs::read(dir.join(format!("shot (1).{ext}"))).unwrap(),
+                fs::read(dir.join(format!("shot.{ext}"))).unwrap()
+            );
+        }
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 6);
+    }
+
+    #[test]
     fn copy_into_same_folder_keeps_original_file() {
         let dir = temp_dir("copy-same-file");
         let source = dir.join("photo.jpg");
@@ -1109,6 +1127,11 @@ mod tests {
         let dest_file = dest.join("photo.jpg");
         fs::write(&source, b"new-jpeg").unwrap();
         fs::write(&dest_file, b"old-jpeg").unwrap();
+        #[cfg(windows)]
+        let _exclusive = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new().read(true).share_mode(0).open(&source).unwrap()
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1188,7 +1211,7 @@ mod tests {
         let dir = temp_dir("trash-sidecar");
         write_pair(&dir, "photo.jpg", "photo.jpg.xmp", b"jpeg-trash", b"xmp-trash");
         let paths = &[dir.join("photo.jpg").to_string_lossy().into_owned()];
-        trash_paths(paths, &trash_plan(paths).unwrap()).unwrap();
+        trash_paths(paths, &selection_paths(paths).unwrap()).unwrap();
         assert!(!dir.join("photo.jpg").exists());
         assert!(!dir.join("photo.jpg.xmp").exists());
     }
@@ -1247,7 +1270,7 @@ mod tests {
 
     #[test]
     fn trash_plan_deduplicates_and_requires_reconfirmation_when_members_change() {
-        let dir = temp_dir("trash-plan");
+        let dir = crate::folders::canonical_directory(&temp_dir("trash-plan")).unwrap();
         let raw = dir.join("a.arw");
         let jpeg = dir.join("a.jpg");
         let rendering = dir.join("a-edit.jpg");
@@ -1258,12 +1281,12 @@ mod tests {
             crate::folders::ui_path(&raw),
             crate::folders::ui_path(&jpeg),
         ];
-        let plan = trash_plan(&paths).unwrap();
+        let plan = selection_paths(&paths).unwrap();
         assert_eq!(plan, paths);
         fs::write(dir.join("a.xmp"), b"xmp").unwrap();
         assert!(trash_paths(&paths, &plan).unwrap_err().contains("changed"));
         assert_eq!(
-            trash_plan(&[crate::folders::ui_path(&raw)]).unwrap(),
+            selection_paths(&[crate::folders::ui_path(&raw)]).unwrap(),
             vec![
                 crate::folders::ui_path(&raw),
                 crate::folders::ui_path(&jpeg),
@@ -1271,10 +1294,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            trash_plan(&[crate::folders::ui_path(&rendering)]).unwrap(),
+            selection_paths(&[crate::folders::ui_path(&rendering)]).unwrap(),
             vec![crate::folders::ui_path(&rendering)]
         );
-        assert_eq!(trash_plan(&paths).unwrap().len(), 3);
+        assert_eq!(selection_paths(&paths).unwrap().len(), 3);
         assert!(raw.exists() && jpeg.exists() && rendering.exists());
     }
 
@@ -1285,7 +1308,7 @@ mod tests {
         fs::write(dir.join("AAAA.jpg"), b"jpeg-bytes").unwrap();
         fs::write(dir.join("AAAA.xmp"), b"<x:xmpmeta></x:xmpmeta>").unwrap();
         let paths = &[dir.join("AAAA.arw").to_string_lossy().into_owned()];
-        trash_paths(paths, &trash_plan(paths).unwrap()).unwrap();
+        trash_paths(paths, &selection_paths(paths).unwrap()).unwrap();
         assert!(!dir.join("AAAA.arw").exists());
         assert!(!dir.join("AAAA.jpg").exists());
         assert!(!dir.join("AAAA.xmp").exists());

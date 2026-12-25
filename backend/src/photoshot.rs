@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn extra_jpegs_are_separate_renderings() {
-        let dir = temp_dir("renderings");
+        let dir = folders::canonical_directory(&temp_dir("renderings")).unwrap();
         touch(&dir, "AAAA.arw");
         touch(&dir, "AAAA.jpg");
         touch(&dir, "AAAA-crop.jpg");

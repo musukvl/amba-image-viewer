@@ -2,6 +2,25 @@
 
 Amba is a cross-platform image-first file manager for macOS, Windows, and Ubuntu. It browses the live filesystem, shows JPEG metadata and maps, and uses XMP sidecars. It does not import photos and does not use a database.
 
+## Install
+
+### macOS
+
+This repository doubles as a Homebrew tap. While it is private, use a GitHub account with read access. Sign in with `gh auth login` and configure Git for HTTPS with `gh auth setup-git` if needed.
+
+```bash
+brew tap musukvl/amba https://github.com/musukvl/amba-image-viewer.git
+HOMEBREW_AMBA_TOKEN="$(gh auth token --hostname github.com)" brew install --cask musukvl/amba/amba
+```
+
+Homebrew picks the Apple Silicon or Intel DMG and verifies its SHA-256 digest. To upgrade, run `brew update` and repeat the second command with `upgrade` in place of `install`.
+
+### Windows
+
+Download and run `Amba-<version>-win-x64.exe` from the [latest release](https://github.com/musukvl/amba-image-viewer/releases/latest). This is a per-user NSIS installer. Pass `/S` for a silent install.
+
+The workflow does not configure Apple notarization or Windows publisher signing. You may see a platform security warning on first launch or install.
+
 ## Data flow
 
 | Layer | Responsibility | Entry points |
@@ -114,3 +133,11 @@ node scripts/perf-backend.mjs /home/musuk/Pictures/2026-12-13-lennusadam
 ```
 
 The frontend talks to the Rust backend through Electron IPC. There is no import step and no photo database.
+
+## Releases
+
+Run [Release](.github/workflows/release.yml) manually on a branch for a trial build. The workflow uploads the packages as Actions artifacts. It mounts both Mac DMGs to check the app and backend architectures and runs the Windows installer silently to verify the installed files.
+
+To publish, update the version in `package.json`, `package-lock.json`, `backend/Cargo.toml` and `backend/Cargo.lock`. Push the release commit to GitHub's default branch, then push a matching `vX.Y.Z` tag to GitHub. The workflow publishes both DMGs, the Windows x64 installer, the Linux AppImage and the Debian package.
+
+The Homebrew job reads the latest stable GitHub release, generates [Casks/amba.rb](Casks/amba.rb) from the DMG asset IDs and digests, and fetches both architectures through Homebrew. It then commits the cask to the default branch using the workflow's `GITHUB_TOKEN`. Allow Actions to write to that branch and pull the bot commit before the next release. If the tap update fails, rerun the failed job.
