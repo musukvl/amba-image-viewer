@@ -597,7 +597,7 @@ mod tests {
         {
             use std::ffi::OsString;
             use std::os::unix::ffi::OsStringExt;
-            let dir = temp_dir("non-utf8");
+            let dir = canonical_directory(&temp_dir("non-utf8")).unwrap();
             let name = OsString::from_vec(vec![b'p', 0xff, b'.', b'j', b'p', b'g']);
             let path = dir.join(&name);
             assert_eq!(decode_ui_path(&ui_path(&path)), path);

@@ -795,7 +795,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("amba-ops-{name}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        dir
+        crate::folders::canonical_directory(&dir).unwrap()
     }
 
     #[test]
@@ -1270,7 +1270,7 @@ mod tests {
 
     #[test]
     fn trash_plan_deduplicates_and_requires_reconfirmation_when_members_change() {
-        let dir = crate::folders::canonical_directory(&temp_dir("trash-plan")).unwrap();
+        let dir = temp_dir("trash-plan");
         let raw = dir.join("a.arw");
         let jpeg = dir.join("a.jpg");
         let rendering = dir.join("a-edit.jpg");
