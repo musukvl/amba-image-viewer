@@ -32,6 +32,8 @@ On Windows, right-click a folder, drive or the background of an open folder and 
 
 Opening a file shows its parent folder in the address bar and selects the file in the tree. The corresponding photo stays selected in the grid, including when you choose a member of a RAW/JPEG pair. Double-click to enter the viewer.
 
+Right-click a single file, shot, thumbnail or the displayed image and choose **Open with…** to pick another app. The menu shows which file will open. A camera row targets the original RAW when available. A thumbnail or the viewer targets the displayed JPEG, or the original RAW for an embedded preview. To open a specific member, right-click its file row. This works with local files and accessible SMB shares. Copy files from a portable device to disk first. The Ubuntu chooser uses the system Python 3, `python3-gi` and `gir1.2-gtk-3.0`.
+
 The command line accepts one folder or file, including relative paths and local `file://` URLs. With no path, Amba restores the last folder. Use `--version` to print the app version and exit.
 
 After installing the Debian package, run
@@ -70,6 +72,8 @@ Extensions are case-insensitive. With neither JPEG present, Amba uses the previe
 
 If an older `DSC06315.ARW.xmp` exists, Amba reads it until you save a position. Saving migrates it to `DSC06315.xmp`. If both files exist, Amba uses `DSC06315.xmp`, removes an identical duplicate, and keeps any differing legacy file as a `.bak` backup. Browsing alone leaves the files untouched.
 
+Use **F2** or right-click a tree row to rename it. **Rename folder** updates the open path, including when you rename a parent folder. In **Shots** view, **Rename photoshot** on the camera row changes the shared name of all files in that group. Enter just the new name, such as `Sunset`. Each member retains its suffix, including `.ARW.jpg`. **Rename file** on an individual file row changes only that file.
+
 ## Data flow
 
 | Layer | Responsibility | Entry points |
@@ -82,7 +86,7 @@ If an older `DSC06315.ARW.xmp` exists, Amba reads it until you save a position. 
 2. The reducer accepts the latest response together with its selection and filter. A refresh resolves selected paths against the new snapshot. Watch acknowledgments never change selection.
 3. Selecting a paired XMP row keeps focus on that row and selects the corresponding photoshot. Single-click inspects the shot. Double-click or Enter opens its preview. A separate rendering has its own card.
 4. The inspector follows all member revisions. The viewer, thumbnails and histogram follow the displayed image. For a RAW shot, the map and inspector look for a complete coordinate pair in the sidecar, processed JPEG, camera JPEG and RAW, in that order.
-5. Before a move to Trash, Rust expands the selection to physical paths. The dialog shows those paths and Rust checks the list again on confirmation. A changed list requires another review.
+5. **Delete permanently** removes the listed items directly on both local and SMB paths. It bypasses the system Trash and Recycle Bin. Review all photoshot members in the confirmation dialog. Deleting a folder includes its contents. Rust rechecks the list and item types before deletion and requires another review if they change.
 
 Electron reads and writes the last folder and pane widths in `com.amba.imageviewer/ui-state.json` under the platform app data directory. Set `AMBA_CONFIG_DIR` to override the directory containing the file. Rust checks whether the saved folder is available and supplies the home folder as a fallback.
 

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { AMBA_DRAG_TYPE } from "../format";
+import { FileName } from "./FileName";
 import type { FolderEntry, ThumbnailResult } from "../types";
 
 type FolderGridProps = {
   entries: FolderEntry[];
+  previewName: (entry: FolderEntry) => string;
   onVisible?: (entries: FolderEntry[]) => void;
   selectedPaths: Set<string>;
   previewKeys: Map<string, string>;
@@ -14,12 +16,12 @@ type FolderGridProps = {
   onDragStartItem?: (path: string, event: DragEvent<HTMLElement>) => void;
 };
 
-const MIN_CARD_WIDTH = 112;
+const MIN_CARD_WIDTH = 124;
 const GRID_GAP = 10;
 const CARD_HEIGHT = 124;
 const OVERSCAN_ROWS = 2;
 
-function thumbnailBody(entry: FolderEntry, thumb: ThumbnailResult | undefined) {
+function thumbnailBody(name: string, thumb: ThumbnailResult | undefined) {
   if (thumb?.error) {
     return (
       <span className="thumb-placeholder thumb-error" title={thumb.error}>
@@ -28,7 +30,7 @@ function thumbnailBody(entry: FolderEntry, thumb: ThumbnailResult | undefined) {
     );
   }
   if (thumb?.url) {
-    return <img src={thumb.url} alt={entry.name} />;
+    return <img src={thumb.url} alt={name} />;
   }
   if (!thumb) {
     return <span className="thumb-placeholder">Loading…</span>;
@@ -38,6 +40,7 @@ function thumbnailBody(entry: FolderEntry, thumb: ThumbnailResult | undefined) {
 
 export function FolderGrid({
   entries,
+  previewName,
   onVisible,
   selectedPaths,
   thumbnails,
@@ -134,6 +137,7 @@ export function FolderGrid({
           const cached = thumbnails[entry.path];
           const thumb = cached?.revision === previewKeys.get(entry.path) ? cached : undefined;
           const selected = selectedPaths.has(entry.path);
+          const name = previewName(entry);
           return (
             <button
               key={entry.path}
@@ -165,8 +169,8 @@ export function FolderGrid({
                 onContextMenuItem?.(entry, event);
               }}
             >
-              <div className="thumb-frame">{thumbnailBody(entry, thumb)}</div>
-              <span className="thumb-name">{entry.name}</span>
+              <div className="thumb-frame">{thumbnailBody(name, thumb)}</div>
+              <FileName className="thumb-name" name={name} />
             </button>
           );
         })}

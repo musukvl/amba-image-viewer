@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   centerMode,
   fileTreeRoots,
+  groupTreeEntries,
   indexFolder,
   inspectorTarget,
   initialSession,
   metadataRevision,
+  openWithTarget,
+  previewFile,
   previewRevision,
   resolveRow,
   sessionReducer,
@@ -92,11 +95,59 @@ describe("folder session", () => {
       members: [raw.path, processed.path, camera.path, xmp.path],
     };
     const index = indexFolder({ ...data, shots: [camera, shot] });
+    expect(previewFile(shot, index)).toBe(processed);
+    expect(previewFile(camera, index)).toBe(camera);
+    expect(openWithTarget(shot, undefined, index)).toBe(processed);
+    expect(openWithTarget(camera, undefined, index)).toBe(camera);
+    expect(openWithTarget(shot, shot.path, index)).toBe(raw);
+    expect(openWithTarget(shot, processed.path, index)).toBe(processed);
+    expect(openWithTarget(shot, xmp.path, index)).toBe(xmp);
     expect(resolveRow(camera, index).path).toBe(camera.path);
     expect(resolveRow(processed, index).path).toBe(raw.path);
     expect(inspectorTarget(shot, processed.path, index)).toBe(processed);
     expect(inspectorTarget(shot, xmp.path, index)).toBe(shot);
     expect(inspectorTarget(shot, raw.path, index)).toBe(shot);
+  });
+  it("only offers Open with for one accessible filesystem file", () => {
+    const data = fixture("device://phone/DCIM");
+    const device = indexFolder(data);
+    expect(openWithTarget(data.shots[0], undefined, device)).toBeNull();
+    expect(openWithTarget(null, undefined, index)).toBeNull();
+    expect(openWithTarget({ ...card, isDir: true }, undefined, index)).toBeNull();
+    expect(openWithTarget(card, "/photos/missing.jpg", index)).toBeNull();
+    const smb = fixture("smb://nas/photo/New%20York");
+    expect(openWithTarget(smb.shots[0], undefined, indexFolder(smb))?.path)
+      .toBe("smb://nas/photo/New%20York/A.jpg");
+  });
+  it("groups real files once in shot order and skips collapsed children in ranges", () => {
+    const data = fixture();
+    const [raw, camera, xmp, other] = data.entries;
+    const processed = { ...camera, name: "A.arw.jpg", path: "/photos/A.arw.jpg" };
+    const directory = { ...other, path: "/photos/A", name: "A", isDir: true, isJpeg: false };
+    const members = [raw, processed, camera, xmp];
+    const shot = {
+      ...data.shots[0], name: "A", isArw: true, displayPath: processed.path,
+      members: members.map((entry) => entry.path),
+    };
+    const entries = [...data.entries, directory, processed];
+    const shots = [camera, shot, other];
+    const groups = groupTreeEntries(entries, shots);
+    expect(groups).toEqual([other, directory, {
+      path: raw.path, isDir: false, name: "A", shotFiles: members,
+    }]);
+    expect(visibleTreeRows(groups, {}).map((row) => row.path)).toEqual([other.path, directory.path]);
+    const expanded = visibleTreeRows(groups, {}, new Set([raw.path]));
+    expect(expanded.map((row) => row.path)).toEqual([other.path, directory.path, ...shot.members]);
+    const index = indexFolder({ ...data, entries, shots });
+    expect(treeRange(expanded, raw.path, xmp.path, index)?.map((item) => item.path))
+      .toEqual([raw.path, camera.path]);
+  });
+  it("keeps single files flat and never invents missing companions", () => {
+    const data = fixture();
+    const [raw, , , other] = data.entries;
+    expect(groupTreeEntries([raw, other], data.shots)).toEqual([raw, other]);
+    expect(previewFile(data.shots[0], indexFolder({ ...data, entries: [raw] })))
+      .toBe(raw);
   });
   it("tracks physical focus separately from the active photoshot", () => {
     expect(selected.focus).toBe(sidecar.path);

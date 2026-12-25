@@ -106,7 +106,13 @@ fn encode_jpeg(image: image::DynamicImage) -> Result<Vec<u8>, String> {
 const JPEG_HEADER_LIMIT: usize = 1024 * 1024;
 
 pub(crate) fn read_jpeg_header_bytes(path: &Path) -> Result<Vec<u8>, String> {
-    let mut file = fs::File::open(path).map_err(|err| io_error_message(err, path))?;
+    crate::photo_io::read_with(path, |file| {
+        // Avoid a separate SMB request for each marker and length field.
+        read_jpeg_header(std::io::BufReader::with_capacity(64 * 1024, file))
+    }).map_err(|err| io_error_message(err, path))
+}
+
+fn read_jpeg_header(mut file: impl Read) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut start = [0u8; 2];
     if file.read_exact(&mut start).is_err() {
@@ -634,7 +640,7 @@ fn load_jpeg_thumbnail(request_path: &Path, path: &Path) -> Result<ThumbnailResu
             "generated",
         ));
     }
-    let bytes = fs::read(path).map_err(|err| io_error_message(err, path))?;
+    let bytes = crate::photo_io::bytes(path).map_err(|err| io_error_message(err, path))?;
     if let Some(os_path) = store_linux_os_thumbnail(path, &bytes) {
         return Ok(thumbnail_file_result(request_path, &os_path, "image/png", "os"));
     }

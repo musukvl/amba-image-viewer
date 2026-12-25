@@ -33,6 +33,12 @@ export type SelectionItem = {
   isJpeg: boolean;
 };
 
+export type RenameTarget = {
+  path: string;
+  name: string;
+  kind: "file" | "folder" | "shot";
+};
+
 export type FileMetadata = {
   name: string;
   path: string;

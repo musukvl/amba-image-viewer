@@ -87,4 +87,29 @@ export function parentPath(path: string): string {
   return normalized.slice(0, index);
 }
 
+export function isFolderAncestor(folder: string, current: string): boolean {
+  while (current) {
+    if (folder === current) return true;
+    const parent = parentPath(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return false;
+}
+
+export function rebasePath(path: string, from: string, to: string): string {
+  if (path === from) return to;
+  const bytes = decodeUiBytes(path);
+  if (bytes) {
+    const prefix = decodeUiBytes(from) ?? new TextEncoder().encode(from);
+    if (bytes[prefix.length] !== 0x2f || !prefix.every((b, i) => bytes[i] === b)) return path;
+    const dest = decodeUiBytes(to) ?? new TextEncoder().encode(to);
+    return uiPathFromBytes(new Uint8Array([...dest, ...bytes.slice(prefix.length)]));
+  }
+  if (path.startsWith(from + "/") || path.startsWith(from + "\\")) {
+    return to + path.slice(from.length);
+  }
+  return path;
+}
+
 export const AMBA_DRAG_TYPE = "application/x-amba-paths";

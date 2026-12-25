@@ -1,4 +1,4 @@
-type FileShortcut = "copy" | "cut" | "paste" | "trash";
+type FileShortcut = "copy" | "cut" | "paste" | "delete";
 
 export function fileShortcut(
   event: Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "altKey">,
@@ -11,7 +11,7 @@ export function fileShortcut(
     event.code === "Delete" ||
     (macDelete && event.key === "Backspace")
   ) {
-    return "trash";
+    return "delete";
   }
   if (!event.ctrlKey && !event.metaKey) return null;
 

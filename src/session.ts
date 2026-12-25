@@ -6,7 +6,7 @@ import {
   selectionFromItems,
   type SelectionState,
 } from "./selection";
-import type { FolderEntry, SelectionItem, StorageLocation, TreeLocation } from "./types";
+import type { FolderEntry, RenameTarget, SelectionItem, StorageLocation, TreeLocation } from "./types";
 
 export function toSelection({ path, name, isDir, isJpeg }: SelectionItem): SelectionItem {
   return { path, name, isDir, isJpeg };
@@ -26,6 +26,61 @@ export function indexFolder(folder: OpenFolderResult) {
 }
 
 export type FolderIndex = ReturnType<typeof indexFolder>;
+
+export function previewFile(card: FolderEntry, index: FolderIndex) {
+  return (card.displayPath && index.files.get(card.displayPath)) || index.files.get(card.path) || card;
+}
+
+// A tree row identifies the original file. Grid and viewer actions follow the preview.
+export function openWithTarget(
+  primary: SelectionItem | null, treePath: string | undefined, index: FolderIndex,
+) {
+  if (!primary || primary.isDir) return null;
+  const card = index.cards.get(primary.path);
+  const path = treePath ?? card?.displayPath ?? primary.path;
+  const file = index.files.get(path);
+  return file && !file.isDir && !path.startsWith("device://") ? file : null;
+}
+
+export type TreeEntry = FolderEntry | {
+  path: string;
+  name: string;
+  isDir: false;
+  shotFiles: FolderEntry[];
+};
+
+function shotName(shot: FolderEntry) {
+  return shot.isArw ? shot.name : shot.name.replace(/\.jpe?g$/i, "");
+}
+
+export function renameSelection(item: SelectionItem, index: FolderIndex): RenameTarget {
+  const card = index.cards.get(item.path);
+  if (card?.isPhotoshot && (card.isArw || (card.members?.length ?? 0) > 1)) {
+    return { kind: "shot", name: shotName(card), path: card.path };
+  }
+  return { kind: item.isDir ? "folder" : "file", name: item.name, path: item.path };
+}
+
+// Keep groups out of the selection model. Only their physical children can be acted on.
+export function groupTreeEntries(entries: FolderEntry[], shots: FolderEntry[]): TreeEntry[] {
+  const remaining = new Map(entries.map((entry) => [entry.path, entry]));
+  const groups: TreeEntry[] = [];
+  for (const shot of shots) {
+    if (!shot.isPhotoshot || !shot.members || shot.members.length < 2) continue;
+    const shotFiles = shot.members
+      .map((path) => remaining.get(path))
+      .filter((entry): entry is FolderEntry => !!entry && !entry.isDir);
+    if (shotFiles.length < 2) continue;
+    for (const file of shotFiles) remaining.delete(file.path);
+    groups.push({
+      path: shot.path,
+      name: shotName(shot),
+      isDir: false,
+      shotFiles,
+    });
+  }
+  return groups.length ? [...remaining.values(), ...groups] : entries;
+}
 
 export function resolveRow(row: SelectionItem, index: FolderIndex) {
   return toSelection(index.cards.get(row.path) ?? index.files.get(row.path) ?? row);
@@ -66,12 +121,17 @@ export function fileTreeRoots(
 }
 
 export function visibleTreeRows(
-  roots: FolderEntry[],
-  nodes: Record<string, { expanded: boolean; children: FolderEntry[] | null }>,
+  roots: TreeEntry[],
+  nodes: Record<string, { expanded: boolean; children: TreeEntry[] | null }>,
+  expandedShots: ReadonlySet<string> = new Set(),
 ): SelectionItem[] {
   const rows: SelectionItem[] = [];
-  const walk = (entries: FolderEntry[]) => {
+  const walk = (entries: TreeEntry[]) => {
     for (const entry of entries) {
+      if ("shotFiles" in entry) {
+        if (expandedShots.has(entry.path)) walk(entry.shotFiles);
+        continue;
+      }
       rows.push(toSelection(entry));
       const node = nodes[entry.path];
       if (entry.isDir && node?.expanded && node.children) walk(node.children);
@@ -97,7 +157,7 @@ export function treeRange(
 }
 
 export function previewRevision(card: FolderEntry, index: FolderIndex) {
-  const source = index.files.get(card.displayPath ?? card.path) ?? card;
+  const source = previewFile(card, index);
   return JSON.stringify([source.path, source.modifiedMs, source.size]);
 }
 

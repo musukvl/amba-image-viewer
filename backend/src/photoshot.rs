@@ -411,7 +411,7 @@ pub fn render_arw_preview(path: &Path) -> Result<PathBuf, String> {
     if cache_path.is_file() {
         return Ok(cache_path);
     }
-    let bytes = fs::read(path).map_err(|err| folders::io_error_message(err, path))?;
+    let bytes = crate::photo_io::bytes(path).map_err(|err| folders::io_error_message(err, path))?;
     let jpeg = largest_embedded_jpeg(&bytes).ok_or_else(|| "ARW cannot be rendered".to_string())?;
     image::load_from_memory(&jpeg).map_err(|err| format!("ARW cannot be rendered: {err}"))?;
     fs::create_dir_all(&cache_dir).map_err(|err| folders::io_error_message(err, &cache_dir))?;

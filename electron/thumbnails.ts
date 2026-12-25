@@ -22,8 +22,10 @@ type BackendThumbnail = {
   error: string | null;
 };
 
-function electronThumbnailsAvailable(): boolean {
-  return typeof nativeImage.createThumbnailFromPath === "function";
+export function electronThumbnailsAvailable(): boolean {
+  // Windows shell extensions control their own file handles. Use the same
+  // short-lived Rust reader as the viewer for embedded and generated previews.
+  return process.platform !== "win32" && typeof nativeImage.createThumbnailFromPath === "function";
 }
 
 function electronThumbCachePath(filePath: string): string {
@@ -84,7 +86,7 @@ export async function loadThumbnail(
   backend: BackendProcess,
   filePath: string,
 ): Promise<ThumbnailResult> {
-  if (filePath.startsWith("device://")) {
+  if (!electronThumbnailsAvailable() || filePath.startsWith("device://")) {
     return toRendererThumbnail(
       (await backend.invoke("load_thumbnail", { path: filePath })) as BackendThumbnail,
     );

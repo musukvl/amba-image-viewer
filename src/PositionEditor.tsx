@@ -119,7 +119,7 @@ export function PositionEditor() {
         longitude: picked.longitude,
       });
     } catch (err: unknown) {
-      setStatus(errorMessage(err));
+      setStatus(errorMessage(err).replace(/^Error invoking remote method 'amba:invoke': (?:Error: )?/, ""));
       setSaving(false);
     }
   }
@@ -160,7 +160,9 @@ export function PositionEditor() {
           <p className="placeholder">Loading nearby photo positions…</p>
         )}
       </div>
-      <p className="position-editor-status">{status}</p>
+      <p className="position-editor-status" role="status">
+        {saving ? "Saving photo positions…" : status}
+      </p>
     </div>
   );
 }

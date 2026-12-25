@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{BufReader, Cursor, Read},
+    io::{BufReader, Cursor},
     path::Path,
 };
 
@@ -379,7 +379,7 @@ fn extract_xmp_packet(bytes: &[u8]) -> Option<String> {
 
 fn read_xmp_for_jpeg(path: &Path) -> (Option<std::path::PathBuf>, Option<String>, Option<String>) {
     if let Some(sidecar) = find_sidecar(path) {
-        match fs::read_to_string(&sidecar) {
+        match crate::photo_io::text(&sidecar) {
             Ok(contents) => {
                 if !contents.contains('<') {
                     return (
@@ -571,10 +571,7 @@ fn apply_exif_path(result: &mut FileMetadata, path: &Path, fill_missing: bool) {
             }
         }
     }
-    let Ok(file) = fs::File::open(path) else {
-        return;
-    };
-    let Ok(exif) = Reader::new().read_from_container(&mut BufReader::new(file)) else {
+    let Some(exif) = read_full_exif(path) else {
         return;
     };
     apply_exif_fields(result, &exif, fill_missing);
@@ -769,7 +766,7 @@ fn fill_image_metadata(result: &mut FileMetadata, path: &Path) -> Result<(), Str
 }
 
 fn read_sidecar_file(path: &Path) -> (Option<std::path::PathBuf>, Option<String>, Option<String>) {
-    match fs::read_to_string(path) {
+    match crate::photo_io::text(path) {
         Ok(contents) => {
             if !contents.contains('<') {
                 return (
@@ -804,9 +801,7 @@ fn shot_metadata(mut result: FileMetadata, shot: &crate::photoshot::Photoshot) -
         let (path, xml, error) = read_sidecar_file(&sidecar.path);
         apply_xmp(&mut result, path, xml, error);
     } else if let Some(arw) = shot.arw.as_ref() {
-        if let Ok(mut file) = fs::File::open(&arw.path) {
-            let mut bytes = Vec::new();
-            let _ = file.by_ref().take(1024 * 1024).read_to_end(&mut bytes);
+        if let Some(bytes) = read_prefix(&arw.path, 1024 * 1024) {
             apply_xmp(&mut result, None, extract_xmp_packet(&bytes), None);
         }
     } else {
@@ -870,11 +865,16 @@ fn gps_from_exif(exif: &exif::Exif) -> Option<(f64, f64)> {
 }
 
 fn read_prefix(path: &Path, limit: usize) -> Option<Vec<u8>> {
-    let mut file = fs::File::open(path).ok()?;
-    let mut bytes = vec![0; limit];
-    let read = file.read(&mut bytes).ok()?;
-    bytes.truncate(read);
-    Some(bytes)
+    crate::photo_io::prefix(path, limit).ok()
+}
+
+fn read_full_exif(path: &Path) -> Option<exif::Exif> {
+    let bytes = crate::photo_io::bytes(path).ok()?;
+    if crate::photoshot::is_arw_path(path) {
+        Reader::new().read_raw(bytes).ok()
+    } else {
+        Reader::new().read_from_container(&mut Cursor::new(bytes)).ok()
+    }
 }
 
 fn embedded_position(bytes: &[u8]) -> Option<(f64, f64)> {
@@ -914,15 +914,12 @@ fn read_image_gps(path: &Path) -> Option<(f64, f64)> {
             Err(_) => return None,
         }
     }
-    let file = fs::File::open(path).ok()?;
-    let exif = Reader::new()
-        .read_from_container(&mut BufReader::new(file))
-        .ok()?;
+    let exif = read_full_exif(path)?;
     gps_from_exif(&exif)
 }
 
 pub(crate) fn read_sidecar_gps(path: &Path) -> Option<(f64, f64)> {
-    let xml = fs::read_to_string(path).ok()?;
+    let xml = crate::photo_io::text(path).ok()?;
     let latitude = xmp_gps_coord(&xml, "GPSLatitude", "GPSLatitudeRef")?;
     let longitude = xmp_gps_coord(&xml, "GPSLongitude", "GPSLongitudeRef")?;
     Some((latitude, longitude))

@@ -53,7 +53,7 @@ export function nextSelection(options: {
   return { selected: [item], lastClickedPath: item.path };
 }
 
-export function trashSelectionPaths(
+export function deleteSelectionPaths(
   selected: SelectionItem[],
   currentFolder: string,
 ): string[] {

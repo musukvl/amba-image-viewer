@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  trashSelectionPaths,
+  deleteSelectionPaths,
   emptySelection,
   isFolderView,
   nextSelection,
@@ -20,30 +20,30 @@ const jpeg = (name: string): SelectionItem => ({
 });
 
 describe("destructive UI selection", () => {
-  it("right-click trash uses the clicked JPEG, not the open folder", () => {
+  it("right-click delete uses the clicked JPEG, not the open folder", () => {
     const clicked = jpeg("a.jpg");
     const selected = selectionAfterContextMenu({
       item: clicked,
       current: selectionFromItems([jpeg("b.jpg")]),
       stayInFolder: true,
     });
-    expect(trashSelectionPaths(selectedItems(selected), folder)).toEqual([clicked.path]);
+    expect(deleteSelectionPaths(selectedItems(selected), folder)).toEqual([clicked.path]);
   });
 
   it("protects the open folder and its ancestors in mixed tree selections", () => {
     const parent = { path: folder, name: "photos", isDir: true, isJpeg: false };
-    expect(trashSelectionPaths([parent, jpeg("a.jpg")], folder + "/trip")).toEqual([
+    expect(deleteSelectionPaths([parent, jpeg("a.jpg")], folder + "/trip")).toEqual([
       "/photos/a.jpg",
     ]);
   });
 
   it("Delete with nothing selected sends no paths", () => {
-    expect(trashSelectionPaths([], folder)).toEqual([]);
+    expect(deleteSelectionPaths([], folder)).toEqual([]);
   });
 
   it("Delete never includes the open folder", () => {
     expect(
-      trashSelectionPaths(
+      deleteSelectionPaths(
         [{ path: folder, name: "photos", isDir: true, isJpeg: false }],
         folder,
       ),

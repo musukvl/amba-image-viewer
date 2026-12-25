@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   DEFAULT_PANE_SIZES,
+  type DeleteTarget,
   PaneSizes,
   copyPaths,
   createFolder,
@@ -21,37 +22,44 @@ import {
   loadAppInfo,
   loadStartupState,
   movePaths,
+  openFolder,
   openPositionEditor,
+  openWith,
   readClipboardFiles,
   renamePath,
   saveShellState,
-  previewTrash,
+  previewDelete,
   type PositionSaved,
-  trashPaths,
+  deletePaths,
+  watchFolder,
   writeClipboardFiles,
 } from "./backend";
 import { readLastPhotoPosition, writeLastPhotoPosition } from "./lastPosition";
 import { AddressBar } from "./components/AddressBar";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { ContextMenu } from "./components/ContextMenu";
-import { centerMode, fileTreeRoots, previewRevision, resolveRow, toSelection, treeRange } from "./session";
+import {
+  centerMode, fileTreeRoots, openWithTarget, previewFile, previewRevision, renameSelection,
+  resolveRow, toSelection, treeRange,
+} from "./session";
 import { useFolderSession } from "./useFolderSession";
 import { useThumbnails } from "./useThumbnails";
 import { usePhotoResources } from "./usePhotoResources";
 import { FileTree } from "./components/FileTree";
+import { FileName } from "./components/FileName";
 import { FolderGrid } from "./components/FolderGrid";
 import { JpegViewer } from "./components/JpegViewer";
 import { MapPanel } from "./components/MapPanel";
 import { MetadataPanel } from "./components/MetadataPanel";
 import { RenameDialog } from "./components/RenameDialog";
 import { StatusBar } from "./components/StatusBar";
-import { TrashDialog } from "./components/TrashDialog";
-import { AMBA_DRAG_TYPE, parentPath } from "./format";
+import { DeleteDialog } from "./components/DeleteDialog";
+import { AMBA_DRAG_TYPE, isFolderAncestor, parentPath, rebasePath } from "./format";
 import { fileShortcut } from "./shortcuts";
 import {
   actionableSelection as actionableSelectionItems,
   selectedItems,
-  trashSelectionPaths,
+  deleteSelectionPaths,
   selectionAfterClick,
   selectionAfterContextMenu,
   selectionFromItems,
@@ -65,7 +73,7 @@ import {
   transferSummary,
   transferWasSkipped,
 } from "./transfer";
-import type { ConflictChoice, FolderEntry, GeoPoint, SelectionItem, StorageLocation } from "./types";
+import type { ConflictChoice, FolderEntry, GeoPoint, RenameTarget, SelectionItem, StorageLocation } from "./types";
 import "./App.css";
 
 const MIN_PANE_WIDTH = 140;
@@ -123,14 +131,14 @@ function App() {
   });
   const clipboard = useRef<ClipboardState>(null);
   const clipboardWrite = useRef(Promise.resolve());
-  const [renameValue, setRenameValue] = useState<string | null>(null);
-  const [renameTarget, setRenameTarget] = useState<SelectionItem | null>(null);
+  const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
+  const [folderMove, setFolderMove] = useState<[string, string] | null>(null);
   const [conflictName, setConflictName] = useState<string | null>(null);
   const [applyConflictToRest, setApplyConflictToRest] = useState(false);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const [trashTargets, setTrashTargets] = useState<{
+  const [menu, setMenu] = useState<{ x: number; y: number; rename?: RenameTarget } | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<{
     paths: string[];
-    confirmed: string[];
+    confirmed: DeleteTarget[];
   } | null>(null);
   const lastPhotoPosition = useRef(readLastPhotoPosition());
   const paneSizesRef = useRef(paneSizes);
@@ -197,6 +205,8 @@ function App() {
   const primary = selected.length === 1 ? selected[0] : null;
   const folderView = centerMode(selection) === "grid";
   const jpegEntries = shots;
+  const activeCard = primary && index.cards.get(primary.path);
+  const preview = activeCard ? previewFile(activeCard, index) : null;
   const geoPoints = useMemo(
     () =>
       points.folder === currentFolder
@@ -399,8 +409,8 @@ function App() {
 
   const loadChildren = useCallback(
     (path: string) =>
-      path === currentFolder ? Promise.resolve(entries) : listDir(path, showHidden),
-    [currentFolder, entries, showHidden],
+      path === currentFolder ? Promise.resolve(session.folder) : openFolder(path, showHidden),
+    [currentFolder, session.folder, showHidden],
   );
 
   function applySelection(
@@ -621,33 +631,33 @@ function App() {
     );
   }
 
-  const trashRequest = useRef(0);
+  const deleteRequest = useRef(0);
   const selectionKey = JSON.stringify(selected.map((item) => item.path));
   useEffect(() => {
-    trashRequest.current++;
-    setTrashTargets(null);
+    deleteRequest.current++;
+    setDeleteTargets(null);
   }, [currentFolder, selectionKey]);
 
-  async function runTrash() {
-    const id = ++trashRequest.current;
-    const paths = trashSelectionPaths(actionableSelection(), currentFolder);
+  async function runDelete() {
+    const id = ++deleteRequest.current;
+    const paths = deleteSelectionPaths(actionableSelection(), currentFolder);
     if (!paths.length) return;
     try {
-      const confirmed = await previewTrash(paths);
-      if (id !== trashRequest.current) return;
-      if (confirmed.length && !confirmed.includes(currentFolder))
-        setTrashTargets({ paths, confirmed });
+      const confirmed = await previewDelete(paths);
+      if (id !== deleteRequest.current) return;
+      if (confirmed.length && !confirmed.some((target) => target.path === currentFolder))
+        setDeleteTargets({ paths, confirmed });
     } catch (err) {
-      if (id === trashRequest.current) notify(errorMessage(err), true);
+      if (id === deleteRequest.current) notify(errorMessage(err), true);
     }
   }
 
-  async function confirmTrash() {
-    if (!trashTargets) return;
-    const { paths, confirmed } = trashTargets;
-    setTrashTargets(null);
+  async function confirmDelete() {
+    if (!deleteTargets) return;
+    const { paths, confirmed } = deleteTargets;
+    setDeleteTargets(null);
     try {
-      const result = await trashPaths(paths, confirmed);
+      const result = await deletePaths(paths, confirmed);
       notify(result.partialFailure ?? result.message, Boolean(result.partialFailure));
       await refreshFolder(currentFolder, false);
     } catch (err) {
@@ -656,41 +666,59 @@ function App() {
     }
   }
 
-  async function beginRename(item: SelectionItem | null = primary) {
-    if (!item || !actionableSelection([item]).length) {
-      return;
-    }
-    setRenameTarget(item);
-    setRenameValue(index.files.get(item.path)?.name ?? item.name);
+  function defaultRename(): RenameTarget | null {
+    if (primary) return renameSelection(primary, index);
+    if (selected.length || !currentFolder) return null;
+    const name = fileName(currentFolder);
+    return {
+      kind: "folder", path: currentFolder,
+      name: currentFolder.startsWith("smb://") ? decodeURIComponent(name) : name,
+    };
   }
 
-  async function commitRename() {
-    if (!renameTarget || renameValue == null) {
-      return;
-    }
+  const menuRename = menu ? menu.rename ?? defaultRename() : null;
+  const menuFile = menu && openWithTarget(primary, menu.rename?.path, index);
+
+  function canRename(target: RenameTarget | null) {
+    return !!target && !rootPaths.has(target.path) && !target.path.startsWith("device://")
+      && !/^smb:\/\/[^/]+(?:\/[^/]+)?\/?$/i.test(target.path);
+  }
+
+  function beginRename(target = defaultRename()) {
+    if (canRename(target)) setRenameTarget(target);
+  }
+
+  async function commitRename(nextName: string) {
+    if (!renameTarget) return;
+    const { path, kind } = renameTarget;
+    // A Windows watcher can hold the folder, or an ancestor, open during rename.
+    const activeFolder = kind === "folder" && isFolderAncestor(path, currentFolder);
+    let resumeWatch = activeFolder;
     try {
-      const nextName = renameValue.trim();
-      const wasPrimary = primary?.path === renameTarget.path;
-      const stayInFolder = folderView;
-      const result = await renamePath(renameTarget.path, nextName);
-      setRenameValue(null);
+      if (activeFolder) await watchFolder("");
+      const changes = await renamePath(renameTarget, nextName);
       setRenameTarget(null);
-      setStatusKind(result.partialFailure ? "error" : "info");
-      setStatus(result.partialFailure ?? result.message);
-      const opened = await refreshFolder(currentFolder, true);
-      if (wasPrimary && opened) {
-        const file = opened.entries.find((entry) => entry.name === nextName);
-        const renamed = opened.shots.find((entry) => entry.path === file?.path) ?? file;
-        if (renamed) {
-          dispatch({
-            type: "select",
-            selection: selectionFromItems([toSelection(renamed)], stayInFolder),
-          });
+      const [from, to] = changes[0];
+      if (kind === "folder") {
+        setFolderMove([from, to]);
+        const folder = rebasePath(currentFolder, from, to);
+        if (folder !== currentFolder) {
+          const focus = session.focus && rebasePath(session.focus, from, to);
+          const opened = await navigateTo(folder, focus && focus !== folder
+            ? { path: focus, mode: folderView ? "inspect" : "open" }
+            : undefined);
+          resumeWatch = !opened;
+          return;
         }
       }
-    } catch (err: unknown) {
-      setStatusKind("error");
-      setStatus(errorMessage(err));
+      if (parentPath(to) === currentFolder) {
+        const focus = changes.find(([old]) => old === session.focus)?.[1] ?? to;
+        await navigateTo(currentFolder, { path: focus, mode: folderView ? "inspect" : "open" });
+      } else {
+        await refreshFolder(currentFolder);
+      }
+    } finally {
+      if (resumeWatch) await watchFolder(currentFolder);
     }
   }
 
@@ -706,7 +734,7 @@ function App() {
       if (created) {
         const item = toSelection(created);
         setSelection(selectionFromItems([item], true));
-        await beginRename(item);
+        beginRename({ kind: "folder", name, path: created.path });
       }
     } catch (err: unknown) {
       setStatusKind("error");
@@ -729,11 +757,11 @@ function App() {
       ) {
         return;
       }
-      const dialogOpen = renameValue != null || conflictName != null || trashTargets != null;
+      const dialogOpen = renameTarget != null || conflictName != null || deleteTargets != null;
       if (event.key === "Escape") {
         setMenu(null);
-        trashRequest.current++;
-        setTrashTargets(null);
+        deleteRequest.current++;
+        setDeleteTargets(null);
         if (!event.repeat && !folderView && !menu && !dialogOpen) {
           event.preventDefault();
           setSelection(selectionFromItems(selected, true), session.focus, session.anchor);
@@ -752,7 +780,7 @@ function App() {
         event.preventDefault();
         if (event.repeat) return;
         setMenu(null);
-        if (action === "trash") void runTrash();
+        if (action === "delete") void runDelete();
         else if (action === "paste") void pasteInto(currentFolder);
         else copySelection(action);
         return;
@@ -768,7 +796,8 @@ function App() {
         const items = jpegEntries.map(toSelection);
         setSelection(selectionFromItems(items, true));
       } else if (event.key === "F2") {
-        void beginRename();
+        event.preventDefault();
+        if (!event.repeat) beginRename();
       } else if (key === "p" && mod && event.shiftKey) {
         event.preventDefault();
         editPosition();
@@ -796,13 +825,13 @@ function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  function selectJpegAt(index: number) {
-    const next = jpegEntries[index];
+  function selectJpegAt(position: number) {
+    const next = jpegEntries[position];
     if (!next) {
       return;
     }
     const item = toSelection(next);
-    setSelection(selectionFromItems([item]));
+    setSelection(selectionFromItems([item]), previewFile(next, index).path);
   }
 
   const selectedJpegIndex = primary
@@ -821,7 +850,7 @@ function App() {
     row: SelectionItem,
     event: React.MouseEvent,
     rows: SelectionItem[],
-    context = false,
+    context?: RenameTarget,
   ) {
     const plain = !event.ctrlKey && !event.metaKey && !event.shiftKey;
     if (row.isDir && plain && !context) {
@@ -842,7 +871,7 @@ function App() {
         else applySelection(item, event, [], row.path);
       }
     }
-    if (context) setMenu({ x: event.clientX, y: event.clientY });
+    if (context) setMenu({ x: event.clientX, y: event.clientY, rename: context });
   }
 
   function drop(source: string, destination: string, copy: boolean) {
@@ -878,19 +907,9 @@ function App() {
           style={{ width: paneSizes.fileTreeWidth }}
           aria-label="File tree"
         >
-          <div className="pane-header files-header">
-            Files
-            <button
-              type="button"
-              disabled={!ready}
-              onClick={refreshTree}
-              aria-label="Refresh file tree"
-              title="Refresh drives, folders and network computers"
-            >
-              Refresh
-            </button>
-          </div>
           <FileTree
+            ready={ready}
+            onRefresh={refreshTree}
             roots={treeRoots}
             currentFolder={currentFolder}
             refreshKey={treeRefreshKey}
@@ -898,7 +917,9 @@ function App() {
             selectedPaths={treePaths}
             loadChildren={loadChildren}
             onSelect={(item, event, rows) => void selectTreeRow(item, event, rows)}
-            onContextSelect={(item, event) => void selectTreeRow(item, event, [], true)}
+            onContextSelect={(item, event, target) => void selectTreeRow(item, event, [], target)}
+            onRename={beginRename}
+            folderMove={folderMove}
             onOpenFolder={(path) => void navigateTo(path)}
             onOpenItem={(item) => void openItem(item)}
             onLoadError={(message) => notify(message, true)}
@@ -936,9 +957,7 @@ function App() {
           <div className="pane-header">
             {folderView ? (selected.length > 1 ? "Selection" : "Folder") : "Viewer"}
             {!folderView && primary && (
-              <span className="viewer-filename">
-                {portable ? primary.name : fileName(index.cards.get(primary.path)?.displayPath ?? primary.path)}
-              </span>
+              <FileName className="viewer-filename" name={preview?.name ?? primary.name} />
             )}
             {portable && <span>Read-only</span>}
           </div>
@@ -946,16 +965,19 @@ function App() {
             {folderView ? (
               <FolderGrid
                 entries={jpegEntries}
+                previewName={(entry) => previewFile(entry, index).name}
                 onVisible={portable ? setVisibleShots : undefined}
                 selectedPaths={selectedPaths}
                 thumbnails={thumbnails}
                 previewKeys={previewKeys}
                 onSelect={(entry, event) => {
-                  applySelection(toSelection(entry), event, jpegEntries.map(toSelection));
+                  applySelection(
+                    toSelection(entry), event, jpegEntries.map(toSelection), previewFile(entry, index).path,
+                  );
                 }}
-                onOpen={(entry) => void openItem(toSelection(entry))}
+                onOpen={(entry) => void openItem(previewFile(entry, index))}
                 onContextMenuItem={(entry, event) => {
-                  applyContextSelection(toSelection(entry));
+                  applyContextSelection(toSelection(entry), previewFile(entry, index).path);
                   setMenu({ x: event.clientX, y: event.clientY });
                 }}
               />
@@ -1030,7 +1052,7 @@ function App() {
             ? status
             : (operationsStatus(operations) ??
               (status ||
-                selectionStatus({ selection, entries, jpegEntries, metadata, shotCount })))
+                selectionStatus({ selection, entries, preview, metadata, shotCount })))
         }
         statusKind={statusKind}
         appLabel={appLabel}
@@ -1041,6 +1063,13 @@ function App() {
           x={menu.x}
           y={menu.y}
           readOnly={portable}
+          openWithName={menuFile?.name}
+          onOpenWith={() => {
+            setMenu(null);
+            if (menuFile) void openWith(menuFile.path).catch((err) => notify(errorMessage(err), true));
+          }}
+          canRename={canRename(menuRename)}
+          renameKind={menuRename?.kind}
           protectedSelection={selected.some((item) => rootPaths.has(item.path) || item.path.startsWith("device://"))}
           onCopy={() => {
             copySelection("copy");
@@ -1055,15 +1084,15 @@ function App() {
             setMenu(null);
           }}
           onRename={() => {
-            void beginRename();
+            beginRename(menuRename);
             setMenu(null);
           }}
           onNewFolder={() => {
             void beginNewFolder();
             setMenu(null);
           }}
-          onTrash={() => {
-            void runTrash();
+          onDelete={() => {
+            void runDelete();
             setMenu(null);
           }}
           canSetPosition={!portable && selected.some((item) => item.isJpeg)}
@@ -1074,23 +1103,19 @@ function App() {
         />
       ) : null}
 
-      {renameValue != null && renameTarget ? (
+      {renameTarget ? (
         <RenameDialog
-          value={renameValue}
-          onChange={setRenameValue}
-          onCommit={() => void commitRename()}
-          onCancel={() => {
-            setRenameValue(null);
-            setRenameTarget(null);
-          }}
+          target={renameTarget}
+          onCommit={commitRename}
+          onCancel={() => setRenameTarget(null)}
         />
       ) : null}
 
-      {trashTargets ? (
-        <TrashDialog
-          targets={trashTargets.confirmed}
-          onConfirm={() => void confirmTrash()}
-          onCancel={() => setTrashTargets(null)}
+      {deleteTargets ? (
+        <DeleteDialog
+          targets={deleteTargets.confirmed}
+          onConfirm={() => void confirmDelete()}
+          onCancel={() => setDeleteTargets(null)}
         />
       ) : null}
 
