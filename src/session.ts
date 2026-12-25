@@ -19,8 +19,9 @@ export function indexFolder(folder: OpenFolderResult) {
   for (const card of folder.shots) {
     for (const member of card.members ?? []) cards.set(member, card);
     if (card.displayPath) cards.set(card.displayPath, card);
-    cards.set(card.path, card);
   }
+  // A camera JPEG can belong to the RAW shot and have its own grid card.
+  for (const card of folder.shots) cards.set(card.path, card);
   return { files, cards };
 }
 
@@ -28,6 +29,14 @@ export type FolderIndex = ReturnType<typeof indexFolder>;
 
 export function resolveRow(row: SelectionItem, index: FolderIndex) {
   return toSelection(index.cards.get(row.path) ?? index.files.get(row.path) ?? row);
+}
+
+export function inspectorTarget(item: SelectionItem, focus: string | null, index: FolderIndex) {
+  const card = index.cards.get(item.path);
+  if (focus && card?.isArw && card.displayPath === focus) {
+    return index.files.get(focus) ?? item;
+  }
+  return item;
 }
 
 export function visibleTreeRows(

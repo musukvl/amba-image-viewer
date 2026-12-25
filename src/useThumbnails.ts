@@ -64,7 +64,10 @@ export function useThumbnails(
           const entry = pending[index];
           index += 1;
           try {
-            const thumb = await loadThumbnail(entry.path, previewKeys.get(entry.path));
+            const thumb = await loadThumbnail(
+              entry.displayPath ?? entry.path,
+              previewKeys.get(entry.path),
+            );
             if (!cancelled) {
               queueThumb(entry.path, {
                 ...thumb,

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   centerMode,
   indexFolder,
+  inspectorTarget,
   initialSession,
   metadataRevision,
   previewRevision,
@@ -56,6 +57,22 @@ const selected = sessionReducer(first, {
 });
 
 describe("folder session", () => {
+  it("keeps the camera view distinct and inspects a focused preview's own EXIF", () => {
+    const data = fixture();
+    const [raw, camera, xmp] = data.entries;
+    const processed = { ...camera, name: "A.arw.jpg", path: "/photos/A.arw.jpg" };
+    data.entries.push(processed);
+    const shot = {
+      ...data.shots[0], name: "A", isArw: true, displayPath: processed.path,
+      members: [raw.path, processed.path, camera.path, xmp.path],
+    };
+    const index = indexFolder({ ...data, shots: [camera, shot] });
+    expect(resolveRow(camera, index).path).toBe(camera.path);
+    expect(resolveRow(processed, index).path).toBe(raw.path);
+    expect(inspectorTarget(shot, processed.path, index)).toBe(processed);
+    expect(inspectorTarget(shot, xmp.path, index)).toBe(shot);
+    expect(inspectorTarget(shot, raw.path, index)).toBe(shot);
+  });
   it("tracks physical focus separately from the active photoshot", () => {
     expect(selected.focus).toBe(sidecar.path);
     expect(selectedItems(selected.selection)[0].path).toBe(folder.shots[0].path);

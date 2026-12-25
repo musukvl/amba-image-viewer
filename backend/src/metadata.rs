@@ -510,36 +510,17 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
     }
 
     if let Some(shot) = crate::photoshot::shot_for_path(path) {
-        // The snapshot already matched the canonical parent directory. The caller
-        // may use a different spelling of it (macOS /var or Windows short paths).
-        let matches = |member: &Path| member.file_name() == path.file_name();
-        let shot_member = matches(&shot.path)
-            || shot
-                .arw
-                .as_ref()
-                .map(|member| matches(&member.path))
-                .unwrap_or(false)
-            || shot
-                .preview_jpeg
-                .as_ref()
-                .map(|member| matches(&member.path))
-                .unwrap_or(false);
-        let stamp = crate::folder_cache::shot_stamp(&shot);
-        if shot_member {
+        if shot.is_companion(path) {
+            // A physical JPEG has its own EXIF, independent of the RAW inspector.
+            apply_jpeg_header(&mut result, path, false)?;
+            set_position(&mut result, image_gps(path));
+            return Ok(result);
+        }
+        if shot.path.file_name() == path.file_name() {
+            let stamp = crate::folder_cache::shot_stamp(&shot);
             if let Some(cached) = crate::folder_cache::cached_metadata(&shot, &stamp) {
                 return Ok(cached);
             }
-        }
-        let rendering = shot
-            .renderings
-            .iter()
-            .any(|member| matches(&member.path));
-        if rendering {
-            fill_image_metadata(&mut result, path)?;
-            set_position(&mut result, standalone_gps(path));
-            return Ok(result);
-        }
-        if shot_member {
             let mut metadata = shot_metadata(result, &shot);
             set_position(&mut metadata, shot_gps(&shot));
             crate::folder_cache::store_metadata(&shot, stamp, &metadata);
@@ -811,16 +792,10 @@ fn shot_metadata(mut result: FileMetadata, shot: &crate::photoshot::Photoshot) -
     result.is_jpeg = true;
     result.name = shot.name.clone();
     result.path = crate::folders::ui_path(&shot.path);
-    let mut size = 0u64;
-    if let Some(arw) = shot.arw.as_ref() {
-        size += fs::metadata(&arw.path).map(|meta| meta.len()).unwrap_or(0);
-    }
-    if let Some(jpeg) = shot.preview_jpeg.as_ref() {
-        size += fs::metadata(&jpeg.path).map(|meta| meta.len()).unwrap_or(0);
-    }
-    for sidecar in &shot.sidecars {
-        size += fs::metadata(&sidecar.path).map(|meta| meta.len()).unwrap_or(0);
-    }
+    let size: u64 = shot.members()
+        .filter_map(|m| fs::metadata(&m.path).ok())
+        .map(|meta| meta.len())
+        .sum();
     if size > 0 {
         result.size = size;
     }
@@ -828,23 +803,23 @@ fn shot_metadata(mut result: FileMetadata, shot: &crate::photoshot::Photoshot) -
     if let Some(sidecar) = shot.sidecars.first() {
         let (path, xml, error) = read_sidecar_file(&sidecar.path);
         apply_xmp(&mut result, path, xml, error);
-    } else if let Some(jpeg) = shot.preview_jpeg.as_ref() {
-        let (sidecar, xml, error) = read_xmp_for_jpeg(&jpeg.path);
-        apply_xmp(&mut result, sidecar, xml, error);
     } else if let Some(arw) = shot.arw.as_ref() {
         if let Ok(mut file) = fs::File::open(&arw.path) {
             let mut bytes = Vec::new();
             let _ = file.by_ref().take(1024 * 1024).read_to_end(&mut bytes);
             apply_xmp(&mut result, None, extract_xmp_packet(&bytes), None);
         }
+    } else {
+        let (sidecar, xml, error) = read_xmp_for_jpeg(&shot.path);
+        apply_xmp(&mut result, sidecar, xml, error);
     }
 
-    if let Some(jpeg) = shot.preview_jpeg.as_ref() {
+    if let Some(jpeg) = shot.jpegs.first() {
         let _ = apply_jpeg_header(&mut result, &jpeg.path, false);
     }
     if let Some(arw) = shot.arw.as_ref() {
-        if shot.preview_jpeg.is_none() || raw_fields_missing(&result) {
-            apply_exif_path(&mut result, &arw.path, shot.preview_jpeg.is_some());
+        if shot.jpegs.is_empty() || raw_fields_missing(&result) {
+            apply_exif_path(&mut result, &arw.path, !shot.jpegs.is_empty());
         }
     }
     if result.width.is_none() || result.height.is_none() {
@@ -913,14 +888,14 @@ fn embedded_position(bytes: &[u8]) -> Option<(f64, f64)> {
 fn read_image_gps(path: &Path) -> Option<(f64, f64)> {
     if crate::folders::is_jpeg_path(path) {
         if let Ok(header) = crate::thumbnails::read_jpeg_header_bytes(path) {
-            if let Some(coords) = embedded_position(&header) {
-                return Some(coords);
-            }
             if let Ok(exif) =
-                Reader::new().read_from_container(&mut BufReader::new(Cursor::new(header)))
+                Reader::new().read_from_container(&mut BufReader::new(Cursor::new(&header)))
             {
-                return gps_from_exif(&exif);
+                if let Some(coords) = gps_from_exif(&exif) {
+                    return Some(coords);
+                }
             }
+            return embedded_position(&header);
         }
     }
     if let Some(prefix) = read_prefix(path, GPS_HEADER_LIMIT) {
@@ -953,35 +928,25 @@ pub(crate) fn read_sidecar_gps(path: &Path) -> Option<(f64, f64)> {
     Some((latitude, longitude))
 }
 
-fn shot_sidecar_gps(shot: &crate::photoshot::Photoshot) -> Option<(f64, f64)> {
-    for sidecar in &shot.sidecars {
-        if let Some(coords) = read_sidecar_gps(&sidecar.path) {
-            return Some(coords);
-        }
-    }
-    None
-}
-
 fn set_position(metadata: &mut FileMetadata, coords: Option<(f64, f64)>) {
     metadata.latitude = coords.map(|pair| pair.0);
     metadata.longitude = coords.map(|pair| pair.1);
 }
 
-// Choose a complete pair. An explicit sidecar edit wins over embedded camera data.
+// RAW edits belong to the capture. A JPEG selected on its own uses embedded GPS.
 fn shot_gps(shot: &crate::photoshot::Photoshot) -> Option<(f64, f64)> {
-    shot_sidecar_gps(shot)
-        .or_else(|| {
-            shot.preview_jpeg
-                .as_ref()
-                .and_then(|jpeg| image_gps(&jpeg.path))
-        })
-        .or_else(|| shot.arw.as_ref().and_then(|raw| image_gps(&raw.path)))
+    if let Some(raw) = &shot.arw {
+        shot.sidecars.first().and_then(|sidecar| read_sidecar_gps(&sidecar.path))
+            .or_else(|| shot.jpegs.iter().find_map(|jpeg| image_gps(&jpeg.path)))
+            .or_else(|| image_gps(&raw.path))
+    } else {
+        standalone_gps(&shot.path)
+    }
 }
 
 fn standalone_gps(path: &Path) -> Option<(f64, f64)> {
-    crate::folders::find_sidecar(path)
-        .and_then(|sidecar| read_sidecar_gps(&sidecar))
-        .or_else(|| image_gps(path))
+    image_gps(path).or_else(|| crate::folders::find_sidecar(path)
+        .and_then(|sidecar| read_sidecar_gps(&sidecar)))
 }
 
 pub fn folder_geo_points(folder: &Path, show_hidden: bool) -> Result<Vec<GeoPoint>, String> {
@@ -995,10 +960,10 @@ pub fn folder_geo_points(folder: &Path, show_hidden: bool) -> Result<Vec<GeoPoin
     let mut points = Vec::new();
     for entry in items {
         let shot_path = crate::folders::decode_ui_path(&entry.path);
-        let coords = if entry.is_rendering {
-            standalone_gps(&shot_path)
-        } else {
-            directory.shot_for_member(&shot_path).and_then(shot_gps)
+        let coords = match directory.shot_for_member(&shot_path) {
+            Some(shot) if shot.is_companion(&shot_path) => image_gps(&shot_path),
+            Some(shot) if !entry.is_rendering => shot_gps(shot),
+            _ => standalone_gps(&shot_path),
         };
         let Some((latitude, longitude)) = coords else {
             continue;
@@ -1147,15 +1112,28 @@ mod tests {
     }
 
     #[test]
-    fn sidecar_position_wins_in_both_inspector_and_map() {
+    fn raw_sidecar_position_wins_in_both_inspector_and_map() {
         let dir = temp_dir("gps-conflict");
-        let file = dir.join("a.jpg");
-        write_gps_jpeg(&file, 10, false);
-        crate::gps_write::write_sidecar_gps(&dir.join("a.xmp"), 30.0, 40.0).unwrap();
+        let file = dir.join("a.ARW");
+        fs::write(&file, b"raw").unwrap();
+        write_gps_jpeg(&dir.join("a.jpg"), 10, false);
+        fs::write(dir.join("a.xmp"), r#"<rdf:Description exif:GPSLatitude="30N" exif:GPSLongitude="40E"/>"#).unwrap();
         let data = read_metadata(&file).unwrap();
         let points = folder_geo_points(&dir, false).unwrap();
         assert_eq!(data.latitude.zip(data.longitude), Some((30.0, 40.0)));
         assert_eq!((points[0].latitude, points[0].longitude), (30.0, 40.0));
+    }
+
+    #[test]
+    fn editing_jpeg_exif_preserves_altitude_and_takes_priority_over_stale_sidecars() {
+        let dir = temp_dir("gps-exif");
+        let path = dir.join("a.jpg");
+        write_gps_jpeg(&path, 42, true);
+        fs::write(dir.join("a.xmp"), r#"<rdf:Description exif:GPSLatitude="30N" exif:GPSLongitude="40E"/>"#).unwrap();
+        crate::gps_write::write_jpeg_gps(&path, 1.5, -2.25).unwrap();
+        let data = read_metadata(&path).unwrap();
+        assert_eq!(data.latitude.zip(data.longitude), Some((1.5, -2.25)));
+        assert_eq!(data.altitude, Some(-42.0));
     }
 
     #[test]

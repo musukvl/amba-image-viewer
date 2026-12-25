@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
 };
@@ -14,13 +14,33 @@ pub struct ShotMember {
 
 #[derive(Debug, Clone)]
 pub struct Photoshot {
-    pub stem: String,
     pub path: PathBuf,
     pub name: String,
     pub arw: Option<ShotMember>,
-    pub preview_jpeg: Option<ShotMember>,
+    // Exact matches in display order. Named edits are independent renderings.
+    pub jpegs: Vec<ShotMember>,
     pub sidecars: Vec<ShotMember>,
     pub renderings: Vec<ShotMember>,
+}
+
+impl Photoshot {
+    pub fn members(&self) -> impl Iterator<Item = &ShotMember> {
+        self.arw.iter().chain(&self.jpegs).chain(&self.sidecars)
+    }
+
+    pub fn is_companion(&self, path: &Path) -> bool {
+        self.arw.is_some()
+            && self
+                .jpegs
+                .iter()
+                .any(|m| m.path.file_name() == path.file_name())
+    }
+
+    pub fn is_rendering(&self, path: &Path) -> bool {
+        self.renderings
+            .iter()
+            .any(|m| m.path.file_name() == path.file_name())
+    }
 }
 
 pub fn is_arw_name(name: &str) -> bool {
@@ -57,52 +77,12 @@ fn stem_key(stem: &str) -> String {
     stem.to_ascii_lowercase()
 }
 
-fn names_match(left: &str, right: &str) -> bool {
-    left.eq_ignore_ascii_case(right)
-}
-
-fn jpeg_preview_rank(name: &str, stem: &str) -> Option<u8> {
-    let candidates = [
-        format!("{stem}.jpg"),
-        format!("{stem}.jpeg"),
-        format!("{stem}.arw.jpg"),
-        format!("{stem}.arw.jpeg"),
-    ];
-    candidates
-        .iter()
-        .position(|candidate| names_match(name, candidate))
-        .map(|index| index as u8)
-}
-
-fn belongs_to_stem(jpeg_name: &str, stem: &str) -> bool {
-    if jpeg_preview_rank(jpeg_name, stem).is_some() {
-        return true;
-    }
-    if names_match(&capture_stem(jpeg_name), stem) {
-        return true;
-    }
-    let lower = jpeg_name.to_ascii_lowercase();
-    let prefix_dash = format!("{}-", stem.to_ascii_lowercase());
-    let prefix_under = format!("{}_", stem.to_ascii_lowercase());
-    lower.starts_with(&prefix_dash) || lower.starts_with(&prefix_under)
-}
-
-fn sidecar_candidates(stem: &str, preview: Option<&str>, arw_name: Option<&str>) -> Vec<String> {
-    let mut names = vec![
-        format!("{stem}.xmp"),
-        format!("{stem}.jpg.xmp"),
-        format!("{stem}.jpeg.xmp"),
-        format!("{stem}.arw.xmp"),
-    ];
-    if let Some(preview) = preview {
-        names.push(format!("{preview}.xmp"));
-        let preview_stem = file_stem_name(preview);
-        names.push(format!("{preview_stem}.xmp"));
-    }
-    if let Some(arw_name) = arw_name {
-        names.push(format!("{arw_name}.xmp"));
-    }
-    names
+fn jpeg_preview_rank(name: &str) -> (bool, bool) {
+    // Processed RAW before camera JPEG, then .jpg before .jpeg.
+    (
+        !is_arw_name(file_stem_name(name)),
+        name.to_ascii_lowercase().ends_with(".jpeg"),
+    )
 }
 
 fn member_from_entry(parent: &Path, entry: &FolderEntry) -> ShotMember {
@@ -115,147 +95,79 @@ fn member_from_entry(parent: &Path, entry: &FolderEntry) -> ShotMember {
 fn find_named<'a>(entries: &'a [FolderEntry], wanted: &str) -> Option<&'a FolderEntry> {
     entries
         .iter()
-        .find(|entry| !entry.is_dir && names_match(&entry.name, wanted))
+        .find(|entry| !entry.is_dir && entry.name.eq_ignore_ascii_case(wanted))
 }
 
 pub(crate) fn group_folder(parent: &Path, entries: &[FolderEntry]) -> Vec<Photoshot> {
     let files: Vec<&FolderEntry> = entries.iter().filter(|entry| !entry.is_dir).collect();
     let mut shots_by_stem: HashMap<String, Photoshot> = HashMap::new();
-    let mut used_jpegs: HashSet<String> = HashSet::new();
-
-    for entry in &files {
-        if !is_arw_name(&entry.name) {
-            continue;
-        }
-        let stem = capture_stem(&entry.name);
-        let key = stem_key(&stem);
+    for entry in files.iter().filter(|e| e.is_arw) {
+        let name = capture_stem(&entry.name);
         shots_by_stem.insert(
-            key,
+            stem_key(&name),
             Photoshot {
-                stem: stem.clone(),
+                name,
                 path: parent.join(&entry.name),
-                name: entry.name.clone(),
                 arw: Some(member_from_entry(parent, entry)),
-                preview_jpeg: None,
+                jpegs: Vec::new(),
                 sidecars: Vec::new(),
                 renderings: Vec::new(),
             },
         );
     }
 
-    for shot in shots_by_stem.values_mut() {
-        let mut best: Option<(u8, &FolderEntry)> = None;
-        for entry in &files {
-            if !folders::is_jpeg_name(&entry.name) {
-                continue;
+    for entry in files.iter().filter(|e| e.is_jpeg) {
+        let key = stem_key(&capture_stem(&entry.name));
+        let member = member_from_entry(parent, entry);
+        if let Some(shot) = shots_by_stem.get_mut(&key) {
+            if shot.arw.is_some() {
+                shot.jpegs.push(member);
+            } else {
+                shot.renderings.push(member);
             }
-            let Some(rank) = jpeg_preview_rank(&entry.name, &shot.stem) else {
-                continue;
-            };
-            if best.map(|(current, _)| rank < current).unwrap_or(true) {
-                best = Some((rank, entry));
-            }
-        }
-        if let Some((_, entry)) = best {
-            shot.preview_jpeg = Some(member_from_entry(parent, entry));
-            used_jpegs.insert(stem_key(&entry.name));
-        }
-    }
-
-    for entry in &files {
-        if !folders::is_jpeg_name(&entry.name) {
             continue;
         }
-        if used_jpegs.contains(&stem_key(&entry.name)) {
-            continue;
-        }
-        let stem = capture_stem(&entry.name);
-        let key = stem_key(&stem);
-        if shots_by_stem.contains_key(&key) {
-            continue;
-        }
-        let owner = shots_by_stem.values().find(|shot| belongs_to_stem(&entry.name, &shot.stem));
-        if owner.is_some() {
+        // An exact capture always wins over a shorter dash/underscore prefix.
+        let owner = key
+            .rmatch_indices(['-', '_'])
+            .map(|(index, _)| &key[..index])
+            .find(|prefix| shots_by_stem.contains_key(*prefix));
+        if let Some(owner) = owner {
+            shots_by_stem
+                .get_mut(owner)
+                .unwrap()
+                .renderings
+                .push(member);
             continue;
         }
         shots_by_stem.insert(
             key,
             Photoshot {
-                stem,
-                path: parent.join(&entry.name),
                 name: entry.name.clone(),
+                path: member.path.clone(),
                 arw: None,
-                preview_jpeg: Some(member_from_entry(parent, entry)),
+                jpegs: vec![member],
                 sidecars: Vec::new(),
                 renderings: Vec::new(),
             },
         );
-        used_jpegs.insert(stem_key(&entry.name));
-    }
-
-    for entry in &files {
-        if !folders::is_jpeg_name(&entry.name) {
-            continue;
-        }
-        if used_jpegs.contains(&stem_key(&entry.name)) {
-            continue;
-        }
-        let Some(owner_key) = shots_by_stem
-            .iter()
-            .find(|(_, shot)| belongs_to_stem(&entry.name, &shot.stem))
-            .map(|(key, _)| key.clone())
-        else {
-            let stem = capture_stem(&entry.name);
-            shots_by_stem.insert(
-                stem_key(&stem),
-                Photoshot {
-                    stem,
-                    path: parent.join(&entry.name),
-                    name: entry.name.clone(),
-                    arw: None,
-                    preview_jpeg: Some(member_from_entry(parent, entry)),
-                    sidecars: Vec::new(),
-                    renderings: Vec::new(),
-                },
-            );
-            used_jpegs.insert(stem_key(&entry.name));
-            continue;
-        };
-        if let Some(shot) = shots_by_stem.get_mut(&owner_key) {
-            shot.renderings.push(member_from_entry(parent, entry));
-            used_jpegs.insert(stem_key(&entry.name));
-        }
     }
 
     for shot in shots_by_stem.values_mut() {
-        let preview_name = shot.preview_jpeg.as_ref().map(|member| member.name.as_str());
-        let arw_name = shot.arw.as_ref().map(|member| member.name.as_str());
-        let mut seen = HashSet::new();
-        for candidate in sidecar_candidates(&shot.stem, preview_name, arw_name) {
-            if let Some(entry) = find_named(entries, &candidate) {
-                if seen.insert(stem_key(&entry.name)) {
+        if let Some(raw) = &shot.arw {
+            shot.jpegs.sort_by_key(|jpeg| jpeg_preview_rank(&jpeg.name));
+            // Keep legacy sidecars readable until the next explicit metadata save.
+            for name in [format!("{}.xmp", shot.name), format!("{}.xmp", raw.name)] {
+                if let Some(entry) = find_named(entries, &name) {
                     shot.sidecars.push(member_from_entry(parent, entry));
                 }
             }
-        }
-        if shot.arw.is_none() {
-            if let Some(preview) = shot.preview_jpeg.as_ref() {
-                if let Some(sidecar) = folders::find_sidecar(&preview.path) {
-                    let name = sidecar
-                        .file_name()
-                        .map(|value| value.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    if seen.insert(stem_key(&name)) {
-                        shot.sidecars.push(ShotMember {
-                            path: sidecar,
-                            name,
-                        });
-                    }
-                }
-            }
+        } else if let Some(path) = folders::find_sidecar(&shot.path) {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            shot.sidecars.push(ShotMember { path, name });
         }
         shot.renderings
-            .sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
+            .sort_by_key(|member| member.name.to_lowercase());
     }
 
     let mut shots: Vec<Photoshot> = shots_by_stem.into_values().collect();
@@ -263,36 +175,18 @@ pub(crate) fn group_folder(parent: &Path, entries: &[FolderEntry]) -> Vec<Photos
     shots
 }
 
-fn entry_lookup<'a>(entries: &'a [FolderEntry], name: &str) -> Option<&'a FolderEntry> {
-    find_named(entries, name)
-}
-
 fn shot_size(shot: &Photoshot, entries: &[FolderEntry]) -> u64 {
-    let mut size = 0;
-    if let Some(arw) = shot.arw.as_ref() {
-        size += entry_lookup(entries, &arw.name).map(|entry| entry.size).unwrap_or(0);
-    }
-    if let Some(jpeg) = shot.preview_jpeg.as_ref() {
-        size += entry_lookup(entries, &jpeg.name).map(|entry| entry.size).unwrap_or(0);
-    }
-    for sidecar in &shot.sidecars {
-        size += entry_lookup(entries, &sidecar.name)
-            .map(|entry| entry.size)
-            .unwrap_or_else(|| fs::metadata(&sidecar.path).map(|meta| meta.len()).unwrap_or(0));
-    }
-    size
-}
-
-fn shot_times(shot: &Photoshot, entries: &[FolderEntry]) -> (Option<i64>, Option<i64>) {
-    let primary_name = shot
-        .arw
-        .as_ref()
-        .map(|member| member.name.as_str())
-        .or_else(|| shot.preview_jpeg.as_ref().map(|member| member.name.as_str()))
-        .unwrap_or(&shot.name);
-    entry_lookup(entries, primary_name)
-        .map(|entry| (entry.created_ms, entry.modified_ms))
-        .unwrap_or((None, None))
+    shot.members()
+        .map(|member| {
+            find_named(entries, &member.name)
+                .map(|entry| entry.size)
+                .unwrap_or_else(|| {
+                    fs::metadata(&member.path)
+                        .map(|meta| meta.len())
+                        .unwrap_or(0)
+                })
+        })
+        .sum()
 }
 
 #[cfg(test)]
@@ -303,39 +197,42 @@ fn folder_view_items(parent: &Path, entries: &[FolderEntry]) -> Vec<FolderEntry>
 pub fn project(shots: &[Photoshot], entries: &[FolderEntry]) -> Vec<FolderEntry> {
     let mut items = Vec::new();
     for shot in shots {
-        let (created_ms, modified_ms) = shot_times(shot, entries);
+        let primary = shot
+            .members()
+            .next()
+            .and_then(|member| find_named(entries, &member.name));
         let display_path = shot
-            .preview_jpeg
-            .as_ref()
+            .jpegs
+            .first()
             .map(|member| folders::ui_path(&member.path));
-        let hidden = shot
-            .arw
-            .as_ref()
-            .and_then(|member| entry_lookup(entries, &member.name))
-            .or_else(|| {
-                shot.preview_jpeg
-                    .as_ref()
-                    .and_then(|member| entry_lookup(entries, &member.name))
-            })
-            .map(|entry| entry.is_hidden)
-            .unwrap_or(false);
         items.push(FolderEntry {
             name: shot.name.clone(),
             path: folders::ui_path(&shot.path),
             is_dir: false,
             is_jpeg: true,
-            is_hidden: hidden,
+            is_hidden: primary.is_some_and(|entry| entry.is_hidden),
             size: shot_size(shot, entries),
-            modified_ms,
-            created_ms,
+            modified_ms: primary.and_then(|entry| entry.modified_ms),
+            created_ms: primary.and_then(|entry| entry.created_ms),
             is_arw: shot.arw.is_some(),
             is_photoshot: true,
             is_rendering: false,
             display_path,
-            members: shot_member_paths(shot),
+            members: shot.members().map(|m| folders::ui_path(&m.path)).collect(),
         });
+        // Also expose each alternate JPEG as its own view, without claiming the RAW sidecar.
+        for jpeg in shot.jpegs.iter().skip(1) {
+            if let Some(entry) = find_named(entries, &jpeg.name) {
+                items.push(FolderEntry {
+                    is_rendering: true,
+                    display_path: Some(entry.path.clone()),
+                    members: vec![entry.path.clone()],
+                    ..entry.clone()
+                });
+            }
+        }
         for rendering in &shot.renderings {
-            let source = entry_lookup(entries, &rendering.name);
+            let source = find_named(entries, &rendering.name);
             let mut members = vec![folders::ui_path(&rendering.path)];
             // Match find_sidecar's preferred and alternate names within this listing.
             for name in [
@@ -371,20 +268,6 @@ pub fn project(shots: &[Photoshot], entries: &[FolderEntry]) -> Vec<FolderEntry>
     items
 }
 
-fn shot_member_paths(shot: &Photoshot) -> Vec<String> {
-    let mut members = Vec::new();
-    if let Some(arw) = shot.arw.as_ref() {
-        members.push(folders::ui_path(&arw.path));
-    }
-    if let Some(jpeg) = shot.preview_jpeg.as_ref() {
-        members.push(folders::ui_path(&jpeg.path));
-    }
-    for sidecar in &shot.sidecars {
-        members.push(folders::ui_path(&sidecar.path));
-    }
-    members
-}
-
 pub fn shot_count(items: &[FolderEntry]) -> usize {
     items.iter().filter(|item| item.is_photoshot).count()
 }
@@ -395,7 +278,7 @@ pub fn shot_for_path(path: &Path) -> Option<Photoshot> {
 
 pub fn is_rendering_path(path: &Path) -> bool {
     shot_for_path(path)
-        .map(|shot| shot.renderings.iter().any(|member| member.path == path))
+        .map(|shot| shot.is_rendering(path))
         .unwrap_or(false)
 }
 
@@ -404,11 +287,8 @@ pub fn display_image_path(path: &Path) -> PathBuf {
         return path.to_path_buf();
     }
     if let Some(shot) = shot_for_path(path) {
-        if shot.renderings.iter().any(|member| member.path == path) {
-            return path.to_path_buf();
-        }
-        if let Some(jpeg) = shot.preview_jpeg {
-            return jpeg.path;
+        if let Some(jpeg) = shot.jpegs.first() {
+            return jpeg.path.clone();
         }
         if let Some(arw) = shot.arw {
             return arw.path;
@@ -421,37 +301,23 @@ pub fn shot_members_for_ops(path: &Path) -> Vec<PathBuf> {
     let Some(shot) = shot_for_path(path) else {
         return vec![path.to_path_buf()];
     };
-    if shot.renderings.iter().any(|member| member.path == path) {
+    if shot.is_rendering(path) {
         let mut members = vec![path.to_path_buf()];
         if let Some(sidecar) = folders::find_sidecar(path) {
             members.push(sidecar);
         }
         return members;
     }
-    if shot.sidecars.iter().any(|member| member.path == path)
-        && shot.arw.as_ref().map(|member| member.path.as_path()) != Some(path)
-        && shot.preview_jpeg.as_ref().map(|member| member.path.as_path()) != Some(path)
+    // A directly selected alternate card or sidecar is a separate file operation.
+    if shot
+        .sidecars
+        .iter()
+        .chain(shot.jpegs.iter().skip(1))
+        .any(|member| member.path.file_name() == path.file_name())
     {
-        // Inspecting a sidecar in the tree still operates on that sidecar alone
-        // unless the shot itself is selected.
-        if path != shot.path {
-            return vec![path.to_path_buf()];
-        }
+        return vec![path.to_path_buf()];
     }
-    let mut members = Vec::new();
-    if let Some(arw) = shot.arw {
-        members.push(arw.path);
-    }
-    if let Some(jpeg) = shot.preview_jpeg {
-        members.push(jpeg.path);
-    }
-    for sidecar in shot.sidecars {
-        members.push(sidecar.path);
-    }
-    if members.is_empty() {
-        members.push(path.to_path_buf());
-    }
-    members
+    shot.members().map(|m| m.path.clone()).collect()
 }
 
 pub fn jpeg_end(bytes: &[u8], start: usize) -> Option<usize> {
@@ -593,13 +459,19 @@ mod tests {
         let items = folder_view_items(&dir, &entries);
         assert_eq!(items.len(), 1);
         assert!(items[0].is_photoshot);
-        assert_eq!(items[0].name, "AAAA.arw");
-        assert!(items[0].display_path.as_deref().unwrap().ends_with("AAAA.jpg"));
+        assert_eq!(items[0].name, "AAAA");
+        assert!(
+            items[0]
+                .display_path
+                .as_deref()
+                .unwrap()
+                .ends_with("AAAA.jpg")
+        );
         assert_eq!(shot_count(&items), 1);
     }
 
     #[test]
-    fn arw_and_arw_jpeg_use_camera_jpeg_preview() {
+    fn arw_and_arw_jpeg_use_processed_preview() {
         let dir = temp_dir("arw-arwjpg");
         touch(&dir, "AAAA.ARW");
         touch(&dir, "AAAA.ARW.jpg");
@@ -607,12 +479,12 @@ mod tests {
         let entries = folders::list_directory(&dir, false).unwrap();
         let items = folder_view_items(&dir, &entries);
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0].name, "AAAA.ARW");
+        assert_eq!(items[0].name, "AAAA");
         assert!(items[0].path.ends_with("AAAA.ARW"));
     }
 
     #[test]
-    fn plain_jpeg_is_preferred_over_arw_jpeg() {
+    fn processed_jpeg_is_preferred_and_camera_jpeg_remains_viewable() {
         let dir = temp_dir("prefer-jpg");
         touch(&dir, "AAAA.arw");
         touch(&dir, "AAAA.jpg");
@@ -622,8 +494,43 @@ mod tests {
         assert_eq!(shot_count(&items), 1);
         assert_eq!(items.iter().filter(|item| item.is_rendering).count(), 1);
         let shot = items.iter().find(|item| item.is_photoshot).unwrap();
-        assert_eq!(shot.name, "AAAA.arw");
-        assert!(items.iter().any(|item| item.is_rendering && item.name == "AAAA.arw.jpg"));
+        assert_eq!(shot.name, "AAAA");
+        assert!(
+            shot.display_path
+                .as_ref()
+                .unwrap()
+                .ends_with("AAAA.arw.jpg")
+        );
+        assert_eq!(shot.members.len(), 3);
+        assert!(
+            items
+                .iter()
+                .any(|item| item.is_rendering && item.name == "AAAA.jpg")
+        );
+    }
+
+    #[test]
+    fn camera_card_does_not_claim_the_shot_sidecar_or_another_capture() {
+        let dir = folders::canonical_directory(&temp_dir("exact-name")).unwrap();
+        for name in ["A.ARW", "A-1.ARW", "A-1.ARW.jPeG", "A-1.JPG", "A-1.xmp"] {
+            touch(&dir, name);
+        }
+        let entries = folders::list_directory(&dir, false).unwrap();
+        let items = folder_view_items(&dir, &entries);
+        let raw = dir.join("A-1.ARW");
+        let camera = dir.join("A-1.JPG");
+        let shot = items.iter().find(|item| item.name == "A-1").unwrap();
+        assert_eq!(shot.members.len(), 4);
+        assert!(
+            shot.display_path
+                .as_ref()
+                .unwrap()
+                .ends_with("A-1.ARW.jPeG")
+        );
+        assert_eq!(display_image_path(&raw), dir.join("A-1.ARW.jPeG"));
+        assert_eq!(display_image_path(&camera), camera);
+        assert_eq!(shot_members_for_ops(&raw).len(), 4);
+        assert_eq!(shot_members_for_ops(&camera), vec![camera]);
     }
 
     #[test]
@@ -681,7 +588,10 @@ mod tests {
         bytes.extend_from_slice(&[9, 9]);
         bytes.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xD9]);
         let found = largest_embedded_jpeg(&bytes).unwrap();
-        assert_eq!(found, vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xD9]);
+        assert_eq!(
+            found,
+            vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xD9]
+        );
     }
 
     #[test]

@@ -67,17 +67,7 @@ fn file_stamp(path: &Path) -> String {
 }
 
 pub fn shot_stamp(shot: &Photoshot) -> String {
-    let mut parts = Vec::new();
-    if let Some(arw) = shot.arw.as_ref() {
-        parts.push(file_stamp(&arw.path));
-    }
-    if let Some(jpeg) = shot.preview_jpeg.as_ref() {
-        parts.push(file_stamp(&jpeg.path));
-    }
-    for sidecar in &shot.sidecars {
-        parts.push(file_stamp(&sidecar.path));
-    }
-    parts.join("|")
+    shot.members().map(|m| file_stamp(&m.path)).collect::<Vec<_>>().join("|")
 }
 
 pub fn path_stamp(path: &Path) -> String {
@@ -132,13 +122,7 @@ fn load_directory(
     let cards = photoshot::project(&shots, &entries);
     let mut by_member = HashMap::new();
     for (index, shot) in shots.iter().enumerate() {
-        by_member.insert(shot.path.clone(), index);
-        for member in shot
-            .preview_jpeg
-            .iter()
-            .chain(&shot.sidecars)
-            .chain(&shot.renderings)
-        {
+        for member in shot.members().chain(&shot.renderings) {
             by_member.entry(member.path.clone()).or_insert(index);
         }
     }
@@ -307,7 +291,7 @@ mod tests {
         let first = snapshot(&dir, true).unwrap();
         assert_eq!(first.cards.len(), 2);
         for name in ["a.jpg", "a-edit.jpg", "a.xmp"] {
-            assert_eq!(shot_for_path(&dir.join(name)).unwrap().name, "a.arw");
+            assert_eq!(shot_for_path(&dir.join(name)).unwrap().name, "a");
         }
         let cached = snapshot(&dir, true).unwrap();
         assert_eq!(cached.cards, first.cards);

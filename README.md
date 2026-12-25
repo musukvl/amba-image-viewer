@@ -53,6 +53,23 @@ $amba = "$env:LOCALAPPDATA\Programs\amba-image-viewer\Amba.exe"
 
 From a built checkout, use `npm start -- ./Photos` or `npm start -- --version`.
 
+## Photoshots and metadata
+
+Amba groups a Sony RAW file and its companions in the same folder into one **photoshot**. The filename before `.ARW` gives the shot its name, here `DSC06315`.
+
+| File | Role |
+| --- | --- |
+| `DSC06315.ARW` | Original camera RAW. Metadata edits leave its bytes unchanged. |
+| `DSC06315.ARW.jpg` or `DSC06315.ARW.jpeg` | Processed JPEG. Amba uses it for the shot preview when present. |
+| `DSC06315.JPG` | Optional camera JPEG. Amba uses it when there is no processed JPEG. |
+| `DSC06315.xmp` | The shot's metadata sidecar. Amba creates it on the first edit if needed. |
+
+Extensions are case-insensitive. With neither JPEG present, Amba uses the preview embedded in the RAW. With both present, open the `DSC06315` card for the processed image or the `DSC06315.JPG` card for the camera image. The viewer header shows the displayed filename. Select either JPEG in the file tree to inspect its own embedded EXIF.
+
+**Set position** on the shot or either companion writes the coordinates to `DSC06315.xmp` and updates EXIF in every matching JPEG. A separate edit like `DSC06315-crop.jpg` remains independent. For a standalone JPEG, Amba writes GPS to EXIF only.
+
+If an older `DSC06315.ARW.xmp` exists, Amba reads it until you save a position. Saving migrates it to `DSC06315.xmp`. If both files exist, Amba uses `DSC06315.xmp`, removes an identical duplicate, and keeps any differing legacy file as a `.bak` backup. Browsing alone leaves the files untouched.
+
 ## Data flow
 
 | Layer | Responsibility | Entry points |
@@ -64,7 +81,7 @@ From a built checkout, use `npm start -- ./Photos` or `npm start -- --version`.
 1. React requests a folder through Electron. Rust returns physical entries for the tree and grouped cards for the grid. A repeated open checks the current listing before reusing a cached projection.
 2. The reducer accepts the latest response together with its selection and filter. A refresh resolves selected paths against the new snapshot. Watch acknowledgments never change selection.
 3. Selecting a paired XMP row keeps focus on that row and selects the corresponding photoshot. Single-click inspects the shot. Double-click or Enter opens its preview. A separate rendering has its own card.
-4. The inspector follows all member revisions. The viewer, thumbnails and histogram follow the displayed image. The map and inspector take the first complete coordinate pair from the sidecar, JPEG or ARW, in that order.
+4. The inspector follows all member revisions. The viewer, thumbnails and histogram follow the displayed image. For a RAW shot, the map and inspector look for a complete coordinate pair in the sidecar, processed JPEG, camera JPEG and RAW, in that order.
 5. Before a move to Trash, Rust expands the selection to physical paths. The dialog shows those paths and Rust checks the list again on confirmation. A changed list requires another review.
 
 Electron reads and writes the last folder and pane widths in `com.amba.imageviewer/ui-state.json` under the platform app data directory. Set `AMBA_CONFIG_DIR` to override the directory containing the file. Rust checks whether the saved folder is available and supplies the home folder as a fallback.

@@ -113,6 +113,19 @@ input {
   border-bottom: 1px solid #3c3c3c;
 }
 
+.center-pane .pane-header {
+  display: flex;
+  gap: 12px;
+}
+
+.viewer-filename {
+  text-transform: none;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .pane-body {
   flex: 1 1 auto;
   min-height: 0;

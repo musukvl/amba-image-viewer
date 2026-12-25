@@ -211,6 +211,7 @@ function App() {
     treeRefreshKey,
     index,
     selected,
+    session.focus,
     !folderView,
     setOperation,
   );
@@ -633,7 +634,7 @@ function App() {
       return;
     }
     setRenameTarget(item);
-    setRenameValue(item.name);
+    setRenameValue(index.files.get(item.path)?.name ?? item.name);
   }
 
   async function commitRename() {
@@ -651,9 +652,8 @@ function App() {
       setStatus(result.partialFailure ?? result.message);
       const opened = await refreshFolder(currentFolder, true);
       if (wasPrimary && opened) {
-        const renamed =
-          opened.shots.find((entry) => entry.name === nextName) ??
-          opened.entries.find((entry) => entry.name === nextName);
+        const file = opened.entries.find((entry) => entry.name === nextName);
+        const renamed = opened.shots.find((entry) => entry.path === file?.path) ?? file;
         if (renamed) {
           dispatch({
             type: "select",
@@ -893,6 +893,11 @@ function App() {
         >
           <div className="pane-header">
             {folderView ? (selected.length > 1 ? "Selection" : "Folder") : "Viewer"}
+            {!folderView && primary && (
+              <span className="viewer-filename">
+                {fileName(index.cards.get(primary.path)?.displayPath ?? primary.path)}
+              </span>
+            )}
           </div>
           <div className="pane-body center-body">
             {folderView ? (
