@@ -10,10 +10,11 @@ This repository doubles as a Homebrew tap. While it is private, use a GitHub acc
 
 ```bash
 brew tap musukvl/amba https://github.com/musukvl/amba-image-viewer.git
+brew trust --cask musukvl/amba/amba
 HOMEBREW_AMBA_TOKEN="$(gh auth token --hostname github.com)" brew install --cask musukvl/amba/amba
 ```
 
-Homebrew picks the Apple Silicon or Intel DMG and verifies its SHA-256 digest. To upgrade, run `brew update` and repeat the second command with `upgrade` in place of `install`.
+Homebrew picks the Apple Silicon or Intel DMG and verifies its SHA-256 digest. To upgrade, run `brew update` and repeat the last command with `upgrade` in place of `install`.
 
 ### Windows
 
@@ -140,4 +141,4 @@ Run [Release](.github/workflows/release.yml) manually on a branch for a trial bu
 
 To publish, update the version in `package.json`, `package-lock.json`, `backend/Cargo.toml` and `backend/Cargo.lock`. Push the release commit to GitHub's default branch, then push a matching `vX.Y.Z` tag to GitHub. The workflow publishes both DMGs, the Windows x64 installer, the Linux AppImage and the Debian package.
 
-The Homebrew job reads the latest stable GitHub release, generates [Casks/amba.rb](Casks/amba.rb) from the DMG asset IDs and digests, and fetches both architectures through Homebrew. It then commits the cask to the default branch using the workflow's `GITHUB_TOKEN`. Allow Actions to write to that branch and pull the bot commit before the next release. If the tap update fails, rerun the failed job.
+The Homebrew job reads the latest stable GitHub release, generates [Casks/amba.rb](Casks/amba.rb) from the DMG asset IDs and digests, and fetches both architectures through Homebrew. It then commits the cask to the default branch using the workflow's `GITHUB_TOKEN`. Allow Actions to write to that branch and pull the bot commit before the next release. To refresh the tap without rebuilding or replacing packages, run [Update Homebrew cask](.github/workflows/homebrew.yml) on the default branch.

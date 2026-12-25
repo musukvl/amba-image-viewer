@@ -133,35 +133,6 @@ jobs:
 
   homebrew:
     needs: publish
-    runs-on: macos-latest
     permissions:
       contents: write
-    concurrency: homebrew-cask
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-      - name: Generate the cask from the latest published release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/release.json"
-          node scripts/homebrew-cask.mjs < "$RUNNER_TEMP/release.json" > Casks/amba.rb
-          git add Casks/amba.rb
-          if ! git diff --cached --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            tag=$(jq -r .tag_name "$RUNNER_TEMP/release.json")
-            git commit -m "Update Amba Homebrew cask to $tag"
-          fi
-      - name: Verify both Homebrew downloads before updating the tap
-        env:
-          HOMEBREW_AMBA_TOKEN: ${{ github.token }}
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: |
-          brew tap amba/local "$GITHUB_WORKSPACE"
-          brew fetch --cask --retry --arch=arm amba/local/amba
-          brew fetch --cask --retry --arch=intel amba/local/amba
-      - name: Publish the cask
-        run: git push origin HEAD
+    uses: ./.github/workflows/homebrew.yml
