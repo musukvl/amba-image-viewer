@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   centerMode,
+  fileTreeRoots,
   indexFolder,
   inspectorTarget,
   initialSession,
@@ -57,6 +58,30 @@ const selected = sessionReducer(first, {
 });
 
 describe("folder session", () => {
+  it.each([
+    { local: ["C:\\", "X:\\"], current: "C:\\Photos" },
+    { local: ["/"], current: "/home/user/Photos" },
+    { local: ["/"], current: "/Users/user/Photos" },
+  ])("keeps local and network roots together at $current", ({ local, current }) => {
+    const servers = ["smb://nas", "smb://archive"];
+    const paths = (hosts: string[], folder: string) =>
+      fileTreeRoots(local, hosts, folder, "", []).map((r) => r.path);
+    expect(paths(servers, current)).toEqual([...local, ...servers]);
+    expect(paths(servers, "smb://NAS/album")).toEqual([
+      ...local, "smb://NAS", "smb://archive",
+    ]);
+    expect(paths([], "smb://nas/album")).toEqual([...local, "smb://nas"]);
+  });
+  it("puts Home first, then disks and attached devices, then network hosts", () => {
+    const storage = [
+      { name: "Pixel", path: "device://123" },
+      { name: "Camera", path: "/Volumes/Camera" },
+    ];
+    const roots = fileTreeRoots(["/"], ["smb://nas"], "/Users/test", "/Users/test", storage);
+    expect(roots.map((root) => root.name)).toEqual(["Home", "File System", "Pixel", "Camera", "nas"]);
+    expect(roots.map((root) => root.kind)).toEqual(["home", "drive", "phone", "storage", "server"]);
+  });
+
   it("keeps the camera view distinct and inspects a focused preview's own EXIF", () => {
     const data = fixture();
     const [raw, camera, xmp] = data.entries;

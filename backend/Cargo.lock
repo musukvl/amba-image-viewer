@@ -41,6 +41,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "trash",
+ "windows",
 ]
 
 [[package]]

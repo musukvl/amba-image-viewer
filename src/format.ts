@@ -65,9 +65,9 @@ export function parentPath(path: string): string {
     return uiPathFromBytes(encoded.slice(0, index));
   }
   const trimmed = path.trim();
-  if (/^smb:\/\//i.test(trimmed)) {
+  if (/^(smb|device):\/\//i.test(trimmed)) {
     const withoutSlash = trimmed.replace(/\/+$/, "");
-    const rest = withoutSlash.slice(withoutSlash.toLowerCase().indexOf("smb://") + 6);
+    const rest = withoutSlash.slice(withoutSlash.indexOf("://") + 3);
     if (!rest.includes("/")) {
       return withoutSlash;
     }

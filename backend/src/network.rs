@@ -2,13 +2,18 @@ use std::{
     collections::HashSet,
     env, fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::Mutex,
     time::{Duration, Instant},
 };
 
 use crate::folders::{self, FolderEntry, OpenFolderResult};
 
+#[cfg(windows)]
+mod windows;
+
+#[cfg(not(windows))]
+use std::process::Command;
+#[cfg(not(windows))]
 static HOST_CACHE: Mutex<Option<Vec<(String, String)>>> = Mutex::new(None);
 static MOUNT_CACHE: Mutex<Option<(Instant, Vec<(String, String, String)>)>> = Mutex::new(None);
 const MOUNT_CACHE_TTL: Duration = Duration::from_secs(2);
@@ -163,14 +168,31 @@ pub fn is_network_local_path(path: &Path) -> bool {
     network_ui_path(path).is_some()
 }
 
-pub fn list_network_locations() -> Vec<String> {
+pub fn list_network_locations(mapped_only: bool) -> Result<Vec<String>, String> {
+    #[cfg(windows)]
+    let hosts = windows::hosts(mapped_only)?;
+    #[cfg(not(windows))]
+    let hosts = {
+        if mapped_only {
+            if let Ok(mut cache) = MOUNT_CACHE.lock() {
+                *cache = None;
+            }
+            return Ok(server_roots(mounted_smb_hosts()));
+        }
+        if let Ok(mut cache) = HOST_CACHE.lock() {
+            *cache = None;
+        }
+        discovered_hosts()
+    };
+    Ok(server_roots(hosts))
+}
+
+fn server_roots(hosts: Vec<String>) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut locations = Vec::new();
-    for host in discovered_hosts() {
-        let canonical = canonical_host(&host);
-        let key = host_key(&canonical);
-        if seen.insert(key) {
-            locations.push(smb_url(&canonical, None, &[]));
+    for host in hosts {
+        if seen.insert(host_key(&host)) {
+            locations.push(smb_url(&host, None, &[]));
         }
     }
     locations.sort_by(|left, right| left.to_lowercase().cmp(&right.to_lowercase()));
@@ -182,7 +204,14 @@ pub fn list_smb_server(raw: &str) -> Result<OpenFolderResult, String> {
     if parsed.share.is_some() {
         return Err("Path is not a network device".to_string());
     }
-    let host = reachable_host(&parsed.host).unwrap_or_else(|| canonical_host(&parsed.host));
+    #[cfg(windows)]
+    let host = parsed.host;
+    #[cfg(not(windows))]
+    let host = if mounted_shares(&parsed.host).is_empty() {
+        reachable_host(&parsed.host).unwrap_or_else(|| canonical_host(&parsed.host))
+    } else {
+        parsed.host
+    };
     let shares = list_shares(&host)?;
     let entries = shares
         .into_iter()
@@ -236,6 +265,13 @@ fn existing_share_root(host: &str, share: &str) -> Option<PathBuf> {
     scan_gvfs_share_root(host, share).or_else(|| scan_mounted_share_root(host, share))
 }
 
+#[cfg(windows)]
+fn host_candidates(host: &str) -> Vec<String> {
+    // Let Windows resolve the supplied name without probing .local aliases.
+    vec![host.to_string()]
+}
+
+#[cfg(not(windows))]
 fn host_candidates(host: &str) -> Vec<String> {
     let canonical = canonical_host(host);
     let mut hosts = vec![host.to_string(), canonical];
@@ -247,6 +283,7 @@ fn host_candidates(host: &str) -> Vec<String> {
     hosts
 }
 
+#[cfg(not(windows))]
 fn canonical_host(host: &str) -> String {
     let key = host_key(host);
     for (alias, canonical) in cached_hosts() {
@@ -263,6 +300,7 @@ fn canonical_host(host: &str) -> String {
     host.to_string()
 }
 
+#[cfg(not(windows))]
 fn reachable_host(host: &str) -> Option<String> {
     for candidate in host_candidates(host) {
         if host_reachable_quick(&candidate) {
@@ -279,6 +317,7 @@ fn host_key(host: &str) -> String {
         .to_ascii_lowercase()
 }
 
+#[cfg(not(windows))]
 fn cached_hosts() -> Vec<(String, String)> {
     if let Ok(guard) = HOST_CACHE.lock() {
         if let Some(cached) = guard.as_ref() {
@@ -292,6 +331,7 @@ fn cached_hosts() -> Vec<(String, String)> {
     discovered
 }
 
+#[cfg(not(windows))]
 fn discovered_hosts() -> Vec<String> {
     cached_hosts()
         .into_iter()
@@ -299,6 +339,7 @@ fn discovered_hosts() -> Vec<String> {
         .collect()
 }
 
+#[cfg(not(windows))]
 fn discover_host_pairs() -> Vec<(String, String)> {
     let mut pairs = Vec::new();
     for host in gio_network_hosts() {
@@ -313,6 +354,7 @@ fn discover_host_pairs() -> Vec<(String, String)> {
     pairs
 }
 
+#[cfg(not(windows))]
 fn canonical_discovered_host(host: &str) -> String {
     if host.contains('.') {
         return host.to_string();
@@ -329,6 +371,7 @@ fn canonical_discovered_host(host: &str) -> String {
     }
 }
 
+#[cfg(not(windows))]
 fn gio_network_hosts() -> Vec<String> {
     command_stdout("gio", &["list", "-d", "network:///"], 3)
         .unwrap_or_default()
@@ -339,6 +382,7 @@ fn gio_network_hosts() -> Vec<String> {
         .collect()
 }
 
+#[cfg(not(windows))]
 fn avahi_smb_hosts() -> Vec<String> {
     command_stdout("avahi-browse", &["-rtp", "_smb._tcp"], 2)
         .unwrap_or_default()
@@ -363,20 +407,35 @@ fn avahi_smb_hosts() -> Vec<String> {
         .collect()
 }
 
-fn mounted_smb_hosts() -> Vec<String> {
-    let mut hosts = Vec::new();
-    if let Some(root) = gvfs_root() {
-        if let Ok(reader) = fs::read_dir(root) {
-            for entry in reader.flatten() {
-                if let Some((server, _)) = parse_gvfs_smb_name(&entry.file_name().to_string_lossy())
-                {
-                    hosts.push(server);
-                }
-            }
-        }
+#[cfg(not(windows))]
+fn smb_mounts() -> Vec<(String, String)> {
+    let mut mounts: Vec<_> = mount_table_shares()
+        .into_iter()
+        .map(|(server, share, _)| (server, share))
+        .collect();
+    if let Some(reader) = gvfs_root().and_then(|root| fs::read_dir(root).ok()) {
+        mounts.extend(reader.flatten().filter_map(|entry| {
+            parse_gvfs_smb_name(&entry.file_name().to_string_lossy())
+        }));
     }
-    hosts.extend(mount_table_hosts());
-    hosts
+    mounts
+}
+
+#[cfg(not(windows))]
+fn mounted_smb_hosts() -> Vec<String> {
+    smb_mounts().into_iter().map(|(server, _)| server).collect()
+}
+
+#[cfg(not(windows))]
+fn mounted_shares(host: &str) -> Vec<String> {
+    let mut shares: Vec<_> = smb_mounts()
+        .into_iter()
+        .filter(|(server, share)| host_key(server) == host_key(host) && is_visible_share(share))
+        .map(|(_, share)| share)
+        .collect();
+    shares.sort();
+    shares.dedup();
+    shares
 }
 
 fn gvfs_root() -> Option<PathBuf> {
@@ -465,27 +524,35 @@ fn mount_share(host: &str, share: &str) -> Result<(), String> {
 fn list_shares(host: &str) -> Result<Vec<String>, String> {
     #[cfg(windows)]
     {
-        return list_windows_shares(host);
+        return windows::shares(host);
     }
     #[cfg(not(windows))]
     {
+        // Finder and kernel-mounted SMB shares remain browsable without GIO.
+        let mounted = mounted_shares(host);
+        if !mounted.is_empty() && !command_exists("gio") {
+            return Ok(mounted);
+        }
         let mut last_error = "Could not list network shares".to_string();
         for candidate in host_candidates(host) {
             let url = format!("smb://{candidate}/");
             match command_stdout("gio", &["list", "-d", &url], 6) {
                 Ok(output) => {
-                    let shares = output
+                    let mut shares = output
                         .lines()
                         .map(str::trim)
                         .filter(|name| is_visible_share(name))
                         .map(ToOwned::to_owned)
                         .collect::<Vec<_>>();
+                    shares.extend(mounted);
+                    shares.sort();
+                    shares.dedup();
                     return Ok(shares);
                 }
                 Err(err) => last_error = err,
             }
         }
-        Err(last_error)
+        if mounted.is_empty() { Err(last_error) } else { Ok(mounted) }
     }
 }
 
@@ -493,18 +560,12 @@ fn is_visible_share(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('.') && !name.ends_with('$')
 }
 
+#[cfg(not(windows))]
 fn host_reachable_quick(host: &str) -> bool {
-    #[cfg(windows)]
-    {
-        return Path::new(&format!(r"\\{host}")).exists()
-            || list_windows_shares(host).map(|shares| !shares.is_empty()).unwrap_or(false);
-    }
-    #[cfg(not(windows))]
-    {
-        command_stdout("gio", &["list", "-d", &format!("smb://{host}/")], 3).is_ok()
-    }
+    command_stdout("gio", &["list", "-d", &format!("smb://{host}/")], 3).is_ok()
 }
 
+#[cfg(not(windows))]
 fn command_stdout(program: &str, args: &[&str], timeout_secs: u64) -> Result<String, String> {
     let mut command = if cfg!(unix) && command_exists("timeout") {
         let mut wrapped = Command::new("timeout");
@@ -530,6 +591,7 @@ fn command_stdout(program: &str, args: &[&str], timeout_secs: u64) -> Result<Str
     }
 }
 
+#[cfg(not(windows))]
 fn command_exists(program: &str) -> bool {
     #[cfg(unix)]
     {
@@ -546,7 +608,7 @@ fn command_exists(program: &str) -> bool {
     }
 }
 
-fn percent_encode(input: &str) -> String {
+pub(crate) fn percent_encode(input: &str) -> String {
     let mut encoded = String::new();
     for byte in input.as_bytes() {
         match byte {
@@ -585,18 +647,6 @@ fn platform_share_root(host: &str, share: &str) -> Option<PathBuf> {
             return Some(unc);
         }
     }
-    #[cfg(target_os = "macos")]
-    {
-        let volume = PathBuf::from("/Volumes").join(share);
-        if volume.is_dir() {
-            return Some(volume);
-        }
-        let _ = host;
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let _ = (host, share);
-    }
     scan_mounted_share_root(host, share)
 }
 
@@ -624,13 +674,6 @@ fn mounted_share_url(path: &Path) -> Option<String> {
         }
     }
     None
-}
-
-fn mount_table_hosts() -> Vec<String> {
-    mount_table_shares()
-        .into_iter()
-        .map(|(host, _, _)| host)
-        .collect()
 }
 
 fn mount_table_shares() -> Vec<(String, String, String)> {
@@ -666,7 +709,11 @@ fn parse_mount_line(line: &str) -> Option<(String, String, String)> {
     // Linux: //server/share on /mnt/foo type cifs
     // macOS: //user@server/share on /Volumes/share
     let (source, rest) = line.split_once(" on ")?;
-    let target = rest.split(" type ").next()?.trim();
+    let target = rest
+        .rsplit_once(" type ")
+        .or_else(|| rest.rsplit_once(" (smbfs"))
+        .map_or(rest, |(path, _)| path)
+        .trim();
     let source = source.trim();
     let unc = source
         .strip_prefix("//")
@@ -677,23 +724,6 @@ fn parse_mount_line(line: &str) -> Option<(String, String, String)> {
         return None;
     }
     Some((parsed.host, share, target.to_string()))
-}
-
-#[cfg(windows)]
-fn list_windows_shares(host: &str) -> Result<Vec<String>, String> {
-    let output = command_stdout("net", &["view", &format!(r"\\{host}")], 6)?;
-    let mut shares = Vec::new();
-    for line in output.lines() {
-        let name = line.split_whitespace().next().unwrap_or("");
-        if is_visible_share(name)
-            && !name.eq_ignore_ascii_case("Share")
-            && !name.eq_ignore_ascii_case("The")
-            && !name.starts_with('-')
-        {
-            shares.push(name.to_string());
-        }
-    }
-    Ok(shares)
 }
 
 pub fn open_network_folder(raw: &str, show_hidden: bool) -> Result<Option<OpenFolderResult>, String> {
@@ -721,6 +751,23 @@ pub fn list_network_folder(raw: &str, show_hidden: bool) -> Result<Option<Vec<Fo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_linux_and_macos_smb_mount_paths() {
+        for (line, path) in [
+            ("//nas/photos on /mnt/photos type cifs (rw)", "/mnt/photos"),
+            ("//user@nas/photos on /Volumes/My Photos (smbfs, nodev, nosuid)", "/Volumes/My Photos"),
+        ] {
+            assert_eq!(parse_mount_line(line), Some(("nas".into(), "photos".into(), path.into())));
+        }
+        assert_eq!(parse_mount_line("/dev/disk1 on / (apfs, local)"), None);
+    }
+
+    #[test]
+    fn network_roots_merge_mapped_and_discovered_servers() {
+        let hosts = ["NAS", "nas", "nas.local", "archive"].map(str::to_string);
+        assert_eq!(server_roots(hosts.to_vec()), ["smb://archive", "smb://NAS"]);
+    }
 
     #[test]
     fn local_windows_paths_are_not_network_shares() {

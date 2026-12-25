@@ -4,6 +4,7 @@ import type { FolderEntry, ThumbnailResult } from "../types";
 
 type FolderGridProps = {
   entries: FolderEntry[];
+  onVisible?: (entries: FolderEntry[]) => void;
   selectedPaths: Set<string>;
   previewKeys: Map<string, string>;
   thumbnails: Record<string, ThumbnailResult | undefined>;
@@ -37,6 +38,7 @@ function thumbnailBody(entry: FolderEntry, thumb: ThumbnailResult | undefined) {
 
 export function FolderGrid({
   entries,
+  onVisible,
   selectedPaths,
   thumbnails,
   previewKeys,
@@ -85,7 +87,10 @@ export function FolderGrid({
   const endRow = Math.min(rowCount, startRow + visibleRows);
   const startIndex = startRow * columns;
   const endIndex = Math.min(jpegs.length, endRow * columns);
-  const visible = jpegs.slice(startIndex, endIndex);
+  const visible = useMemo(() => jpegs.slice(startIndex, endIndex), [jpegs, startIndex, endIndex]);
+  useEffect(() => {
+    onVisible?.(visible);
+  }, [onVisible, visible]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;

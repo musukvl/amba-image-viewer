@@ -1,6 +1,8 @@
 type ContextMenuProps = {
   x: number;
   y: number;
+  readOnly: boolean;
+  protectedSelection: boolean;
   onCopy: () => void;
   onCut: () => void;
   onPaste: () => void;
@@ -14,6 +16,8 @@ type ContextMenuProps = {
 export function ContextMenu({
   x,
   y,
+  readOnly,
+  protectedSelection,
   onCopy,
   onCut,
   onPaste,
@@ -25,22 +29,22 @@ export function ContextMenu({
 }: ContextMenuProps) {
   return (
     <div className="context-menu" style={{ left: x, top: y }}>
-      <button type="button" onClick={onCopy}>
+      <button type="button" disabled={protectedSelection} onClick={onCopy}>
         Copy
       </button>
-      <button type="button" onClick={onCut}>
+      <button type="button" disabled={protectedSelection} onClick={onCut}>
         Cut
       </button>
-      <button type="button" onClick={onPaste}>
+      <button type="button" disabled={readOnly} onClick={onPaste}>
         Paste
       </button>
-      <button type="button" onClick={onRename}>
+      <button type="button" disabled={protectedSelection} onClick={onRename}>
         Rename
       </button>
-      <button type="button" onClick={onNewFolder}>
+      <button type="button" disabled={readOnly} onClick={onNewFolder}>
         New folder
       </button>
-      <button type="button" onClick={onTrash}>
+      <button type="button" disabled={protectedSelection} onClick={onTrash}>
         Move to Trash
       </button>
       <button type="button" onClick={onSetPosition} disabled={!canSetPosition}>

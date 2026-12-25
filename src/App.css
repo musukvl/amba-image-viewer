@@ -151,6 +151,40 @@ input {
   list-style: none;
 }
 
+.files-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.files-header button {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.files-header button:hover:enabled {
+  color: white;
+  text-decoration: underline;
+}
+
+.files-header button:disabled {
+  cursor: progress;
+}
+
+.location-icon {
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: text-bottom;
+  fill: none;
+  stroke: #87c6e8;
+  stroke-linejoin: round;
+  stroke-width: 1.4;
+}
+
 .tree-item {
   display: flex;
   align-items: center;

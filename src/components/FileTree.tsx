@@ -1,10 +1,11 @@
 import { MouseEvent, useEffect, useRef, useState } from "react";
 import { AMBA_DRAG_TYPE, parentPath as parentPathFromFormat } from "../format";
 import { visibleTreeRows } from "../session";
-import type { FolderEntry, SelectionItem } from "../types";
+import type { FolderEntry, SelectionItem, TreeLocation } from "../types";
 
 type FileTreeProps = {
-  rootPath: string;
+  roots: TreeLocation[];
+  currentFolder: string;
   showHidden: boolean;
   selectedPaths: Set<string>;
   loadChildren: (path: string) => Promise<FolderEntry[]>;
@@ -14,9 +15,6 @@ type FileTreeProps = {
   onOpenItem?: (item: SelectionItem) => void;
   onDropOnFolder?: (sourcePath: string, destFolder: string, copy: boolean) => void;
   onLoadError: (message: string) => void;
-  treeRoot?: string;
-  roots?: string[];
-  currentFolder?: string;
   refreshKey?: number;
 };
 
@@ -56,26 +54,8 @@ function pathsEqual(left: string, right: string): boolean {
   return normalizeComparable(left) === normalizeComparable(right);
 }
 
-function displayName(path: string): string {
-  const trimmed = stripTrailingSeparators(path);
-  if (!trimmed || trimmed === "/" || /^[A-Za-z]:[\\/]?$/.test(trimmed)) {
-    return path || trimmed || "/";
-  }
-  if (/^smb:\/\//i.test(trimmed)) {
-    const rest = trimmed.slice(trimmed.toLowerCase().indexOf("smb://") + 6);
-    const segment = rest.includes("/") ? rest.slice(rest.lastIndexOf("/") + 1) : rest;
-    try {
-      return decodeURIComponent(segment);
-    } catch {
-      return segment;
-    }
-  }
-  const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
-  return index >= 0 ? trimmed.slice(index + 1) : trimmed;
-}
-
 function parentPath(path: string): string | null {
-  if (path.startsWith("amba-bytes:") || /^smb:\/\//i.test(path.trim())) {
+  if (path.startsWith("amba-bytes:") || /^(smb|device):\/\//i.test(path.trim())) {
     const parent = parentPathFromFormat(path);
     return parent === path ? null : parent;
   }
@@ -154,13 +134,24 @@ function sortEntries(entries: FolderEntry[]): FolderEntry[] {
     .map((item) => item.entry);
 }
 
-function isNetworkRoot(path: string): boolean {
-  return /^smb:\/\//i.test(path.trim());
+function LocationIcon({ kind }: { kind: TreeLocation["kind"] }) {
+  const paths = {
+    home: "M1.5 7.5 8 2l6.5 5.5M3 6.5V14h3.5V9.5h3V14H13V6.5",
+    server: "M1.5 2.5h13v9h-13zM8 11.5v2M5 14h6",
+    phone: "M4 1.5h8v13H4zM7 12.5h2",
+    storage: "M3 5.5h10v9H3zM5 5.5v-4h6v4M6 11.5h4",
+    drive: "M1.5 9 4 3.5h8L14.5 9v4h-13zM1.5 9h13M10 11h2",
+  };
+  return (
+    <svg className="location-icon" viewBox="0 0 16 16" aria-hidden="true">
+      <path d={paths[kind]} />
+    </svg>
+  );
 }
 
-function rootEntry(path: string): FolderEntry {
+function rootEntry({ name, path }: TreeLocation): FolderEntry {
   return {
-    name: displayName(path),
+    name,
     path,
     isDir: true,
     isJpeg: false,
@@ -172,7 +163,8 @@ function rootEntry(path: string): FolderEntry {
 }
 
 export function FileTree({
-  rootPath,
+  roots,
+  currentFolder: folderPath,
   showHidden,
   selectedPaths,
   loadChildren,
@@ -182,20 +174,14 @@ export function FileTree({
   onOpenItem,
   onDropOnFolder,
   onLoadError,
-  treeRoot,
-  roots,
-  currentFolder,
   refreshKey = 0,
 }: FileTreeProps) {
-  const treeRootPath = treeRoot || rootPath;
-  const folderPath = currentFolder || rootPath;
-  const rootPaths = roots && roots.length > 0 ? roots : treeRootPath ? [treeRootPath] : [];
-  const rootsKey = rootPaths.join("|");
+  const rootPaths = roots.map((root) => root.path);
+  const rootsKey = JSON.stringify(rootPaths);
   const [nodes, setNodes] = useState<Record<string, TreeNodeState>>({});
   const nodesRef = useRef(nodes);
   const loadSeqRef = useRef(0);
   const nodeRequests = useRef(new Map<string, number>());
-  const previousRootRef = useRef(rootsKey);
   const collapsedRef = useRef<Set<string>>(new Set());
   const previousFolderRef = useRef(folderPath);
   nodesRef.current = nodes;
@@ -258,46 +244,19 @@ export function FileTree({
         return;
       }
 
-      const rootChanged = previousRootRef.current !== rootsKey;
-      previousRootRef.current = rootsKey;
-      if (rootChanged) {
-        setNodes(
-          Object.fromEntries(
-            rootPaths.map((path) => [
-              path,
-              {
-                expanded: !isNetworkRoot(path),
-                loading: !isNetworkRoot(path),
-                children: null,
-              },
-            ]),
-          ),
-        );
-      }
-
       if (previousFolderRef.current !== folderPath) {
         previousFolderRef.current = folderPath;
         collapsedRef.current.clear();
       }
-      const activeRoot =
-        rootPaths.find((path) => folderPath && isUnderOrEqual(path, folderPath)) ??
-        rootPaths[0];
-      const chain = ancestorChain(activeRoot, folderPath).filter(
-        (path) => !collapsedRef.current.has(path),
-      );
-      const expanded = new Set<string>([
-        ...rootPaths.filter(
-          (path) =>
-            !collapsedRef.current.has(path) &&
-            (!isNetworkRoot(path) || Boolean(folderPath && isUnderOrEqual(path, folderPath))),
-        ),
-        ...chain,
-      ]);
-      if (!rootChanged) {
-        for (const [path, node] of Object.entries(nodesRef.current)) {
-          if (node.expanded) {
-            expanded.add(path);
-          }
+      // Prefer a Home or mounted-volume shortcut over its containing drive.
+      const activeRoot = rootPaths
+        .filter((path) => folderPath && isUnderOrEqual(path, folderPath))
+        .sort((a, b) => b.length - a.length)[0];
+      const chain = activeRoot ? ancestorChain(activeRoot, folderPath) : [];
+      const expanded = new Set(chain);
+      for (const [path, node] of Object.entries(nodesRef.current)) {
+        if (node.expanded && rootPaths.some((root) => isUnderOrEqual(root, path))) {
+          expanded.add(path);
         }
       }
 
@@ -357,7 +316,7 @@ export function FileTree({
   }
 
   function renderEntries(entries: FolderEntry[], depth: number) {
-    return entries.map((entry) => {
+    return entries.map((entry, index) => {
       const node = nodes[entry.path];
       const selected = selectedPaths.has(entry.path);
       const isCurrentFolder =
@@ -415,6 +374,7 @@ export function FileTree({
             <button
               type="button"
               className="tree-label"
+              title={depth === 0 ? entry.path : undefined}
               draggable
               onDragStart={(event) => {
                 event.dataTransfer.setData(AMBA_DRAG_TYPE, entry.path);
@@ -445,6 +405,7 @@ export function FileTree({
                 });
               }}
             >
+              {depth === 0 && <LocationIcon kind={roots[index].kind} />}
               <span className="tree-name">{entry.name}</span>
             </button>
           </div>
@@ -460,18 +421,13 @@ export function FileTree({
     });
   }
 
-  const loadingRoots =
-    rootPaths.length > 0 &&
-    rootPaths.every((path) => nodes[path]?.loading && nodes[path]?.children == null);
-  const visibleRows = visibleTreeRows(rootPaths.map(rootEntry), nodes);
+  const rootEntries = roots.map(rootEntry);
+  const visibleRows = visibleTreeRows(rootEntries, nodes);
 
   return (
     <div className="pane-body">
-      {rootPaths.length === 0 ? <p className="placeholder">No folder loaded.</p> : null}
-      {loadingRoots ? <p className="placeholder">Loading…</p> : null}
-      {rootPaths.length > 0 ? (
-        <ul className="tree-list">{renderEntries(rootPaths.map(rootEntry), 0)}</ul>
-      ) : null}
+      {rootEntries.length === 0 ? <p className="placeholder">No folder loaded.</p> : null}
+      <ul className="tree-list">{renderEntries(rootEntries, 0)}</ul>
     </div>
   );
 }

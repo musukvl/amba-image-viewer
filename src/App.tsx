@@ -17,6 +17,7 @@ import {
   listDir,
   listNetwork,
   listRoots,
+  listStorage,
   loadAppInfo,
   loadStartupState,
   movePaths,
@@ -33,7 +34,7 @@ import { readLastPhotoPosition, writeLastPhotoPosition } from "./lastPosition";
 import { AddressBar } from "./components/AddressBar";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { ContextMenu } from "./components/ContextMenu";
-import { centerMode, previewRevision, resolveRow, toSelection, treeRange } from "./session";
+import { centerMode, fileTreeRoots, previewRevision, resolveRow, toSelection, treeRange } from "./session";
 import { useFolderSession } from "./useFolderSession";
 import { useThumbnails } from "./useThumbnails";
 import { usePhotoResources } from "./usePhotoResources";
@@ -64,7 +65,7 @@ import {
   transferSummary,
   transferWasSkipped,
 } from "./transfer";
-import type { ConflictChoice, GeoPoint, SelectionItem } from "./types";
+import type { ConflictChoice, FolderEntry, GeoPoint, SelectionItem, StorageLocation } from "./types";
 import "./App.css";
 
 const MIN_PANE_WIDTH = 140;
@@ -106,8 +107,10 @@ function App() {
   const [ready, setReady] = useState(false);
   const [appLabel, setAppLabel] = useState("Amba");
   const [homeFolder, setHomeFolder] = useState("");
+  const [storage, setStorage] = useState<StorageLocation[]>([]);
   const [filesystemRoots, setFilesystemRoots] = useState<string[]>([]);
   const [networkRoots, setNetworkRoots] = useState<string[]>([]);
+  const [networkLoading, setNetworkLoading] = useState(false);
   const [status, setStatus] = useState("Starting…");
   const [statusKind, setStatusKind] = useState<"info" | "error">("info");
   const [operations, setOperations] = useState<Record<string, string>>({
@@ -220,33 +223,52 @@ function App() {
     () => new Map(shots.map((e) => [e.path, previewRevision(e, index)])),
     [index, shots],
   );
-  const thumbnails = useThumbnails(jpegEntries, previewKeys, folderView, setOperation);
+  const [visibleShots, setVisibleShots] = useState<FolderEntry[]>([]);
+  const portable = currentFolder.startsWith("device://");
+  const thumbnails = useThumbnails(
+    portable ? visibleShots : jpegEntries, previewKeys, folderView, setOperation,
+  );
   paneSizesRef.current = paneSizes;
 
   function setSelection(next: SelectionState, focus?: string | null, anchor?: string | null) {
     dispatch({ type: "select", selection: next, focus, anchor });
     notify("");
   }
-  const windowsDrives = filesystemRoots.filter((root) => /^[A-Za-z]:[\\/]?$/.test(root));
-  const treeRoot =
-    windowsDrives.length > 0
-      ? windowsDrives.find((root) =>
-          currentFolder.toLowerCase().startsWith(root.slice(0, 2).toLowerCase()),
-        ) || windowsDrives[0]
-      : homeFolder &&
-          currentFolder &&
-          currentFolder !== homeFolder &&
-          !currentFolder.startsWith(`${homeFolder}/`) &&
-          !currentFolder.startsWith(`${homeFolder}\\`)
-        ? currentFolder.startsWith("/")
-          ? "/"
-          : homeFolder
-        : homeFolder || currentFolder;
-  const localTreeRoots = windowsDrives.length > 0 ? windowsDrives : treeRoot ? [treeRoot] : [];
-  const treeRoots = [
-    ...localTreeRoots,
-    ...networkRoots.filter((root) => !localTreeRoots.includes(root)),
-  ];
+
+  const treeRoots = fileTreeRoots(filesystemRoots, networkRoots, currentFolder, homeFolder, storage);
+  const rootPaths = new Set(treeRoots.map((root) => root.path));
+  const refreshStorage = useCallback(() => {
+    void listStorage().then(setStorage).catch((err) => notify(errorMessage(err), true));
+  }, [notify]);
+
+  const refreshNetwork = useCallback(async () => {
+    setNetworkLoading(true);
+    try {
+      // Show mounted servers while the operating system discovers the others.
+      const mounted = await listNetwork(true);
+      setNetworkRoots((previous) => previous.length ? previous : mounted);
+      setNetworkRoots(await listNetwork());
+    } catch (err) {
+      notify(errorMessage(err), true);
+    } finally {
+      setNetworkLoading(false);
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    if (ready && desktopAvailable()) {
+      refreshStorage();
+      void refreshNetwork();
+    }
+  }, [ready, refreshNetwork, refreshStorage]);
+
+  function refreshTree() {
+    // A folder refresh also reloads the expanded branches through treeRefreshKey.
+    if (currentFolder) void refreshFolder(currentFolder);
+    refreshStorage();
+    void listRoots().then(setFilesystemRoots).catch((err) => notify(errorMessage(err), true));
+    if (!networkLoading) void refreshNetwork();
+  }
 
   const persistState = useCallback(async () => {
     if (!currentFolder || !desktopAvailable()) {
@@ -271,11 +293,10 @@ function App() {
         return;
       }
       try {
-        const [info, startup, roots, network] = await Promise.all([
+        const [info, startup, roots] = await Promise.all([
           loadAppInfo(),
           loadStartupState(),
           listRoots(),
-          listNetwork().catch(() => [] as string[]),
         ]);
         if (cancelled) {
           return;
@@ -283,7 +304,6 @@ function App() {
         setAppLabel(`${info.name} ${info.version}`);
         setHomeFolder(startup.homeFolder);
         setFilesystemRoots(roots);
-        setNetworkRoots(network);
         setPaneSizes(clampPaneSizes(startup.paneSizes, window.innerWidth));
         await navigateTo(
           startup.currentFolder,
@@ -422,6 +442,7 @@ function App() {
   }
 
   function editPosition() {
+    if (portable) return notify("Portable devices are read-only");
     const paths = selected.filter((item) => item.isJpeg).map((item) => item.path);
     if (!paths.length) return;
     const point =
@@ -538,6 +559,10 @@ function App() {
   }
 
   async function startTransfer(sources: string[], destDir: string, mode: "copy" | "cut") {
+    if (destDir.startsWith("device://") || sources.some((p) => p.startsWith("device://"))) {
+      return notify("Portable devices are read-only");
+    }
+    if (sources.some((p) => rootPaths.has(p))) return;
     if (sources.length === 0 || transferRef.current) {
       return;
     }
@@ -591,7 +616,9 @@ function App() {
   }
 
   function actionableSelection(items: SelectionItem[] = selected): SelectionItem[] {
-    return actionableSelectionItems(items, currentFolder);
+    return actionableSelectionItems(items, currentFolder).filter(
+      (item) => !rootPaths.has(item.path) && !item.path.startsWith("device://"),
+    );
   }
 
   const trashRequest = useRef(0);
@@ -603,7 +630,7 @@ function App() {
 
   async function runTrash() {
     const id = ++trashRequest.current;
-    const paths = trashSelectionPaths(selected, currentFolder);
+    const paths = trashSelectionPaths(actionableSelection(), currentFolder);
     if (!paths.length) return;
     try {
       const confirmed = await previewTrash(paths);
@@ -668,6 +695,7 @@ function App() {
   }
 
   async function beginNewFolder() {
+    if (portable) return notify("Portable devices are read-only");
     try {
       const listing = await listDir(currentFolder, true);
       const name = nextUntitledName(listing.map((entry) => entry.name));
@@ -701,13 +729,18 @@ function App() {
       ) {
         return;
       }
+      const dialogOpen = renameValue != null || conflictName != null || trashTargets != null;
       if (event.key === "Escape") {
         setMenu(null);
         trashRequest.current++;
         setTrashTargets(null);
+        if (!event.repeat && !folderView && !menu && !dialogOpen) {
+          event.preventDefault();
+          setSelection(selectionFromItems(selected, true), session.focus, session.anchor);
+        }
         return;
       }
-      if (renameValue != null || conflictName || trashTargets) {
+      if (dialogOpen) {
         return;
       }
       const action = fileShortcut(
@@ -845,11 +878,20 @@ function App() {
           style={{ width: paneSizes.fileTreeWidth }}
           aria-label="File tree"
         >
-          <div className="pane-header">Files</div>
+          <div className="pane-header files-header">
+            Files
+            <button
+              type="button"
+              disabled={!ready}
+              onClick={refreshTree}
+              aria-label="Refresh file tree"
+              title="Refresh drives, folders and network computers"
+            >
+              Refresh
+            </button>
+          </div>
           <FileTree
-            rootPath={currentFolder}
-            treeRoot={treeRoot}
-            roots={treeRoots.length > 0 ? treeRoots : undefined}
+            roots={treeRoots}
             currentFolder={currentFolder}
             refreshKey={treeRefreshKey}
             showHidden={showHidden}
@@ -895,14 +937,16 @@ function App() {
             {folderView ? (selected.length > 1 ? "Selection" : "Folder") : "Viewer"}
             {!folderView && primary && (
               <span className="viewer-filename">
-                {fileName(index.cards.get(primary.path)?.displayPath ?? primary.path)}
+                {portable ? primary.name : fileName(index.cards.get(primary.path)?.displayPath ?? primary.path)}
               </span>
             )}
+            {portable && <span>Read-only</span>}
           </div>
           <div className="pane-body center-body">
             {folderView ? (
               <FolderGrid
                 entries={jpegEntries}
+                onVisible={portable ? setVisibleShots : undefined}
                 selectedPaths={selectedPaths}
                 thumbnails={thumbnails}
                 previewKeys={previewKeys}
@@ -996,6 +1040,8 @@ function App() {
         <ContextMenu
           x={menu.x}
           y={menu.y}
+          readOnly={portable}
+          protectedSelection={selected.some((item) => rootPaths.has(item.path) || item.path.startsWith("device://"))}
           onCopy={() => {
             copySelection("copy");
             setMenu(null);
@@ -1020,7 +1066,7 @@ function App() {
             void runTrash();
             setMenu(null);
           }}
-          canSetPosition={selected.some((item) => item.isJpeg)}
+          canSetPosition={!portable && selected.some((item) => item.isJpeg)}
           onSetPosition={() => {
             setMenu(null);
             editPosition();

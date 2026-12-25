@@ -7,6 +7,11 @@ mod metadata;
 mod network;
 mod ops;
 mod photoshot;
+#[cfg(windows)]
+mod portable;
+#[cfg(windows)]
+mod shell;
+mod storage;
 mod state;
 mod thumbnails;
 mod watch;
@@ -136,6 +141,17 @@ fn parse_conflict(args: &Value) -> Result<ConflictChoice, String> {
 }
 
 fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, String> {
+    #[cfg(windows)]
+    if let Some(path) = args.get("path").and_then(Value::as_str).filter(|p| p.starts_with("device://")) {
+        return portable::invoke(cmd, path, arg_bool(args, "showHidden"));
+    }
+    if ["parent", "destDir", "paths", "sources", "confirmed"].iter().any(|key| {
+        let value = &args[*key];
+        let device = |v: &Value| v.as_str().is_some_and(|p| p.starts_with("device://"));
+        device(value) || value.as_array().is_some_and(|paths| paths.iter().any(device))
+    }) {
+        return Err("Portable devices are read-only".into());
+    }
     match cmd {
         "app_info" => Ok(serde_json::to_value(AppInfo {
             name: "Amba",
@@ -160,7 +176,11 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             Ok(serde_json::to_value(entries).unwrap())
         }
         "list_roots" => Ok(serde_json::to_value(folders::list_filesystem_roots()).unwrap()),
-        "list_network" => Ok(serde_json::to_value(network::list_network_locations()).unwrap()),
+        "list_storage" => Ok(json!(storage::locations()?)),
+        "list_network" => {
+            let roots = network::list_network_locations(arg_bool(args, "mappedOnly"))?;
+            Ok(serde_json::to_value(roots).unwrap())
+        }
         "local_path" => {
             let path = arg_path(args, "path")?;
             Ok(Value::String(folders::local_fs_ui_path(&path)))
@@ -308,7 +328,7 @@ pub fn run_backend() -> Result<(), String> {
             let result = if cmd == "watch_folder" {
                 match arg_string(&args, "path") {
                     Ok(path) => {
-                        if network::is_smb_server_url(&path) {
+                        if path.starts_with("device://") || network::is_smb_server_url(&path) {
                             watch::stop_watch(&backend.watch).map(|_| Value::Null)
                         } else {
                             let local = folders::decode_ui_path(&path);

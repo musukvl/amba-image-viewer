@@ -5,6 +5,7 @@ import type {
   FolderEntry,
   GeoPoint,
   Histogram,
+  StorageLocation,
   ThumbnailResult,
 } from "./types";
 
@@ -92,8 +93,12 @@ export async function listRoots(): Promise<string[]> {
   return invoke<string[]>("list_roots");
 }
 
-export async function listNetwork(): Promise<string[]> {
-  return invoke<string[]>("list_network");
+export async function listStorage(): Promise<StorageLocation[]> {
+  return invoke<StorageLocation[]>("list_storage");
+}
+
+export async function listNetwork(mappedOnly = false): Promise<string[]> {
+  return invoke<string[]>("list_network", { mappedOnly });
 }
 
 export async function readMetadata(path: string): Promise<FileMetadata> {

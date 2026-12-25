@@ -6,7 +6,7 @@ import {
   selectionFromItems,
   type SelectionState,
 } from "./selection";
-import type { FolderEntry, SelectionItem } from "./types";
+import type { FolderEntry, SelectionItem, StorageLocation, TreeLocation } from "./types";
 
 export function toSelection({ path, name, isDir, isJpeg }: SelectionItem): SelectionItem {
   return { path, name, isDir, isJpeg };
@@ -37,6 +37,32 @@ export function inspectorTarget(item: SelectionItem, focus: string | null, index
     return index.files.get(focus) ?? item;
   }
   return item;
+}
+
+// Keep the active server in the tree even when discovery misses it or returns
+// a different case. Its path must match the keys used by the current listing.
+export function fileTreeRoots(
+  local: string[], servers: string[], current: string, home: string, storage: StorageLocation[],
+) {
+  const roots = new Map<string, TreeLocation>();
+  const add = (root: TreeLocation) => {
+    const key = /^(smb:\/\/|[a-z]:)/i.test(root.path) ? root.path.toLowerCase() : root.path;
+    if (!roots.has(key)) roots.set(key, root);
+  };
+  if (home) add({ name: "Home", path: home, kind: "home" });
+  for (const path of local) {
+    add({ name: path === "/" ? "File System" : path, path, kind: "drive" });
+  }
+  for (const item of storage) {
+    const phone = item.path.startsWith("device://") || item.path.includes("/gvfs/mtp:");
+    add({ ...item, kind: phone ? "phone" : "storage" });
+  }
+  const active = current.match(/^smb:\/\/[^/]+/i)?.[0];
+  for (const server of active ? [...servers, active] : servers) {
+    const path = server.toLowerCase() === active?.toLowerCase() ? active : server;
+    add({ name: path.slice(6), path, kind: "server" });
+  }
+  return [...roots.values()];
 }
 
 export function visibleTreeRows(

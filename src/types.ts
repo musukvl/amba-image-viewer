@@ -1,3 +1,8 @@
+export type StorageLocation = { name: string; path: string };
+export type TreeLocation = StorageLocation & {
+  kind: "home" | "drive" | "storage" | "phone" | "server";
+};
+
 export type FolderEntry = {
   name: string;
   path: string;

@@ -84,6 +84,11 @@ export async function loadThumbnail(
   backend: BackendProcess,
   filePath: string,
 ): Promise<ThumbnailResult> {
+  if (filePath.startsWith("device://")) {
+    return toRendererThumbnail(
+      (await backend.invoke("load_thumbnail", { path: filePath })) as BackendThumbnail,
+    );
+  }
   const embedded = (await backend.invoke("try_embedded_thumbnail", {
     path: filePath,
   })) as BackendThumbnail | null;
