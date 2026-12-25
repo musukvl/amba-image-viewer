@@ -19,6 +19,7 @@ import {
 
 type OsmMapProps = {
   points: GeoPoint[];
+  fitPoints?: GeoPoint[];
   selectedPath: string | null;
   onSelectPoint?: (path: string) => void;
   onPick?: (latitude: number, longitude: number) => void;
@@ -36,6 +37,7 @@ function pointsKey(points: GeoPoint[]): string {
 
 export function OsmMap({
   points,
+  fitPoints = points,
   selectedPath,
   onSelectPoint,
   onPick,
@@ -66,7 +68,7 @@ export function OsmMap({
     return () => observer.disconnect();
   }, []);
 
-  const key = pointsKey(points);
+  const key = pointsKey(fitPoints);
   useEffect(() => {
     if (size.width < 8 || size.height < 8) {
       return;
@@ -75,8 +77,8 @@ export function OsmMap({
       return;
     }
     fittedKeyRef.current = key;
-    setView(viewForPoints(points, size, FIT_PADDING));
-  }, [key, points, size.height, size.width]);
+    setView(viewForPoints(fitPoints, size, FIT_PADDING));
+  }, [key, fitPoints, size.height, size.width]);
 
   const zoom = Math.round(view.zoom);
   const center = lonLatToWorld(view.lon, view.lat, zoom);

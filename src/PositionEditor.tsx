@@ -82,10 +82,7 @@ export function PositionEditor() {
     };
   }, [folder]);
 
-  const mapPoints = useMemo(() => {
-    if (folderPoints.length > 0) {
-      return folderPoints;
-    }
+  const fitPoints = useMemo(() => {
     if (lastKnown) {
       return [
         {
@@ -96,8 +93,14 @@ export function PositionEditor() {
         },
       ];
     }
-    return [];
+    return folderPoints;
   }, [folderPoints, lastKnown]);
+  const mapPoints = useMemo(
+    () => folderPoints.filter((point) =>
+      !lastKnown || point.latitude !== lastKnown.latitude || point.longitude !== lastKnown.longitude,
+    ),
+    [folderPoints, lastKnown],
+  );
 
   async function save() {
     if (!picked) {
@@ -145,6 +148,7 @@ export function PositionEditor() {
         {mapReady ? (
           <OsmMap
             points={mapPoints}
+            fitPoints={fitPoints}
             selectedPath={null}
             picked={picked}
             onPick={(latitude, longitude) => {
