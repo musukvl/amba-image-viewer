@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { filterSummaries, galleryCandidates, noFilter, type Summary } from "./gallery";
 import { indexFolder } from "./session";
+import { actionsFor } from "./storage";
+import { initialGpsScan } from "./useFolderMap";
 import type { FolderEntry } from "./types";
 
 function jpeg(name: string): FolderEntry {
@@ -51,6 +53,36 @@ describe("Gallery filters", () => {
     expect(filterSummaries(candidates, needGps, filter, new Map([[pair.path, unrated]])).entries)
       .toEqual([pair, plain]);
     expect(galleryCandidates(shots, index, filter, locations, "failed").needGps.size).toBe(3);
+  });
+
+  it("reads individual JPEG summaries when Windows MTP has no folder GPS scan", () => {
+    const path = "device://phone/DCIM";
+    const capabilities = actionsFor(path);
+    const entries = ["tagged.jpg", "plain.jpg", "broken.jpg"].map(name => ({
+      ...jpeg(name), path: path + "/" + name,
+    }));
+    const folder = {
+      path, entries, shots: entries, itemCount: 3, jpegCount: 3, shotCount: 3,
+      location: { provider: "portable" as const, identity: path, displayPath: path,
+        parent: "device://phone", revision: "a", capabilities, children: capabilities },
+    };
+    const scan = initialGpsScan(folder);
+    expect(scan).toBe("unavailable");
+    expect(initialGpsScan({ ...folder, geo: { points: [], needsScan: true } })).toBe("pending");
+    const device = indexFolder(folder);
+    const [located, untagged, broken] = entries;
+    const summaries = new Map<string, Summary | null>([
+      [located.path, { ...unrated, latitude: 0, longitude: 30 }],
+      [untagged.path, unrated], [broken.path, null],
+    ]);
+    for (const gps of ["with", "without"] as const) {
+      const filter = { ...noFilter, gps };
+      const { candidates, needGps } = galleryCandidates(entries, device, filter, new Set(), scan);
+      expect(filterSummaries(candidates, needGps, filter, new Map()))
+        .toEqual({ entries: [], pending: 3, failed: 0 });
+      expect(filterSummaries(candidates, needGps, filter, summaries))
+        .toEqual({ entries: [gps === "with" ? located : untagged], pending: 0, failed: 1 });
+    }
   });
 
   it("distinguishes unrated photos from pending and unreadable metadata", () => {

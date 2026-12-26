@@ -4,7 +4,14 @@ import { type OpenFolderResult, type PositionSaved, errorMessage, folderGeoPoint
 import { fileName } from "./transfer";
 import type { GeoPoint } from "./types";
 
-export type GpsScan = "pending" | "complete" | "failed";
+export type GpsScan = "pending" | "complete" | "failed" | "unavailable";
+
+export function initialGpsScan(snapshot: OpenFolderResult): GpsScan {
+  // Windows MTP exposes per-photo previews only. Mounted devices with a
+  // native geo snapshot can still use the normal folder scan.
+  if (snapshot.location?.provider === "portable" && !snapshot.geo) return "unavailable";
+  return snapshot.geo?.needsScan === false ? "complete" : "pending";
+}
 
 export function useFolderMap() {
   const [points, setPoints] = useState<{ snapshot?: OpenFolderResult; items: GeoPoint[]; scan: GpsScan }>({
@@ -30,8 +37,9 @@ export function useMapScan(snapshot: OpenFolderResult, showHidden: boolean,
   setOperation: (id:string, label:string | null) => void, notify: (message:string,error?:boolean)=>void) {
   useEffect(() => {
     const currentFolder = snapshot.path;
-    setPoints({ snapshot, items: snapshot.geo?.points ?? [], scan: snapshot.geo?.needsScan === false ? "complete" : "pending" });
-    if (!currentFolder || !snapshot.shots.length || snapshot.geo?.needsScan === false) return;
+    const scan = initialGpsScan(snapshot);
+    setPoints({ snapshot, items: snapshot.geo?.points ?? [], scan });
+    if (!currentFolder || !snapshot.shots.length || scan !== "pending") return;
     let cancelled = false;
     async function scanFolderGps() {
       setOperation("gps", gpsScanStatus(currentFolder));

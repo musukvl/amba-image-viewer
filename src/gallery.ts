@@ -28,7 +28,8 @@ export function galleryCandidates(
     if (search && !preview.name.toLowerCase().includes(search)) continue;
     if (filter.gps !== "any") {
       // The map follows the whole shot. A companion JPEG can have its own GPS.
-      if (gpsScan === "failed" || inspectorTarget(shot, preview.path, index).path !== shot.path) {
+      if (gpsScan === "failed" || gpsScan === "unavailable" ||
+          inspectorTarget(shot, preview.path, index).path !== shot.path) {
         needGps.add(shot.path);
       } else {
         if (!tagged.has(shot.path) && gpsScan === "pending") continue;
