@@ -91,6 +91,7 @@ fn member(entry: &FolderEntry) -> ShotMember {
 pub(crate) struct Names {
     exact: HashMap<OsString, usize>,
     folded: HashMap<OsString, Option<usize>>,
+    xmp_by_stem: HashMap<OsString, Option<usize>>,
 }
 impl Names {
     // Try the longest dot-delimited prefix first, preserving native filenames.
@@ -106,22 +107,30 @@ impl Names {
         None
     }
 
+    fn jpeg_xmp(&self, base: &OsStr) -> Option<usize> {
+        // Only fold the XMP extension on case-sensitive filesystems. An
+        // exact .xmp wins, otherwise a mixed-case match must be unique.
+        self.get(&xmp_name(base), false)
+            .or_else(|| self.xmp_by_stem.get(base).copied().flatten())
+            .or_else(|| cfg!(windows).then(|| self.get(&xmp_name(base), true)).flatten())
+    }
+
     pub fn jpeg_sidecar(&self, path: &Path) -> Option<usize> {
-        self.get(&xmp_name(path.file_name()?), cfg!(windows))
-            .or_else(|| self.get(&xmp_name(path.file_stem()?), cfg!(windows)))
+        self.jpeg_xmp(path.file_name()?)
+            .or_else(|| self.jpeg_xmp(path.file_stem()?))
     }
 
     // Read-only dependencies. Inheriting metadata must never make the shot's
     // sidecar part of a copy, rename or delete of an individual JPEG.
     pub fn jpeg_metadata_sidecars(&self, path: &Path, shot: Option<&Photoshot>) -> [Option<usize>; 2] {
         let (direct, root) = if let Some(shot) = shot.filter(|s| s.is_companion(path)) {
-            let direct = path.file_name().and_then(|name| self.get(&xmp_name(name), cfg!(windows)));
+            let direct = path.file_name().and_then(|name| self.jpeg_xmp(name));
             let root = shot.sidecars.first().and_then(|m| self.get(m.path.file_name()?, false));
             (direct, root)
         } else {
             // A processed JPEG may outlive its RAW. Only strip the .ARW suffix,
             // so that a named edit like DSC01527.small.jpg stays independent.
-            (self.jpeg_sidecar(path), self.get(&xmp_name(capture(path)), cfg!(windows)))
+            (self.jpeg_sidecar(path), self.jpeg_xmp(capture(path)))
         };
         [direct, root.filter(|i| Some(*i) != direct)]
     }
@@ -172,6 +181,11 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
     let mut shots: Vec<Photoshot> = vec![];
     for (i, entry) in entries.iter().enumerate() {
         names.insert(entry.native.file_name().unwrap(), i);
+        if entry.native.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("xmp")) {
+            names.xmp_by_stem.entry(entry.native.file_stem().unwrap().to_owned())
+                .and_modify(|index| *index = None)
+                .or_insert(Some(i));
+        }
     }
     let file = |path: &Path| &entries[names.exact[path.file_name().unwrap()]];
     let sidecar = |base: &OsStr, fold| {
@@ -268,6 +282,16 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
             continue;
         }
         if let Some(owner) = stems.dotted_owner(entry.native.file_name().unwrap()) {
+            // A rejected or ambiguous sidecar must not re-enter a group
+            // rename as a generic dotted output.
+            if entry.native.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("xmp")) {
+                let base = entry.native.file_stem().unwrap();
+                if names.jpeg_xmp(base) != Some(i)
+                    || (!cfg!(windows) && !base.as_encoded_bytes().starts_with(shots[owner].stem().as_encoded_bytes()))
+                {
+                    continue;
+                }
+            }
             shots[owner].artifacts.push(member(entry));
         }
     }
@@ -689,6 +713,39 @@ mod tests {
                 folders::ui_path(&dir.join("AAAA-crop.xmp")),
             ]
         );
+    }
+
+    #[test]
+    fn mixed_case_xmp_extensions_preserve_native_paths_and_metadata() {
+        for name in ["a.XMP", "a.XmP", "a.JPG.XmP"] {
+            let folder = tempfile::tempdir().unwrap();
+            let dir = folders::canonical_directory(folder.path()).unwrap();
+            let photo = dir.join("a.JPG");
+            fs::write(&photo, include_bytes!("../../scripts/fixtures/alpha.jpg")).unwrap();
+            fs::write(dir.join(name), include_bytes!("../../scripts/fixtures/alpha.xmp")).unwrap();
+            assert_eq!(shot_members_for_ops(&photo), [photo.clone(), dir.join(name)]);
+            let data = crate::metadata::read_metadata(&photo).unwrap();
+            assert_eq!(data.rating.as_deref(), Some("4"));
+            let point = crate::metadata::photo_geo_point(&photo, false).unwrap().unwrap();
+            assert_eq!((point.latitude, point.longitude), (30., 40.));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ambiguous_sidecars_are_excluded_from_group_operations() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
+        for name in ["a.jpg", "a.XMP", "a.Xmp", "A.XMP"] {
+            touch(dir, name);
+        }
+        let members = || {
+            let (shots, _, _) = project(&folders::list_directory(dir, true).unwrap());
+            shots[0].group_files().map(|m| m.name.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(members(), ["a.jpg"]);
+        touch(dir, "a.xmp");
+        assert_eq!(members(), ["a.jpg", "a.xmp"]);
     }
 
     #[test]
