@@ -1543,7 +1543,7 @@ mod tests {
     #[test]
     fn rename_shot_preserves_all_suffixes_and_leaves_other_renderings_alone() {
         let dir = temp_dir("rename-all-members");
-        let suffixes = [".ARW", ".ARW.jpg", ".JPG", ".xmp", ".ARW.xmp"];
+        let suffixes = [".ARW", ".ARW.jpg", ".JPG", ".xmp", ".ARW.xmp", ".md", ".edit.small.JPG"];
         for suffix in suffixes {
             fs::write(dir.join(format!("DSC1{suffix}")), suffix).unwrap();
         }

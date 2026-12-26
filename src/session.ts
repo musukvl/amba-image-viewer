@@ -65,14 +65,18 @@ export type TreeEntry = FolderEntry | {
 };
 
 function shotName(shot: FolderEntry) {
-  return shot.isArw ? shot.name : shot.name.replace(/\.jpe?g$/i, "");
+  return shot.isArw ? shot.name : shot.name.replace(/(?:\.arw)?\.jpe?g$/i, "");
+}
+
+function hasGroupedFiles(shot: FolderEntry) {
+  return (shot.members?.length ?? 0) + (shot.artifacts?.length ?? 0) > 1;
 }
 
 export function renameSelection(item: SelectionItem, index: FolderIndex): RenameTarget {
   const row = item.rowPath && index.files.get(item.rowPath);
   if (row) return { kind: row.isDir ? "folder" : "file", name: row.name, path: row.path };
   const card = index.cards.get(item.path);
-  if (card?.isPhotoshot && (card.isArw || (card.members?.length ?? 0) > 1)) {
+  if (card?.isPhotoshot && (card.isArw || hasGroupedFiles(card))) {
     return { kind: "shot", name: shotName(card), path: card.path };
   }
   return { kind: item.isDir ? "folder" : "file", name: item.name, path: item.path };
@@ -83,8 +87,8 @@ export function groupTreeEntries(entries: FolderEntry[], shots: FolderEntry[]): 
   const remaining = new Map(entries.map((entry) => [entry.path, entry]));
   const groups: TreeEntry[] = [];
   for (const shot of shots) {
-    if (!shot.isPhotoshot || !shot.members || shot.members.length < 2) continue;
-    const shotFiles = shot.members
+    if (!shot.isPhotoshot || !hasGroupedFiles(shot)) continue;
+    const shotFiles = [...(shot.members ?? []), ...(shot.artifacts ?? [])]
       .map((path) => remaining.get(path))
       .filter((entry): entry is FolderEntry => !!entry && !entry.isDir);
     if (shotFiles.length < 2) continue;

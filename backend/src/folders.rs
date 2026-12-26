@@ -29,6 +29,8 @@ pub struct FolderEntry {
     pub display_path: Option<String>,
     #[serde(default)]
     pub members: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub artifacts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -310,6 +312,7 @@ fn entry_from_path(path: &Path) -> Result<FolderEntry, String> {
         is_rendering: false,
         display_path: None,
         members: Vec::new(),
+        artifacts: Vec::new(),
         native: path.to_owned(),
     })
 }
@@ -402,6 +405,7 @@ mod tests {
             is_rendering: false,
             display_path: None,
             members: Vec::new(),
+            artifacts: Vec::new(),
             native: Default::default(),
         }
     }

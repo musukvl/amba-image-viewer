@@ -86,8 +86,8 @@ pub fn numbered_name_for(name: impl AsRef<OsStr>, index: u32, is_dir: bool) -> O
 }
 
 pub fn rename_members(shot: &Photoshot, new_stem: &str) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    let old_stem = shot.path.file_stem().ok_or("Missing shot name")?;
-    shot.members()
+    let old_stem = shot.stem();
+    shot.group_files()
         .map(|member| {
             let rest = suffix(&member.path, old_stem)
                 .ok_or("A photoshot member has an unexpected name")?;

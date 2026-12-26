@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     fs,
     path::{Path, PathBuf},
@@ -22,11 +22,22 @@ pub struct Photoshot {
     pub jpegs: Vec<ShotMember>,
     pub sidecars: Vec<ShotMember>,
     pub renderings: Vec<ShotMember>,
+    // Dotted outputs belong in the tree and follow a group rename. They are
+    // independent of the capture's preview, metadata and file operations.
+    artifacts: Vec<ShotMember>,
 }
 
 impl Photoshot {
     pub fn members(&self) -> impl Iterator<Item = &ShotMember> {
         self.arw.iter().chain(&self.jpegs).chain(&self.sidecars)
+    }
+
+    pub fn group_files(&self) -> impl Iterator<Item = &ShotMember> {
+        self.members().chain(&self.artifacts)
+    }
+
+    pub fn stem(&self) -> &OsStr {
+        capture(&self.path)
     }
 
     pub fn is_companion(&self, path: &Path) -> bool {
@@ -82,6 +93,19 @@ pub(crate) struct Names {
     folded: HashMap<OsString, Option<usize>>,
 }
 impl Names {
+    // Try the longest dot-delimited prefix first, preserving native filenames.
+    fn dotted_owner(&self, name: &OsStr) -> Option<usize> {
+        let mut path = Path::new(name);
+        while path.extension().is_some() {
+            let stem = path.file_stem()?;
+            if let Some(owner) = self.get(stem, true) {
+                return Some(owner);
+            }
+            path = Path::new(stem);
+        }
+        None
+    }
+
     pub fn jpeg_sidecar(&self, path: &Path) -> Option<usize> {
         self.get(&xmp_name(path.file_name()?), cfg!(windows))
             .or_else(|| self.get(&xmp_name(path.file_stem()?), cfg!(windows)))
@@ -148,11 +172,12 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
             .filter(|e| !e.is_dir)
     };
 
-    for entry in entries
-        .iter()
-        .filter(|e| e.is_arw)
-        .chain(entries.iter().filter(|e| e.is_jpeg))
-    {
+    // Process originals before their edits even when "a.edit.jpg" sorts before "a.jpg".
+    let mut jpegs: Vec<_> = entries.iter().filter(|e| e.is_jpeg).collect();
+    jpegs.sort_by_cached_key(|e| {
+        memchr::memchr_iter(b'.', capture(&e.native).as_encoded_bytes()).count()
+    });
+    for entry in entries.iter().filter(|e| e.is_arw).chain(jpegs) {
         let stem = capture(&entry.native);
         if entry.is_jpeg {
             if let Some(i) = stems
@@ -165,6 +190,11 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
                 } else {
                     shot.renderings.push(member(entry));
                 }
+                continue;
+            }
+            if let Some(owner) = stems.dotted_owner(stem) {
+                shots[owner].renderings.push(member(entry));
+                shots[owner].artifacts.push(member(entry));
                 continue;
             }
             if let Some(owner) = stem.to_str().and_then(|s| {
@@ -191,10 +221,9 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
             },
             sidecars: vec![],
             renderings: vec![],
+            artifacts: vec![],
         });
     }
-    shots.sort_by_cached_key(|s| s.name.to_lowercase());
-    let mut cards = Vec::new();
     for shot in &mut shots {
         if let Some(raw) = &shot.arw {
             shot.jpegs.sort_by_key(|jpeg| jpeg_preview_rank(&jpeg.name));
@@ -211,6 +240,23 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
         } else if let Some(xmp) = jpeg_xmp(&shot.path) {
             shot.sidecars.push(member(xmp));
         }
+    }
+    let sidecars: HashSet<_> = shots
+        .iter()
+        .flat_map(|shot| &shot.sidecars)
+        .map(|m| names.exact[m.path.file_name().unwrap()])
+        .collect();
+    for (i, entry) in entries.iter().enumerate() {
+        if entry.is_dir || entry.is_arw || entry.is_jpeg || sidecars.contains(&i) {
+            continue;
+        }
+        if let Some(owner) = stems.dotted_owner(entry.native.file_name().unwrap()) {
+            shots[owner].artifacts.push(member(entry));
+        }
+    }
+    shots.sort_by_cached_key(|s| s.name.to_lowercase());
+    let mut cards = Vec::new();
+    for shot in &shots {
         let primary = file(&shot.path);
         cards.push(FolderEntry {
             name: shot.name.clone(),
@@ -219,6 +265,11 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
             size: shot.members().map(|m| file(&m.path).size).sum(),
             display_path: shot.jpegs.first().map(|m| file(&m.path).path.clone()),
             members: shot.members().map(|m| file(&m.path).path.clone()).collect(),
+            artifacts: shot
+                .artifacts
+                .iter()
+                .map(|m| file(&m.path).path.clone())
+                .collect(),
             ..primary.clone()
         });
         for (jpeg, rendering) in shot
@@ -523,6 +574,65 @@ mod tests {
         assert_eq!(display_image_path(&camera), camera);
         assert_eq!(shot_members_for_ops(&raw).len(), 4);
         assert_eq!(shot_members_for_ops(&camera), vec![camera]);
+    }
+
+    #[test]
+    fn dotted_outputs_group_without_becoming_raw_previews_or_companions() {
+        let dir = folders::canonical_directory(&temp_dir("dotted-outputs")).unwrap();
+        let stem = "2025-01-25 18-08-08";
+        let name = |suffix: &str| format!("{stem}.{suffix}");
+        let path = |suffix: &str| folders::ui_path(&dir.join(name(suffix)));
+        for suffix in ["ARW", "xmp", "md", "xxxx.JPG", "edit.small.jpg"] {
+            touch(&dir, &name(suffix));
+        }
+        fs::create_dir(dir.join(name("exports"))).unwrap();
+        touch(&dir, "2025-01-25 18-08-080.md");
+
+        for preview in [None, Some("jpg"), Some("ARW.jpg")] {
+            if let Some(suffix) = preview {
+                touch(&dir, &name(suffix));
+            }
+            let entries = folders::list_directory(&dir, false).unwrap();
+            let cards = folder_view_items(&dir, &entries);
+            assert_eq!(shot_count(&cards), 1);
+            let shot = cards.iter().find(|c| c.is_photoshot).unwrap();
+            assert_eq!(shot.display_path, preview.map(path));
+            assert_eq!(shot.artifacts.len(), 3);
+            for suffix in ["md", "xxxx.JPG", "edit.small.jpg"] {
+                assert!(shot.artifacts.contains(&path(suffix)));
+                assert!(!shot.members.contains(&path(suffix)));
+            }
+            for suffix in ["xxxx.JPG", "edit.small.jpg"] {
+                let edit = cards.iter().find(|c| c.path == path(suffix)).unwrap();
+                assert!(edit.is_rendering);
+                assert_eq!(edit.display_path.as_ref(), Some(&edit.path));
+            }
+        }
+        assert_eq!(shot_members_for_ops(&dir.join(name("ARW"))).len(), 4);
+        let edit = dir.join(name("xxxx.JPG"));
+        assert_eq!(shot_members_for_ops(&edit), vec![edit]);
+    }
+
+    #[test]
+    fn longest_capture_wins_and_jpeg_only_groups_ignore_listing_order() {
+        let dir = temp_dir("nested-dotted");
+        for name in [
+            "A.ARW", "A.v2.ARW", "A.v2.jpg", "A.v2.edit.jpg", "A.v2.md",
+            "B.edit.jpeg", "B.jpg", "B.md", "C.edit.jpg",
+        ] {
+            touch(&dir, name);
+        }
+        let entries = folders::list_directory(&dir, false).unwrap();
+        let (shots, cards, _) = project(&entries);
+        assert_eq!(shot_count(&cards), 4);
+        let group = |name| {
+            shots.iter().find(|s| s.name == name).unwrap().group_files()
+                .map(|m| m.name.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(group("A"), ["A.ARW"]);
+        assert_eq!(group("A.v2"), ["A.v2.ARW", "A.v2.jpg", "A.v2.edit.jpg", "A.v2.md"]);
+        assert_eq!(group("B.jpg"), ["B.jpg", "B.edit.jpeg", "B.md"]);
+        assert_eq!(group("C.edit.jpg"), ["C.edit.jpg"]);
     }
 
     #[test]

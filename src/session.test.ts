@@ -183,6 +183,26 @@ describe("folder session", () => {
     expect(treeRange(expanded, raw.path, xmp.path, index)?.map((item) => item.path))
       .toEqual([raw.path, camera.path]);
   });
+  it("shows dotted artifacts once without redirecting their selections to the RAW", () => {
+    const data = fixture();
+    const [raw, jpeg] = data.entries;
+    const edit = { ...jpeg, name: "A.small.JPG", path: "/photos/A.small.JPG", isRendering: true };
+    const note = { ...raw, name: "A.md", path: "/photos/A.md" };
+    const shot = {
+      ...data.shots[0], name: "A", isArw: true, displayPath: null,
+      members: [raw.path], artifacts: [edit.path, note.path],
+    };
+    const entries = [note, edit, raw];
+    const shots = [edit, shot];
+    const index = indexFolder({ ...data, entries, shots });
+    expect(groupTreeEntries(entries, shots)).toEqual([{
+      name: "A", path: raw.path, isDir: false, shotFiles: [raw, edit, note],
+    }]);
+    expect(previewFile(shot, index)).toBe(raw);
+    expect(previewFile(edit, index)).toBe(edit);
+    expect(resolveRow(edit, index).path).toBe(edit.path);
+    expect(resolveRow(note, index)).toMatchObject({ path: note.path, isJpeg: false });
+  });
   it("keeps single files flat and never invents missing companions", () => {
     const data = fixture();
     const [raw, , , other] = data.entries;

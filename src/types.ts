@@ -36,6 +36,7 @@ export type FolderEntry = {
   isRendering?: boolean;
   displayPath?: string | null;
   members?: string[];
+  artifacts?: string[];
 };
 
 export type Histogram = {

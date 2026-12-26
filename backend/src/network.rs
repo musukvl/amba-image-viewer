@@ -234,6 +234,7 @@ pub fn list_smb_server(raw: &str) -> Result<OpenFolderResult, String> {
             is_rendering: false,
             display_path: None,
             members: Vec::new(),
+            artifacts: Vec::new(),
             native: Default::default(),
         })
         .collect::<Vec<_>>();

@@ -68,6 +68,8 @@ Amba groups a Sony RAW file and its companions in the same folder into one **pho
 
 Extensions are case-insensitive. With neither JPEG present, Amba uses the preview embedded in the RAW. With both present, open the `DSC06315` card for the processed image or the `DSC06315.JPG` card for the camera image. The viewer header shows the displayed filename. Select either JPEG in the file tree to inspect its own embedded EXIF.
 
+In **Shots** view, files such as `DSC06315.md`, `DSC06315.small.jpg` and `DSC06315.edit.web.JPG` appear under `DSC06315` and follow a photoshot rename. Each edited JPEG keeps its own thumbnail and opens independently. These extra files never supply the RAW preview. Select them separately to copy, move, delete or geotag them.
+
 **Set position** on the shot or either companion writes the coordinates to `DSC06315.xmp` and updates EXIF in every matching JPEG. A separate edit like `DSC06315-crop.jpg` remains independent. For a standalone JPEG, Amba writes GPS to EXIF only.
 
 The map centers on the first selected photo with GPS. Otherwise it uses your last pick in this folder, a nearby photo from the folder, or your last pick anywhere. Amba remembers the last map click across restarts, even if you cancel. Only **Save** writes coordinates to files.
