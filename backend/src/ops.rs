@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    ffi::{OsStr, OsString},
     fs,
     path::{Path, PathBuf},
 };
@@ -134,10 +135,7 @@ pub fn keep_both_path(dest: &Path) -> PathBuf {
         return dest.to_path_buf();
     }
     let parent = dest.parent().unwrap_or_else(|| Path::new(""));
-    let original = dest
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("file");
+    let original = dest.file_name().unwrap();
     let is_dir = dest.is_dir();
     for index in 1..10_000 {
         let candidate = parent.join(numbered_name_for(original, index, is_dir));
@@ -150,9 +148,9 @@ pub fn keep_both_path(dest: &Path) -> PathBuf {
 
 fn keep_both_primary_name(
     dest_dir: &Path,
-    primary_name: &str,
-    extra_names_for_primary: impl Fn(&str) -> Vec<String>,
-) -> String {
+    primary_name: &OsStr,
+    extra_names_for_primary: impl Fn(&OsStr) -> Vec<OsString>,
+) -> OsString {
     let is_dir = dest_dir.join(primary_name).is_dir();
     for index in 0..10_000 {
         let candidate_name = numbered_name_for(primary_name, index, is_dir);
@@ -164,7 +162,7 @@ fn keep_both_primary_name(
             return candidate_name;
         }
     }
-    primary_name.to_string()
+    primary_name.to_owned()
 }
 
 fn preserve_modified(source: &Path, dest: &Path) {
@@ -511,13 +509,8 @@ fn transfer_paths(
         }
 
         let unit = unit_for(&source_path);
-        let primary_name = unit
-            .primary
-            .file_name()
-            .and_then(|value| value.to_str())
-            .ok_or_else(|| "Path not found".to_string())?
-            .to_string();
-        let extra_namer = |candidate: &str| {
+        let primary_name = unit.primary.file_name().ok_or("Path not found")?.to_owned();
+        let extra_namer = |candidate: &OsStr| {
             unit.extras
                 .iter()
                 .map(|extra| extra_dest_name(extra, &unit.primary, candidate))
@@ -551,9 +544,8 @@ fn transfer_paths(
                     dest_name = if unit.extras.is_empty() {
                         keep_both_path(&primary_dest)
                             .file_name()
-                            .and_then(|value| value.to_str())
-                            .unwrap_or(&primary_name)
-                            .to_string()
+                            .unwrap()
+                            .to_owned()
                     } else {
                         keep_both_primary_name(&dest_dir, &primary_name, &extra_namer)
                     };
@@ -574,11 +566,13 @@ fn transfer_paths(
         }
 
         let final_primary = dest_dir.join(&dest_name);
-        let previous_extras = if replacing {
-            unit_for(&final_primary).extras
-        } else {
-            Vec::new()
-        };
+        // An existing JPEG can be a companion of a different RAW primary.
+        // Replacing the JPEG must not trash that shot or the new file itself.
+        let previous_extras = replacing
+            .then(|| unit_for(&final_primary))
+            .filter(|old| same_path(&old.primary, &final_primary))
+            .map(|old| old.extras)
+            .unwrap_or_default();
         let primary = transfer_file(&unit.primary, &final_primary, move_items, replacing);
         let blocked = primary.status == Status::Failed;
         outcomes.push(primary);
@@ -630,7 +624,7 @@ fn failures(outcomes: &[Outcome]) -> Option<String> {
 }
 
 fn dest_conflict_for_unit(unit: &TransferUnit, dest_dir: &Path) -> bool {
-    let Some(primary_name) = unit.primary.file_name().and_then(|value| value.to_str()) else {
+    let Some(primary_name) = unit.primary.file_name() else {
         return false;
     };
     let primary_dest = dest_dir.join(primary_name);
@@ -825,6 +819,54 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         crate::folders::canonical_directory(&dir).unwrap()
+    }
+
+    #[test]
+    fn replacing_an_existing_raw_companion_keeps_the_shot_and_new_jpeg() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        for name in ["A.ARW", "A.jpg", "A.xmp"] {
+            fs::write(dst.path().join(name), b"old").unwrap();
+        }
+        let jpg = src.path().join("A.jpg");
+        fs::write(&jpg, b"new").unwrap();
+        let result = copy_paths(
+            &[crate::folders::ui_path(&jpg)],
+            dst.path(),
+            ConflictChoice::Replace,
+        )
+        .unwrap();
+        assert!(result.partial_failure.is_none());
+        assert_eq!(fs::read(dst.path().join("A.jpg")).unwrap(), b"new");
+        assert_eq!(fs::read(dst.path().join("A.xmp")).unwrap(), b"old");
+        assert_eq!(fs::read(dst.path().join("A.ARW")).unwrap(), b"old");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn non_utf8_shot_copy_keep_both_and_rename_use_native_paths() {
+        use std::os::unix::ffi::OsStrExt;
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let raw = src.path().join(OsStr::from_bytes(b"\xff.ARW"));
+        let jpg = src.path().join(OsStr::from_bytes(b"\xff.ARW.jpg"));
+        fs::write(&raw, b"raw").unwrap();
+        fs::write(&jpg, b"jpg").unwrap();
+        for _ in 0..2 {
+            let result = copy_paths(
+                &[crate::folders::ui_path(&raw)],
+                dst.path(),
+                ConflictChoice::KeepBoth,
+            )
+            .unwrap();
+            assert!(result.partial_failure.is_none());
+        }
+        assert_eq!(
+            fs::read(dst.path().join(OsStr::from_bytes(b"\xff (1).ARW.jpg"))).unwrap(),
+            b"jpg"
+        );
+        rename_target(&raw, "New", "shot").unwrap();
+        assert_eq!(fs::read(src.path().join("New.ARW.jpg")).unwrap(), b"jpg");
     }
 
     #[test]

@@ -1,8 +1,6 @@
-use crate::{
-    folders::{is_jpeg_path, names_equal},
-    photoshot::Photoshot,
-};
+use crate::photoshot::Photoshot;
 use serde::Deserialize;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -26,67 +24,34 @@ pub fn validate_name(name: &str) -> Result<&str, String> {
     Ok(trimmed)
 }
 
-pub fn extra_dest_name(extra: &Path, old_primary: &Path, new_primary_name: &str) -> String {
-    let extra_name = extra
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    if is_jpeg_path(old_primary) && extra_name.to_ascii_lowercase().ends_with(".xmp") {
-        return sidecar_name_for(new_primary_name, extra, old_primary);
+// Compare native stems without decoding arbitrary Unix bytes. Only the known
+// extension chain needs to be text, including .ARW.jpg and .jpg.xmp.
+fn suffix<'a>(member: &'a Path, stem: &OsStr) -> Option<&'a str> {
+    let name = member.file_name()?.as_encoded_bytes();
+    let prefix = stem.as_encoded_bytes();
+    if !name.get(..prefix.len())?.eq_ignore_ascii_case(prefix) {
+        return None;
     }
-    let old_stem = old_primary
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    let new_stem = Path::new(new_primary_name)
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or(new_primary_name);
-    if extra_name.len() >= old_stem.len()
-        && (extra_name.starts_with(old_stem)
-            || (cfg!(windows)
-                && extra_name
-                    .to_ascii_lowercase()
-                    .starts_with(&old_stem.to_ascii_lowercase())))
-    {
-        format!("{new_stem}{}", &extra_name[old_stem.len()..])
-    } else {
-        extra_name.to_string()
-    }
+    let rest = std::str::from_utf8(&name[prefix.len()..]).ok()?;
+    rest.starts_with('.').then_some(rest)
 }
 
-fn sidecar_name_for(new_jpeg_name: &str, old_sidecar: &Path, old_jpeg: &Path) -> String {
-    let old_sidecar_name = old_sidecar
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    let old_jpeg_name = old_jpeg
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    if names_equal(old_sidecar_name, &format!("{old_jpeg_name}.xmp")) {
-        format!("{new_jpeg_name}.xmp")
-    } else {
-        let stem = Path::new(new_jpeg_name)
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or(new_jpeg_name);
-        format!("{stem}.xmp")
+pub fn extra_dest_name(
+    extra: &Path,
+    old_primary: &Path,
+    new_primary_name: impl AsRef<OsStr>,
+) -> OsString {
+    let new = Path::new(new_primary_name.as_ref());
+    let original = extra.file_name().unwrap();
+    if new.file_name() == old_primary.file_name() {
+        return original.to_owned();
     }
-}
-
-fn split_name(name: &str) -> (String, Option<String>) {
-    let path = Path::new(name);
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or(name)
-        .to_string();
-    let ext = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(str::to_string);
-    (stem, ext)
+    let Some(rest) = suffix(extra, old_primary.file_stem().unwrap()) else {
+        return original.to_owned();
+    };
+    let mut name = new.file_stem().unwrap().to_owned();
+    name.push(rest);
+    name
 }
 
 fn looks_like_file_extension(ext: &str) -> bool {
@@ -97,41 +62,41 @@ fn looks_like_file_extension(ext: &str) -> bool {
     )
 }
 
-pub fn numbered_name_for(name: &str, index: u32, is_dir: bool) -> String {
+pub fn numbered_name_for(name: impl AsRef<OsStr>, index: u32, is_dir: bool) -> OsString {
+    let name = name.as_ref();
     if index == 0 {
-        return name.to_string();
+        return name.to_owned();
     }
-    if is_dir {
-        return format!("{name} ({index})");
+    let path = Path::new(name);
+    let ext = path
+        .extension()
+        .and_then(OsStr::to_str)
+        .filter(|ext| !is_dir && looks_like_file_extension(ext));
+    let mut out = if ext.is_some() {
+        path.file_stem().unwrap()
+    } else {
+        name
     }
-    let (stem, ext) = split_name(name);
-    match ext {
-        Some(ext) if looks_like_file_extension(&ext) => format!("{stem} ({index}).{ext}"),
-        _ => format!("{name} ({index})"),
+    .to_owned();
+    out.push(format!(" ({index})"));
+    if let Some(ext) = ext {
+        out.push(format!(".{ext}"));
     }
+    out
 }
 
 pub fn rename_members(shot: &Photoshot, new_stem: &str) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    let path = &shot.path;
-    let old_stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .ok_or("Missing shot name")?;
-    let mut moves = Vec::new();
-    for member in shot.members() {
-        // Preserve the exact extension chain and casing, including .ARW.jpg and .ARW.xmp.
-        let suffix = member
-            .name
-            .get(old_stem.len()..)
-            .filter(|suffix| {
-                suffix.starts_with('.')
-                    && member.name[..old_stem.len()].eq_ignore_ascii_case(old_stem)
-            })
-            .ok_or("A photoshot member has an unexpected name")?;
-        let dest = member.path.with_file_name(format!("{new_stem}{suffix}"));
-        moves.push((member.path.clone(), dest));
-    }
-    Ok(moves)
+    let old_stem = shot.path.file_stem().ok_or("Missing shot name")?;
+    shot.members()
+        .map(|member| {
+            let rest = suffix(&member.path, old_stem)
+                .ok_or("A photoshot member has an unexpected name")?;
+            Ok((
+                member.path.clone(),
+                member.path.with_file_name(format!("{new_stem}{rest}")),
+            ))
+        })
+        .collect()
 }
 
 pub fn transfer_choice(

@@ -49,10 +49,8 @@ pub fn is_arw_name(name: &str) -> bool {
 }
 
 pub fn is_arw_path(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|value| value.to_str())
-        .map(is_arw_name)
-        .unwrap_or(false)
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("arw"))
 }
 
 fn file_stem_name(name: &str) -> &str {
@@ -79,11 +77,16 @@ fn member(entry: &FolderEntry) -> ShotMember {
 
 // Only fall back to case-insensitive matches when there is one possible owner.
 #[derive(Default)]
-struct Names {
+pub(crate) struct Names {
     exact: HashMap<OsString, usize>,
     folded: HashMap<OsString, Option<usize>>,
 }
 impl Names {
+    pub fn jpeg_sidecar(&self, path: &Path) -> Option<usize> {
+        self.get(&xmp_name(path.file_name()?), cfg!(windows))
+            .or_else(|| self.get(&xmp_name(path.file_stem()?), cfg!(windows)))
+    }
+
     fn insert(&mut self, name: &OsStr, i: usize) {
         self.exact.insert(name.to_owned(), i);
         self.folded
@@ -124,18 +127,25 @@ pub fn xmp_name(base: &OsStr) -> OsString {
     name
 }
 
-pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>) {
+pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Names) {
     let mut names = Names::default();
     let mut stems = Names::default();
     let mut shots: Vec<Photoshot> = vec![];
-    for (i, entry) in entries.iter().enumerate().filter(|(_, e)| !e.is_dir) {
+    for (i, entry) in entries.iter().enumerate() {
         names.insert(entry.native.file_name().unwrap(), i);
     }
     let file = |path: &Path| &entries[names.exact[path.file_name().unwrap()]];
-    let sidecar = |base: &OsStr, fold| names.get(&xmp_name(base), fold).map(|i| &entries[i]);
+    let sidecar = |base: &OsStr, fold| {
+        names
+            .get(&xmp_name(base), fold)
+            .map(|i| &entries[i])
+            .filter(|e| !e.is_dir)
+    };
     let jpeg_xmp = |path: &Path| {
-        sidecar(path.file_name()?, cfg!(windows))
-            .or_else(|| sidecar(path.file_stem()?, cfg!(windows)))
+        names
+            .jpeg_sidecar(path)
+            .map(|i| &entries[i])
+            .filter(|e| !e.is_dir)
     };
 
     for entry in entries
@@ -234,7 +244,7 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>) {
         }
     }
     cards.sort_by_cached_key(|e| e.name.to_lowercase());
-    (shots, cards)
+    (shots, cards, names)
 }
 
 #[cfg(test)]
@@ -277,7 +287,7 @@ pub fn shot_members_for_ops(path: &Path) -> Vec<PathBuf> {
     };
     if shot.is_rendering(path) {
         let mut members = vec![path.to_path_buf()];
-        if let Some(sidecar) = folders::find_sidecar(path) {
+        if let Some(sidecar) = folders::find_sidecar(path).filter(|p| p.is_file()) {
             members.push(sidecar);
         }
         return members;

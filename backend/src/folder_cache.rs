@@ -22,6 +22,7 @@ pub struct Directory {
     pub shots: Vec<Photoshot>,
     pub cards: Vec<FolderEntry>,
     by_member: HashMap<PathBuf, usize>,
+    pub names: photoshot::Names,
 }
 
 impl Directory {
@@ -121,7 +122,7 @@ fn load_directory(
             return Ok(directory);
         }
     }
-    let (shots, cards) = photoshot::project(&entries);
+    let (shots, cards, names) = photoshot::project(&entries);
     let mut by_member = HashMap::new();
     for (index, shot) in shots.iter().enumerate() {
         for member in shot.members().chain(&shot.renderings) {
@@ -134,6 +135,7 @@ fn load_directory(
         shots,
         cards,
         by_member,
+        names,
     });
     if let Ok(mut guard) = cache().lock() {
         // A watch event or a write may have invalidated this read while it was in flight.
@@ -227,7 +229,7 @@ pub fn store_gps(path: &Path, stamp: &str, value: Option<(f64, f64)>) {
     }
 }
 
-pub fn folder_stamp(directory: &Directory) -> Result<String,String> {
+pub fn folder_stamp(directory: &Directory) -> Result<String, String> {
     let mut stamps = vec![];
     for member in directory.cards.iter().flat_map(|card| &card.members) {
         crate::workers::checkpoint()?;

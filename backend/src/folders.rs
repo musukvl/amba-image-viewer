@@ -6,8 +6,6 @@ use std::{
 
 use serde::Serialize;
 
-
-
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderEntry {
@@ -79,7 +77,9 @@ pub fn local_fs_ui_path(path: &Path) -> String {
 }
 
 pub fn ui_path(path: &Path) -> String {
-    if path.to_str().is_none() { return local_fs_ui_path(path); }
+    if path.to_str().is_none() {
+        return local_fs_ui_path(path);
+    }
     if let Some(network) = crate::network::network_ui_path(path) {
         return network;
     }
@@ -153,14 +153,6 @@ pub fn is_jpeg_path(path: &Path) -> bool {
     }
     #[cfg(not(unix))]
     false
-}
-
-pub fn names_equal(left: &str, right: &str) -> bool {
-    if cfg!(windows) {
-        left.eq_ignore_ascii_case(right)
-    } else {
-        left == right
-    }
 }
 
 pub fn is_hidden_entry(name: &str, metadata: &fs::Metadata) -> bool {
@@ -270,11 +262,14 @@ pub fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
     Ok(canonical_location(path))
 }
 
-fn canonical_location(path:&Path) -> PathBuf {
+fn canonical_location(path: &Path) -> PathBuf {
     let resolved = simplify_path(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
     #[cfg(windows)]
-    if path.to_str().is_some_and(|p| p.as_bytes().get(1) == Some(&b':')) &&
-        resolved.to_str().is_some_and(crate::network::is_unc_path) {
+    if path
+        .to_str()
+        .is_some_and(|p| p.as_bytes().get(1) == Some(&b':'))
+        && resolved.to_str().is_some_and(crate::network::is_unc_path)
+    {
         // Keep navigation and selection in the mapped drive's namespace.
         return std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     }
@@ -334,7 +329,7 @@ pub fn list_directory(path: &Path, show_hidden: bool) -> Result<Vec<FolderEntry>
     let canonical = canonical_directory(path)?;
     let mut entries = Vec::new();
     #[cfg(test)]
-    LISTINGS.with(|n| n.set(n.get()+1));
+    LISTINGS.with(|n| n.set(n.get() + 1));
     let reader = fs::read_dir(&canonical).map_err(|err| io_error_message(err, &canonical))?;
     for item in reader {
         crate::workers::checkpoint()?;
@@ -373,29 +368,9 @@ pub fn folder_result(local: &Path, show_hidden: bool) -> Result<OpenFolderResult
 /// Prefer `name.jpg.xmp` over `name.xmp`. Matching follows platform case rules and
 /// returns the actual on-disk path.
 pub fn find_sidecar(jpeg_path: &Path) -> Option<PathBuf> {
-    let parent = jpeg_path.parent()?;
-    let file_name = jpeg_path.file_name()?.to_str()?;
-    let preferred = format!("{file_name}.xmp");
-    let stem = jpeg_path.file_stem()?.to_str()?;
-    let alternate = format!("{stem}.xmp");
-
-    let mut preferred_match = None;
-    let mut alternate_match = None;
-    #[cfg(test)]
-    LISTINGS.with(|n| n.set(n.get()+1));
-    let reader = fs::read_dir(parent).ok()?;
-    for item in reader.flatten() {
-        let name = item.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if names_equal(name, &preferred) {
-            preferred_match = Some(item.path());
-        } else if names_equal(name, &alternate) {
-            alternate_match = Some(item.path());
-        }
-    }
-    preferred_match.or(alternate_match)
+    let directory = crate::folder_cache::snapshot(jpeg_path.parent()?, true).ok()?;
+    let index = directory.names.jpeg_sidecar(jpeg_path)?;
+    Some(directory.entries[index].native.clone())
 }
 
 #[cfg(test)]
@@ -473,11 +448,22 @@ mod tests {
         let hidden = list_directory(&dir, false).unwrap();
         let shown = list_directory(&dir, true).unwrap();
         assert_eq!(
-            hidden.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            hidden
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["visible.txt"]
         );
-        assert!(shown.iter().any(|entry| entry.name == ".secret" && entry.is_hidden));
-        assert!(shown.iter().any(|entry| entry.name == "visible.txt" && !entry.is_hidden));
+        assert!(
+            shown
+                .iter()
+                .any(|entry| entry.name == ".secret" && entry.is_hidden)
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|entry| entry.name == "visible.txt" && !entry.is_hidden)
+        );
     }
 
     #[test]
@@ -611,7 +597,10 @@ mod tests {
         assert!(!roots.is_empty());
         for root in roots {
             assert!(Path::new(&root).is_dir(), "{root} should be a directory");
-            assert!(!root.contains(r"\\?\"), "{root} should not use a verbatim prefix");
+            assert!(
+                !root.contains(r"\\?\"),
+                "{root} should not use a verbatim prefix"
+            );
         }
     }
 
