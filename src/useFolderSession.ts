@@ -14,6 +14,8 @@ import {
 import { initialSession, sessionReducer, type NavigationTarget } from "./session";
 import { openingFolderStatus } from "./status";
 
+const SHOW_HIDDEN_KEY = "amba.showHidden";
+
 export function useFolderSession(
   setOperation: (id: string, message: string | null) => void,
   notify: (message: string, error?: boolean) => void,
@@ -27,9 +29,9 @@ export function useFolderSession(
   const generation = useRef(0);
   const navigationId = useRef(0);
   const navigating = useRef(false);
-  const hidden = useRef(false);
-  const pendingHidden = useRef(false);
-  const [requestedHidden, setRequestedHidden] = useState(false);
+  const [requestedHidden, setRequestedHidden] = useState(() => localStorage.getItem(SHOW_HIDDEN_KEY) === "true");
+  const hidden = useRef(requestedHidden);
+  const pendingHidden = useRef(requestedHidden);
   const [addressValue, setAddressValue] = useState("");
 
   const load = useCallback(
@@ -145,6 +147,10 @@ export function useFolderSession(
     navigateTo,
     refreshFolder,
     goUp: () => session.folder.location ? navigateTo(session.folder.location.parent) : load(currentFolder, "parent"),
-    setShowHidden: (value: boolean) => void load(currentFolder, "refresh", value),
+    setShowHidden: async (value: boolean) => {
+      if (await load(currentFolder, "refresh", value)) {
+        localStorage.setItem(SHOW_HIDDEN_KEY, String(value));
+      }
+    },
   };
 }

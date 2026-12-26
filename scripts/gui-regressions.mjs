@@ -15,18 +15,20 @@ function folder(...names) {
   }
   return dir;
 }
-const env = { ...process.env, HOME: root, XDG_CONFIG_HOME: root + "/config",
+const env = { ...process.env, HOME: root, AMBA_CONFIG_DIR: path.join(root, "settings"), XDG_CONFIG_HOME: root + "/config",
   XDG_CACHE_HOME: root + "/cache", XDG_DATA_HOME: root + "/data" };
 delete env.VITE_DEV_SERVER_URL;
 delete env.WAYLAND_DISPLAY;
 const app = await _electron.launch({
-  executablePath: electron, args: ["--no-sandbox", "--ozone-platform=x11", "."], env,
+  executablePath: electron, args: ["--no-sandbox", "--ozone-platform=x11", "--user-data-dir=" + path.join(root, "profile"), "."], env,
 });
 try {
   const page = await app.firstWindow();
   page.setDefaultTimeout(10000);
   const address = page.locator(".address-input");
   const cards = page.locator(".thumb-card");
+  const options = page.getByRole("button", { name: "File tree options" });
+  const hidden = page.getByRole("menuitemcheckbox", { name: "Show hidden" });
   const key = shortcut => page.keyboard.press(shortcut);
   async function navigate(dir, waitForInfo = true) {
     await address.fill(dir);
@@ -39,6 +41,33 @@ try {
       dir => document.querySelector(".info-pane")?.innerText.includes(dir), dir);
   }
   await page.waitForFunction(() => document.querySelector(".address-input")?.value);
+  const treeFolder = folder("sample.jpg", "sample.xmp", ".hidden.jpg");
+  await navigate(treeFolder);
+  assert.equal(await cards.count(), 1);
+  await options.click();
+  assert.equal(await hidden.getAttribute("aria-checked"), "false");
+  await hidden.click();
+  await cards.nth(1).waitFor();
+  await options.click();
+  assert.equal(await hidden.getAttribute("aria-checked"), "true");
+  await hidden.click();
+  await cards.nth(1).waitFor({ state: "detached" });
+  await cards.first().dblclick();
+  const viewer = page.locator(".jpeg-viewer");
+  await viewer.waitFor();
+  await page.locator(".tree-shot[aria-expanded=true]").first().waitFor();
+  await options.click();
+  await hidden.focus();
+  await key("Escape");
+  await hidden.waitFor({ state: "hidden" });
+  assert(await viewer.isVisible());
+  await options.click();
+  await page.getByRole("menuitem", { name: "Collapse all" }).click();
+  assert.equal(await page.getByLabel("Collapse folder").count(), 0);
+  assert(await viewer.isVisible());
+  assert.equal(await address.inputValue(), treeFolder);
+  await key("Escape");
+  console.log("PASS file tree options and viewer selection");
   await navigate(folder("alpha.jpg", "alpha.xmp"));
   await cards.first().click();
   await key("Control+c");
@@ -64,7 +93,9 @@ try {
   await count.getByText("1 / 2", { exact: true }).waitFor();
   assert.deepEqual(await page.locator(".selected.thumb-card").allTextContents(), ["a.jpg"]);
   await key("Control+h");
-  await page.waitForFunction(() => document.querySelector(".show-hidden input").checked);
+  await options.click();
+  assert.equal(await hidden.getAttribute("aria-checked"), "true");
+  await key("Escape");
   // A watcher refresh changes the index as well. Wait for the new total.
   fs.copyFileSync(path.join(filtered, "b.jpg"), path.join(filtered, "c.jpg"));
   await count.getByText("1 / 3", { exact: true }).waitFor();
@@ -75,6 +106,10 @@ try {
   await key("Delete");
   assert.equal(await page.locator(".delete-confirm").count(), 0);
   console.log("PASS #112 rating selection through filtering and refresh");
+  await page.reload();
+  await options.click();
+  assert.equal(await hidden.getAttribute("aria-checked"), "true");
+  console.log("PASS hidden file preference after reload");
 } finally {
   await app.close();
   fs.rmSync(root, { recursive: true });

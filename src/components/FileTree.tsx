@@ -4,6 +4,7 @@ import { AMBA_DRAG_TYPE, parentPath, locationKey, pathsEqual, isFolderAncestor a
 import { groupTreeEntries, visibleTreeRows, type TreeEntry } from "../session";
 import type { FolderEntry, RenameTarget, SelectionItem, TreeLocation } from "../types";
 import { FileName } from "./FileName";
+import { FileTreeOptions } from "./FileTreeOptions";
 
 type FileTreeProps = {
   ready: boolean;
@@ -11,6 +12,8 @@ type FileTreeProps = {
   roots: TreeLocation[];
   currentFolder: string;
   showHidden: boolean;
+  requestedHidden: boolean;
+  onShowHiddenChange: (value: boolean) => void;
   selectedPaths: Set<string>;
   loadChildren: (path: string) => Promise<OpenFolderResult>;
   onSelect: (item: SelectionItem, event: MouseEvent, rows: SelectionItem[]) => void;
@@ -128,6 +131,8 @@ export function FileTree({
   roots,
   currentFolder: folderPath,
   showHidden,
+  requestedHidden,
+  onShowHiddenChange,
   selectedPaths,
   loadChildren,
   onSelect,
@@ -183,6 +188,17 @@ export function FileTree({
   const collapsedRef = useRef<Set<string>>(new Set());
   const previousFolderRef = useRef(folderPath);
   nodesRef.current = nodes;
+
+  function collapseAll() {
+    // Discard pending loads and keep refreshes from reopening the current path.
+    loadSeqRef.current++;
+    nodeRequests.current.clear();
+    collapsedRef.current = new Set(rootPaths.flatMap(root => ancestorChain(root, folderPath)));
+    nodesRef.current = {};
+    setNodes(nodesRef.current);
+    setOpenedShots(new Set());
+    setFoldedSelection(true);
+  }
 
   useEffect(() => {
     if (!folderMove) return;
@@ -490,6 +506,7 @@ export function FileTree({
             <button
               type="button"
               key={mode}
+              aria-label={mode === "folders" ? "Folders" : "Shots"}
               aria-pressed={view === mode}
               title={mode === "folders" ? "Show individual files" : "Group files by photoshot"}
               onClick={() => {
@@ -498,12 +515,13 @@ export function FileTree({
               }}
             >
               <TreeIcon kind={mode} />
-              {mode === "folders" ? "Folders" : "Shots"}
+              <span>{mode === "folders" ? "Folders" : "Shots"}</span>
             </button>
           ))}
         </div>
         <button
           type="button"
+          className="tree-refresh"
           disabled={!ready}
           onClick={onRefresh}
           aria-label="Refresh file tree"
@@ -513,6 +531,12 @@ export function FileTree({
             <path d="M13.5 6A5.7 5.7 0 1 0 13 11M13.5 2v4h-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
           </svg>
         </button>
+        <FileTreeOptions
+          ready={ready}
+          showHidden={requestedHidden}
+          onShowHiddenChange={onShowHiddenChange}
+          onCollapseAll={collapseAll}
+        />
       </div>
       <div className="pane-body">
         {rootEntries.length === 0 ? <p className="placeholder">No folder loaded.</p> : null}

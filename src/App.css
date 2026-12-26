@@ -250,7 +250,7 @@ input {
 .files-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 2px;
   padding: 4px 6px;
   letter-spacing: normal;
 }
@@ -280,6 +280,63 @@ input {
   background: #383838;
 }
 
+.tree-refresh {
+  margin-left: auto;
+}
+
+.tree-options-trigger {
+  anchor-name: --tree-options;
+}
+
+.files-header:has(:popover-open) .tree-options-trigger {
+  background: #41474c;
+  color: white;
+}
+
+.tree-options-menu {
+  position: fixed;
+  position-anchor: --tree-options;
+  inset: auto;
+  top: calc(anchor(bottom) + 5px);
+  left: max(5px, calc(anchor(right) - 200px));
+  margin: 0;
+  width: 200px;
+  padding: 4px;
+  color: #ddd;
+  background: #2a2a2a;
+  border: 1px solid #474747;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px #0007;
+  text-transform: none;
+}
+
+.tree-options-menu button {
+  width: 100%;
+  padding: 6px 8px;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.tree-options-menu button:is(:hover:enabled, :focus-visible) {
+  background: #094771;
+  color: white;
+  outline: none;
+}
+
+.tree-options-menu kbd {
+  margin-left: auto;
+  color: #bdbdbd;
+  font: inherit;
+  font-size: 12px;
+}
+
+.tree-options-menu [role="separator"] {
+  height: 1px;
+  background: #454545;
+  margin: 4px 6px;
+}
+
 .tree-views button[aria-pressed="true"] {
   color: white;
   background: #41474c;
@@ -289,12 +346,22 @@ input {
   container-type: inline-size;
 }
 
-@container (max-width: 185px) {
+@container (max-width: 215px) {
   .tree-views .tree-icon {
     display: none;
   }
-  .files-header button {
+  .files-header > button,
+  .files-header .tree-views button {
     padding-inline: 3px;
+  }
+}
+
+@container (max-width: 162px) {
+  .tree-views .tree-icon {
+    display: block;
+  }
+  .tree-views button span {
+    display: none;
   }
 }
 
@@ -969,15 +1036,6 @@ input {
 
 .open-with:hover .open-with-name {
   color: white;
-}
-
-.show-hidden {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: #c5c5c5;
-  font-size: 12px;
 }
 
 .status-bar {

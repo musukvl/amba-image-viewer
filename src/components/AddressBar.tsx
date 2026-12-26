@@ -1,19 +1,15 @@
 type AddressBarProps = {
   value: string;
-  showHidden: boolean;
   onChange: (value: string) => void;
   onSubmit: (value: string) => Promise<boolean>;
   onReset: () => void;
-  onShowHiddenChange: (value: boolean) => void;
 };
 
 export function AddressBar({
   value,
-  showHidden,
   onChange,
   onSubmit,
   onReset,
-  onShowHiddenChange,
 }: AddressBarProps) {
   return (
     <header className="address-bar" aria-label="Address bar">
@@ -36,17 +32,6 @@ export function AddressBar({
           }
         }}
       />
-      <label className="show-hidden">
-        <input
-          type="checkbox"
-          checked={showHidden}
-          onChange={(event) => {
-            onShowHiddenChange(event.target.checked);
-            event.currentTarget.blur();
-          }}
-        />
-        Show hidden
-      </label>
     </header>
   );
 }

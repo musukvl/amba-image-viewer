@@ -180,7 +180,8 @@ function App() {
         await navigateTo(
           startup.currentFolder,
           startup.selectedPath ? { path: startup.selectedPath, mode: "inspect" } : undefined,
-          startup.showHidden,
+          // A hidden launch target must be visible even when the preference is off.
+          startup.showHidden || undefined,
         );
         if (startup.launchError) {
           notify(startup.launchError, true);
@@ -321,7 +322,7 @@ function App() {
       const key = event.key.toLowerCase();
       if (key === "h" && mod) {
         event.preventDefault();
-        setShowHidden(!requestedHidden);
+        if (ready && !event.repeat) setShowHidden(!requestedHidden);
       } else if (key === "a" && mod) {
         event.preventDefault();
         const items = jpegEntries.map(toSelection);
@@ -430,11 +431,9 @@ function App() {
     <div className="shell">
       <AddressBar
         value={addressValue}
-        showHidden={requestedHidden}
         onChange={setAddressValue}
         onSubmit={async (value) => Boolean(await navigateTo(value))}
         onReset={() => setAddressValue(currentFolder)}
-        onShowHiddenChange={setShowHidden}
       />
 
       <div
@@ -457,6 +456,8 @@ function App() {
             currentFolder={currentFolder}
             refreshKey={treeRefreshKey + discoveryRevision}
             showHidden={showHidden}
+            requestedHidden={requestedHidden}
+            onShowHiddenChange={setShowHidden}
             selectedPaths={treePaths}
             loadChildren={loadChildren}
             onSelect={(item, event, rows) => void selectTreeRow(item, event, rows)}
