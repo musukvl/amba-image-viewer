@@ -807,7 +807,13 @@ input {
   border: 1px solid #3c3c3c;
 }
 
-.osm-map-pick {
+.position-editor-map .osm-map-marker {
+  pointer-events: none;
+}
+
+.osm-map-marker.osm-map-pick {
+  z-index: 3;
+  background: #ff9a36;
   pointer-events: none;
 }
 

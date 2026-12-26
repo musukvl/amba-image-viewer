@@ -201,11 +201,11 @@ fn migrate_legacy(old: &Path, backup: bool, result: &mut Outcome) -> Result<(), 
 
 type Targets = std::collections::BTreeMap<std::path::PathBuf, Option<photoshot::Photoshot>>;
 
-fn position_targets(paths: &[String]) -> Result<Targets, String> {
+fn position_targets(paths: &[String], revalidate: bool) -> Result<Targets, String> {
     let mut errors = Vec::new();
     let mut targets = std::collections::BTreeMap::new();
-    // A share's directory timestamp can lag behind newly added photos and companions.
-    // Revalidate once per folder, even when several selected files belong to one shot.
+    // Opening the map can reuse the hidden-inclusive listing. Always enumerate
+    // again before saving, even if an SMB directory timestamp hasn't changed.
     let mut directories = std::collections::HashMap::new();
     for raw in paths {
         let path = folders::decode_ui_path(raw);
@@ -213,9 +213,13 @@ fn position_targets(paths: &[String]) -> Result<Targets, String> {
             errors.push(format!("{raw}: Select a photo to set its position"));
             continue;
         };
-        let directory = directories
-            .entry(parent.to_path_buf())
-            .or_insert_with(|| crate::folder_cache::open_directory(parent, true));
+        let directory = directories.entry(parent.to_path_buf()).or_insert_with(|| {
+            if revalidate {
+                crate::folder_cache::open_directory(parent, true)
+            } else {
+                crate::folder_cache::snapshot(parent, true)
+            }
+        });
         let directory = match directory {
             Ok(directory) => directory,
             Err(err) => {
@@ -285,7 +289,7 @@ fn edits(targets: Targets) -> Vec<Vec<(std::path::PathBuf, Edit)>> {
 }
 
 pub fn preview_positions(paths: &[String]) -> Result<Vec<Review>, String> {
-    Ok(edits(position_targets(paths)?)
+    Ok(edits(position_targets(paths, false)?)
         .into_iter()
         .flatten()
         .map(|(path, _)| Review::new(&path))
@@ -307,7 +311,7 @@ pub fn save_positions(
     }
     static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = SAVING.lock().map_err(|_| "Could not lock GPS writer")?;
-    let groups = edits(position_targets(paths)?);
+    let groups = edits(position_targets(paths, true)?);
     let current: Vec<_> = groups
         .iter()
         .flatten()
@@ -367,7 +371,7 @@ pub fn save_positions(
 
 #[cfg(test)]
 fn set_photo_positions(paths: &[String], latitude: f64, longitude: f64) -> Result<String, String> {
-    let count = position_targets(paths)?.len();
+    let count = position_targets(paths, true)?.len();
     let result = save_positions(paths, latitude, longitude, &preview_positions(paths)?, None)?;
     let errors: Vec<_> = result
         .outcomes
@@ -495,6 +499,26 @@ mod tests {
         fs::set_permissions(&path, permissions).unwrap();
         assert!(replace_file(&path, b"rejected", Some(b"updated")).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"updated");
+    }
+
+    #[test]
+    fn save_rechecks_companions_after_repeated_position_previews() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("photo.ARW");
+        fs::write(&raw, b"raw").unwrap();
+        let paths = [folders::ui_path(&raw)];
+        let reviewed = preview_positions(&paths).unwrap();
+        assert_eq!(preview_positions(&paths).unwrap(), reviewed);
+        crate::folders::LISTINGS.with(|count| count.set(0));
+
+        let camera = dir.path().join("photo.JPG");
+        jpeg(&camera);
+        let before = fs::read(&camera).unwrap();
+        let result = save_positions(&paths, 1., 2., &reviewed, None);
+        assert!(matches!(result, Err(message) if message.contains("Files changed")));
+        assert_eq!(crate::folders::LISTINGS.with(|count| count.get()), 1);
+        assert_eq!(fs::read(&camera).unwrap(), before);
+        assert!(!dir.path().join("photo.xmp").exists());
     }
 
     #[cfg(unix)]

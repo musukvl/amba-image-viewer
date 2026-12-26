@@ -47,6 +47,7 @@ export function OsmMap({
   const pointerStart = useRef<{ x: number; y: number } | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ x: number; y: number; view: MapView } | null>(null);
+  const editorInteracted = useRef(false);
   const fittedKeyRef = useRef<string>("");
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<MapView>({ lat: 20, lon: 0, zoom: MIN_ZOOM });
@@ -70,6 +71,8 @@ export function OsmMap({
 
   const key = pointsKey(fitPoints);
   useEffect(() => {
+    // Late folder markers must not undo a pan, zoom or pick in the editor.
+    if (editorInteracted.current) return;
     if (size.width < 8 || size.height < 8) {
       return;
     }
@@ -166,11 +169,13 @@ export function OsmMap({
     <div
       ref={hostRef}
       className="osm-map"
+      onPointerDownCapture={() => { if (onPick) editorInteracted.current = true; }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onWheel={(event) => {
         event.preventDefault();
+        if (onPick) editorInteracted.current = true;
         wheelDeltaRef.current += event.deltaY;
         if (Math.abs(wheelDeltaRef.current) < 40) {
           return;

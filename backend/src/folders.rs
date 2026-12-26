@@ -34,6 +34,7 @@ pub struct FolderEntry {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenFolderResult {
+    pub geo: crate::metadata::FolderGeo,
     pub path: String,
     pub entries: Vec<FolderEntry>,
     pub shots: Vec<FolderEntry>,
@@ -171,7 +172,7 @@ pub fn is_hidden_entry(name: &str, metadata: &fs::Metadata) -> bool {
     false
 }
 
-fn system_time_ms(time: std::io::Result<std::time::SystemTime>) -> Option<i64> {
+pub(crate) fn system_time_ms(time: std::io::Result<std::time::SystemTime>) -> Option<i64> {
     time.ok()
         .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis() as i64)
@@ -356,6 +357,7 @@ pub fn folder_result(local: &Path, show_hidden: bool) -> Result<OpenFolderResult
     let jpeg_count = shots.len();
     let shot_count = crate::photoshot::shot_count(&shots);
     Ok(OpenFolderResult {
+        geo: crate::metadata::folder_locations(&directory, false)?,
         path,
         item_count: entries.len(),
         jpeg_count,

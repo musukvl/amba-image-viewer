@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { desktopAvailable, errorMessage, listRoots, loadAppInfo, loadStartupState,
   openFolder, openPositionEditor, openWith } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
 import { useFolderMap, useMapScan } from "./useFolderMap";
 import { useLocations } from "./useLocations";
 import { useFileActions } from "./useFileActions";
-import { readLastPhotoPosition, writeLastPhotoPosition } from "./lastPosition";
 import { AddressBar } from "./components/AddressBar";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { ContextMenu } from "./components/ContextMenu";
@@ -49,7 +48,6 @@ function App() {
     startup: "starting",
   });
   const [menu, setMenu] = useState<{ x: number; y: number; rename?: RenameTarget } | null>(null);
-  const lastPhotoPosition = useRef(readLastPhotoPosition());
   const setOperation = useCallback((id: string, message: string | null) => {
     setOperations((current) => {
       if (message == null) {
@@ -89,7 +87,7 @@ function App() {
     index,
     revision: treeRefreshKey,
   } = session;
-  useMapScan(currentFolder, treeRefreshKey, showHidden, setPoints, setOperation, notify);
+  useMapScan(session.folder, showHidden, setPoints, setOperation, notify);
   const { treeRoots, rootPaths, discoveryRevision, setFilesystemRoots, refreshTree } =
     useLocations(ready, currentFolder, homeFolder, refreshFolder, notify);
   const { paneSizes, setPaneSizes, onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp } =
@@ -102,10 +100,10 @@ function App() {
   const preview = activeCard ? previewFile(activeCard, index) : null;
   const geoPoints = useMemo(
     () =>
-      points.folder === currentFolder
+      points.snapshot === session.folder
         ? points.items.filter((point) => index.cards.has(point.path))
-        : [],
-    [currentFolder, index, points],
+        : session.folder.geo?.points ?? [],
+    [session.folder, index, points],
   );
   const selectedPaths = useMemo(() => new Set(selected.map((item) => item.path)), [selected]);
   const {
@@ -188,21 +186,6 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
-    const selectedPoint = primary
-      ? geoPoints.find((point) => point.path === primary.path)
-      : undefined;
-    const latest = selectedPoint ?? geoPoints[geoPoints.length - 1];
-    if (!latest) {
-      return;
-    }
-    lastPhotoPosition.current = {
-      latitude: latest.latitude,
-      longitude: latest.longitude,
-    };
-    writeLastPhotoPosition(lastPhotoPosition.current);
-  }, [geoPoints, primary]);
-
   const loadChildren = useCallback(
     (path: string) =>
       path === currentFolder ? Promise.resolve(session.folder) : openFolder(path, showHidden),
@@ -253,10 +236,10 @@ function App() {
     if (!canSetPosition) return;
     const paths = selected.filter((item) => item.isJpeg).map((item) => item.path);
     if (!paths.length) return;
-    const point =
-      geoPoints.find((p) => p.path === primary?.path) ??
-      geoPoints[geoPoints.length - 1] ??
-      lastPhotoPosition.current;
+    const point = primary && metadata?.path === primary.path &&
+      metadata.latitude != null && metadata.longitude != null
+      ? { path: primary.path, name: primary.name, latitude: metadata.latitude, longitude: metadata.longitude }
+      : null;
     void openPositionEditor(paths, currentFolder, showHidden, point).catch((err) =>
       notify(errorMessage(err), true),
     );

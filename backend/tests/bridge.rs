@@ -97,6 +97,12 @@ fn hidden_companion_and_locked_camera_retry() {
         paths.sort();
         paths
     };
+    let visible = request("open_folder", json!({"path":dir.path(),"showHidden":false}));
+    assert_eq!(names(&visible["entries"]), ["A.ARW", "A.ARW.jpg", "A.jpg"]);
+    // The operation preview must include the hidden companion even when
+    // the folder grid was just loaded with hidden files disabled.
+    let warm = request("preview_positions", json!({"paths":[raw]}));
+    assert_eq!(names(&warm), ["A.ARW.jpg", "A.jpg", "A.xmp"]);
     let targets = request("preview_delete", json!({"paths":[raw]}));
     assert_eq!(names(&targets), ["A.ARW", "A.ARW.jpg", "A.jpg", "A.xmp"]);
     let reviewed = request("preview_positions", json!({"paths":[raw]}));

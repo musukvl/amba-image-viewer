@@ -44,7 +44,10 @@ pub fn watch_folder(
     let watched = canonical.clone();
     let mut watcher = RecommendedWatcher::new(
         move |result: Result<notify::Event, notify::Error>| match result {
-            Ok(_) => {
+            Ok(event) => {
+                for path in &event.paths {
+                    crate::geo_cache::changed(path);
+                }
                 crate::folder_cache::invalidate(&watched);
                 emit("folder-changed", watched.to_string_lossy().to_string());
             }

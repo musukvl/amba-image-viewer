@@ -7,6 +7,7 @@ import { allowMediaPath, handleMediaProtocol, registerMediaScheme } from "./medi
 import { installLinuxDesktopIcon } from "./linux-desktop.js";
 import { electronThumbnailsAvailable, loadThumbnail } from "./thumbnails.js";
 import { viewerReads } from "./viewer-reads.js";
+import { PositionCache } from "./position-cache.js";
 import { parseLaunch } from "./launch.js";
 
 const launch = parseLaunch(process.argv, Boolean(process.defaultApp));
@@ -100,6 +101,7 @@ app.whenReady().then(() => {
   backend.start();
   const settings = shellSettings(app.getPath("appData"));
   let watching = Promise.resolve();
+  const positions = new PositionCache();
   handleMediaProtocol();
   backend.on("folder-changed", (payload) => broadcast("folder-changed", payload));
   backend.on("folder-watch-error", (payload) => broadcast("folder-watch-error", payload));
@@ -146,14 +148,37 @@ app.whenReady().then(() => {
       const url = allowMediaPath(resolved, "preview");
       return versionedMediaUrl(url, args.revision);
     }
+    if (cmd === "open_folder" || cmd === "folder_geo_points") {
+      const folder = String(args.path);
+      const showHidden = args.showHidden === true;
+      const accept = positions.startScan(folder, showHidden);
+      const result = await backend.invoke(cmd, args);
+      const listing = cmd === "open_folder" ? result as { path: string; geo?: { points: unknown; needsScan: boolean } } : null;
+      const canonical = listing?.path ?? folder;
+      const points = listing ? listing.geo?.points : result;
+      const update = canonical === folder ? accept : positions.startScan(canonical, showHidden);
+      if (Array.isArray(points) && update(points, listing?.geo?.needsScan)) {
+        positionWindow?.webContents.send("amba:nearby-positions", { folder: canonical, showHidden, points });
+      }
+      return result;
+    }
+    if (cmd === "position_editor_points") {
+      return positions.points(String(args.folder), args.showHidden === true);
+    }
+    if (cmd === "position_editor_pick") {
+      const { latitude, longitude } = args;
+      if (typeof latitude === "number" && Math.abs(latitude) <= 90 &&
+          typeof longitude === "number" && Math.abs(longitude) <= 180) {
+        positions.pick(String(args.folder), args.showHidden === true, { latitude, longitude });
+      }
+      return null;
+    }
     if (cmd === "open_position_editor") {
       const paths = Array.isArray(args.paths) ? args.paths.map(String) : [];
       const folder = typeof args.folder === "string" ? args.folder : "";
       const showHidden = String(args.showHidden === true);
-      const lastLatitude =
-        typeof args.lastLatitude === "number" ? String(args.lastLatitude) : "";
-      const lastLongitude =
-        typeof args.lastLongitude === "number" ? String(args.lastLongitude) : "";
+      const photo = args.photo as { path: string; name: string; latitude: number; longitude: number } | undefined;
+      const { center, selected, picked, needsScan } = positions.view(folder, args.showHidden === true, paths, photo);
       if (positionWindow && !positionWindow.isDestroyed()) {
         positionWindow.focus();
         return null;
@@ -176,27 +201,23 @@ app.whenReady().then(() => {
           webgl: true,
         },
       });
-      const query = new URLSearchParams({
+      const params = {
         editor: "position",
         paths: JSON.stringify(paths),
         folder,
         showHidden,
-        lastLatitude,
-        lastLongitude,
-      }).toString();
+        lastLatitude: String(center?.latitude ?? ""),
+        lastLongitude: String(center?.longitude ?? ""),
+        selected: JSON.stringify(selected ?? null),
+        lookup: String(!selected && needsScan !== false),
+        folderPick: JSON.stringify(picked ?? null),
+      };
       const devServer = process.env.VITE_DEV_SERVER_URL;
       if (devServer) {
-        void positionWindow.loadURL(`${devServer}?${query}`);
+        void positionWindow.loadURL(`${devServer}?${new URLSearchParams(params)}`);
       } else {
         void positionWindow.loadFile(path.join(here, "../dist/index.html"), {
-          query: {
-            editor: "position",
-            paths: JSON.stringify(paths),
-            folder,
-            showHidden,
-            lastLatitude,
-            lastLongitude,
-          },
+          query: params,
         });
       }
       positionWindow.on("closed", () => {

@@ -33,6 +33,7 @@ export type StartupState = {
 
 export type OpenFolderResult = {
   location?: LocationInfo;
+  geo?: { points: GeoPoint[]; needsScan: boolean };
   path: string;
   entries: FolderEntry[];
   shots: FolderEntry[];
@@ -112,6 +113,10 @@ export async function folderGeoPoints(path: string, showHidden: boolean): Promis
   return invoke<GeoPoint[]>("folder_geo_points", { path, showHidden });
 }
 
+export function photoGeoPoint(path: string, showHidden: boolean) {
+  return invoke<GeoPoint | null>("photo_geo_point", { path, showHidden });
+}
+
 export async function loadThumbnail(
   path: string,
   revision?: string,
@@ -178,18 +183,41 @@ export async function pathExists(path: string): Promise<boolean> {
   return invoke<boolean>("path_exists", { path });
 }
 
+// Use the main map's in-memory snapshot, including an empty result. If
+// its first scan is still running the editor gets the points when it finishes.
+export function observeNearbyPositions(folder: string, showHidden: boolean, update: (points: GeoPoint[], refreshed: boolean) => void) {
+  let awaitingSnapshot = true;
+  const stop = bridge().on("nearby-positions", payload => {
+    const data = payload as { folder: string; showHidden: boolean; points: GeoPoint[] };
+    if (data.folder === folder && data.showHidden === showHidden) {
+      awaitingSnapshot = false;
+      update(data.points, true);
+    }
+  });
+  void invoke<GeoPoint[]>("position_editor_points", { folder, showHidden }).then(points => {
+    if (awaitingSnapshot) update(points, false);
+  }, () => { /* An empty map remains usable. */ });
+  return () => {
+    awaitingSnapshot = false;
+    stop();
+  };
+}
+
+export function rememberPositionPick(folder: string, showHidden: boolean, latitude: number, longitude: number) {
+  return invoke<void>("position_editor_pick", { folder, showHidden, latitude, longitude });
+}
+
 export async function openPositionEditor(
   paths: string[],
   folder: string,
   showHidden: boolean,
-  lastKnown: { latitude: number; longitude: number } | null,
+  photo: GeoPoint | null,
 ): Promise<void> {
   await invoke("open_position_editor", {
     paths,
     folder,
     showHidden,
-    lastLatitude: lastKnown?.latitude ?? null,
-    lastLongitude: lastKnown?.longitude ?? null,
+    photo,
   });
 }
 

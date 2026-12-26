@@ -70,6 +70,8 @@ Extensions are case-insensitive. With neither JPEG present, Amba uses the previe
 
 **Set position** on the shot or either companion writes the coordinates to `DSC06315.xmp` and updates EXIF in every matching JPEG. A separate edit like `DSC06315-crop.jpg` remains independent. For a standalone JPEG, Amba writes GPS to EXIF only.
 
+The map centers on the first selected photo with GPS. Otherwise it uses your last pick in this folder, a nearby photo from the folder, or your last pick anywhere. Amba remembers the last map click across restarts, even if you cancel. Only **Save** writes coordinates to files.
+
 If an older `DSC06315.ARW.xmp` exists, Amba reads it until you save a position. Saving migrates it to `DSC06315.xmp`. If both files exist, Amba uses `DSC06315.xmp`, removes an identical duplicate, and keeps any differing legacy file as a `.bak` backup. Browsing alone leaves the files untouched.
 
 Use **F2** or right-click a tree row to rename it. **Rename folder** updates the open path, including when you rename a parent folder. In **Shots** view, **Rename photoshot** on the camera row changes the shared name of all files in that group. Enter just the new name, such as `Sunset`. Each member retains its suffix, including `.ARW.jpg`. **Rename file** on an individual file row changes only that file.
@@ -83,6 +85,7 @@ Use **F2** or right-click a tree row to rename it. **Rename folder** updates the
 | Rust | Filesystem access and watches, photoshot membership, image processing, metadata, GPS and coordinated file operations | [Commands](backend/src/lib.rs), [folder cache](backend/src/folder_cache.rs), [photoshots](backend/src/photoshot.rs), [metadata](backend/src/metadata.rs), [operations](backend/src/ops.rs) |
 
 1. React requests a folder through Electron. Rust returns physical entries for the tree and grouped cards for the grid. A repeated open checks the current listing before reusing a cached projection.
+   The [GPS cache](backend/src/geo_cache.rs) checks file sizes and timestamps from that same listing. It remembers coordinates and confirmed missing GPS for up to 64 recent photo folders in memory. Both maps receive known markers immediately. Background reads fill in missing results and retry failed reads on the next visit.
 2. The reducer accepts the latest response together with its selection and filter. A refresh resolves selected paths against the new snapshot. Watch acknowledgments never change selection.
 3. Selecting a paired XMP row keeps focus on that row and selects the corresponding photoshot. Single-click inspects the shot. Double-click or Enter opens its preview. A separate rendering has its own card.
 4. The inspector follows all member revisions. The viewer, thumbnails and histogram follow the displayed image. For a RAW shot, the map and inspector look for a complete coordinate pair in the sidecar, processed JPEG, camera JPEG and RAW, in that order.

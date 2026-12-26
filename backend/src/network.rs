@@ -238,6 +238,7 @@ pub fn list_smb_server(raw: &str) -> Result<OpenFolderResult, String> {
         })
         .collect::<Vec<_>>();
     Ok(OpenFolderResult {
+        geo: Default::default(),
         path: smb_url(&host, None, &[]),
         item_count: entries.len(),
         jpeg_count: 0,

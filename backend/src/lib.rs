@@ -1,6 +1,7 @@
 mod clipboard;
 mod folder_cache;
 mod folders;
+mod geo_cache;
 mod gps_codec;
 mod gps_write;
 mod histogram;
@@ -191,6 +192,10 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             let metadata: FileMetadata =
                 metadata::read_metadata(arg_path(args, "path")?.as_path())?;
             Ok(serde_json::to_value(metadata).unwrap())
+        }
+        "photo_geo_point" => {
+            let point = metadata::photo_geo_point(&arg_path(args, "path")?, arg_bool(args, "showHidden"))?;
+            Ok(json!(point))
         }
         "folder_geo_points" => {
             let points: Vec<GeoPoint> = metadata::folder_geo_points(

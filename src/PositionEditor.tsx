@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   errorMessage,
-  folderGeoPoints,
+  observeNearbyPositions, rememberPositionPick, photoGeoPoint,
   previewPositions, reportPositionProgress,
   savePhotoPositions,
   finishPositionEditor,
 } from "./backend";
-import { readLastPhotoPosition, writeLastPhotoPosition } from "./lastPosition";
+import { positionView } from "../electron/position-cache";
+import { type PhotoPosition, readLastPhotoPosition, writeLastPhotoPosition } from "./lastPosition";
 import { OsmMap } from "./map/OsmMap";
 import type { GeoPoint, ReviewedFile, FileOutcome } from "./types";
 import "./App.css";
@@ -15,16 +16,11 @@ function queryValue(name: string): string {
   return new URLSearchParams(window.location.search).get(name) ?? "";
 }
 
-function selectedPaths(): string[] {
-  const raw = queryValue("paths");
-  if (!raw) {
-    return [];
-  }
+function queryJson<T>(name: string): T | null {
   try {
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? parsed.map(String) : [];
+    return JSON.parse(queryValue(name)) as T | null;
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -42,12 +38,14 @@ function queryPosition(): { latitude: number; longitude: number } | null {
 }
 
 export function PositionEditor() {
-  const paths = useMemo(() => selectedPaths(), []);
+  const paths = useMemo(() => queryJson<string[]>("paths") ?? [], []);
   const folder = useMemo(() => queryValue("folder"), []);
   const lastKnown = useMemo(() => queryPosition(), []);
-  const [picked, setPicked] = useState<{ latitude: number; longitude: number } | null>(null);
+  const folderPick = useMemo(() => queryJson<PhotoPosition>("folderPick"), []);
+  const [photo, setPhoto] = useState(() => queryJson<GeoPoint>("selected"));
+  const [picked, setPicked] = useState<PhotoPosition | null>(null);
   const [folderPoints, setFolderPoints] = useState<GeoPoint[]>([]);
-  const [mapReady, setMapReady] = useState(false);
+  const showHidden = queryValue("showHidden") === "true";
   const [status, setStatus] = useState(
     paths.length === 1
       ? "Click the map to choose a position."
@@ -56,58 +54,46 @@ export function PositionEditor() {
   const [targets, setTargets] = useState<ReviewedFile[]>([]);
   const [results, setResults] = useState<FileOutcome[]>([]);
   const failed = results.filter(r => r.status === "failed");
+  const [checking, setChecking] = useState(true);
   useEffect(() => {
-    void previewPositions(paths).then(setTargets, err => setStatus(errorMessage(err)));
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      void previewPositions(paths).then(setTargets, err => setStatus(errorMessage(err)))
+        .finally(() => setChecking(false));
+    });
+    return () => { active = false; };
   }, [paths]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
-    async function loadNearby() {
-      if (!folder) {
-        setMapReady(true);
-        return;
+    let active = true;
+    const stop = observeNearbyPositions(folder, showHidden, (points, refreshed) => {
+      setFolderPoints(points);
+      if (refreshed) {
+        active = false;
+        setPhoto(null);
       }
-      try {
-        const points = await folderGeoPoints(folder, queryValue("showHidden") === "true");
-        if (!cancelled) {
-          setFolderPoints(Array.isArray(points) ? points : []);
-        }
-      } catch {
-        if (!cancelled) {
-          setFolderPoints([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setMapReady(true);
-        }
-      }
-    }
-    void loadNearby();
-    return () => {
-      cancelled = true;
-    };
-  }, [folder]);
+    });
+    queueMicrotask(() => {
+      if (!active || paths.length !== 1 || queryValue("lookup") !== "true") return;
+      void photoGeoPoint(paths[0], showHidden).then(point => {
+        if (active && point) setPhoto(point);
+      }, () => { /* Keep the fallback while the main scan finishes. */ });
+    });
+    return () => { active = false; stop(); };
+  }, [folder, showHidden, paths]);
 
-  const fitPoints = useMemo(() => {
-    if (lastKnown) {
-      return [
-        {
-          path: "last-known",
-          name: "Last known position",
-          latitude: lastKnown.latitude,
-          longitude: lastKnown.longitude,
-        },
-      ];
-    }
-    return folderPoints;
-  }, [folderPoints, lastKnown]);
-  const mapPoints = useMemo(
-    () => folderPoints.filter((point) =>
-      !lastKnown || point.latitude !== lastKnown.latitude || point.longitude !== lastKnown.longitude,
-    ),
-    [folderPoints, lastKnown],
+  const { selected, center } = useMemo(
+    () => positionView(paths, folderPoints, folderPick ?? undefined, lastKnown, photo),
+    [paths, folderPoints, folderPick, lastKnown, photo],
   );
+  const fitPoints = useMemo(() => center
+    ? [{ path: "center", name: "", latitude: center.latitude, longitude: center.longitude }]
+    : [], [center]);
+  const mapPoints = useMemo(() => selected
+    ? [...folderPoints.filter(point => point.path !== selected.path), selected]
+    : folderPoints, [folderPoints, selected]);
 
   async function save() {
     if (!picked) {
@@ -125,7 +111,6 @@ export function PositionEditor() {
       setTargets(reviewed);
       const count = updated.filter(r => r.status === "completed").length;
       const message = `Set position on ${count} of ${updated.length} files`;
-      if (count) writeLastPhotoPosition(picked);
       if (count === updated.length) {
         await finishPositionEditor({ folder, message, paths, ...picked });
       } else {
@@ -134,7 +119,6 @@ export function PositionEditor() {
         if (outcomes.some(r => r.status === "completed")) {
           await reportPositionProgress({ folder, message, paths: outcomes.filter(r => r.status === "completed").map(r => r.path),
             latitude: null, longitude: null });
-          void folderGeoPoints(folder, queryValue("showHidden") === "true").then(setFolderPoints, () => setFolderPoints([]));
         }
       }
     } catch (err: unknown) {
@@ -154,7 +138,9 @@ export function PositionEditor() {
         <span>
           {picked
             ? `${picked.latitude.toFixed(6)}, ${picked.longitude.toFixed(6)}`
-            : "No position chosen"}
+            : selected
+              ? `Current position · ${selected.latitude.toFixed(6)}, ${selected.longitude.toFixed(6)}`
+              : "No position chosen"}
         </span>
         <button type="button" onClick={() => void save()} disabled={saving || !picked || !targets.length}>
           {failed.length ? "Retry failed files" : "Save"}
@@ -164,27 +150,25 @@ export function PositionEditor() {
         </button>
       </header>
       <details className="position-editor-status" open={!!results.length || targets.length <= 4}>
-        <summary>Files affected by Save ({results.length || targets.length})</summary>
+        <summary>{checking ? "Checking files…" : `Files affected by Save (${results.length || targets.length})`}</summary>
         {results.length ? results.map(r => <div key={r.path}>
           {r.status} · {r.path} {r.error && `(${r.step}) ${r.error}`} {r.recoveryPaths.join(", ")}
         </div>) : targets.map(({path}) => <div key={path}>{path}</div>)}
       </details>
       <div className="position-editor-map">
-        {mapReady ? (
-          <OsmMap
-            points={mapPoints}
-            fitPoints={fitPoints}
-            selectedPath={null}
-            picked={picked}
-            onPick={(latitude, longitude) => {
-              if (saving || results.length) return;
-              setPicked({ latitude, longitude });
-              setStatus("Position chosen. Save to write it to the selected photos.");
-            }}
-          />
-        ) : (
-          <p className="placeholder">Loading nearby photo positions…</p>
-        )}
+        <OsmMap
+          points={mapPoints}
+          fitPoints={fitPoints}
+          selectedPath={selected?.path ?? null}
+          picked={picked}
+          onPick={(latitude, longitude) => {
+            if (saving || results.length) return;
+            setPicked({ latitude, longitude });
+            writeLastPhotoPosition({ latitude, longitude });
+            void rememberPositionPick(folder, showHidden, latitude, longitude);
+            setStatus("Position chosen. Save to write it to the selected photos.");
+          }}
+        />
       </div>
       <p className="position-editor-status" role="status">
         {saving ? "Saving photo positions…" : status}

@@ -5,18 +5,19 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
     },
 };
 
 use crate::{
     folders::{self, FolderEntry},
-    metadata::{FileMetadata, GeoPoint},
+    metadata::FileMetadata,
     photoshot::{self, Photoshot},
 };
 
 pub struct Directory {
+    pub gps: Arc<crate::geo_cache::Files>,
     pub canonical: PathBuf,
     pub entries: Vec<FolderEntry>,
     pub shots: Vec<Photoshot>,
@@ -32,11 +33,10 @@ impl Directory {
 }
 
 struct FolderSnapshot {
+    last_used: std::time::Instant,
     dir_modified: Option<std::time::SystemTime>,
     directory: Arc<Directory>,
     metadata: HashMap<PathBuf, (String, FileMetadata)>,
-    gps: HashMap<PathBuf, (String, Option<(f64, f64)>)>,
-    geo_points: Option<(String, Vec<GeoPoint>)>,
 }
 
 type CacheKey = (PathBuf, bool);
@@ -83,8 +83,25 @@ fn canonical_folder(path: &Path) -> Result<PathBuf, String> {
 }
 
 // Never hold the cache lock while listing a folder, reading EXIF or resolving mounts.
-static INVALIDATION: AtomicU64 = AtomicU64::new(0);
-const DIRECTORY_LIMIT: usize = 32;
+// A change in one directory must not prevent a concurrent listing of a
+// different directory from replacing its old snapshot.
+fn listings() -> &'static Mutex<HashMap<PathBuf, Weak<AtomicBool>>> {
+    static ACTIVE: OnceLock<Mutex<HashMap<PathBuf, Weak<AtomicBool>>>> = OnceLock::new();
+    ACTIVE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn listing_token(path: &Path) -> Arc<AtomicBool> {
+    let mut active = listings().lock().unwrap();
+    if let Some(token) = active.get(path).and_then(Weak::upgrade) {
+        return token;
+    }
+    active.retain(|_, token| token.strong_count() > 0);
+    let token = Arc::new(AtomicBool::new(true));
+    active.insert(path.to_owned(), Arc::downgrade(&token));
+    token
+}
+// A folder can have two projections, with and without hidden entries.
+const DIRECTORY_LIMIT: usize = 64;
 
 pub fn snapshot(path: &Path, show_hidden: bool) -> Result<Arc<Directory>, String> {
     load_directory(path, show_hidden, false)
@@ -103,24 +120,87 @@ fn load_directory(
 ) -> Result<Arc<Directory>, String> {
     let canonical = canonical_folder(path)?;
     let key = (canonical.clone(), show_hidden);
-    let generation = INVALIDATION.load(Ordering::Acquire);
     let dir_modified = fs::metadata(&canonical).and_then(|m| m.modified()).ok();
-    let cached = cache().lock().ok().and_then(|guard| {
-        let existing = guard.get(&key)?;
-        (dir_modified.is_some() && existing.dir_modified == dir_modified)
-            .then(|| Arc::clone(&existing.directory))
-    });
+    let cached = |key: &CacheKey| {
+        let mut guard = cache().lock().ok()?;
+        let existing = guard.get_mut(key)?;
+        (dir_modified.is_some() && existing.dir_modified == dir_modified).then(|| {
+            existing.last_used = std::time::Instant::now();
+            Arc::clone(&existing.directory)
+        })
+    };
     if !revalidate {
-        if let Some(directory) = &cached {
-            return Ok(Arc::clone(directory));
+        if let Some(directory) = cached(&key) {
+            return Ok(directory);
         }
     }
 
-    let entries = folders::list_directory(&canonical, show_hidden)?;
-    if let Some(directory) = cached {
-        if directory.entries == entries {
-            return Ok(directory);
+    let valid = listing_token(&canonical);
+    // Listing already reads the attributes of hidden files. Keep the complete
+    // index for operation previews without exposing hidden rows in the UI.
+    let entries = folders::list_directory(&canonical, true)?;
+    let full_key = (canonical.clone(), true);
+    let full = indexed_directory(&canonical, entries, cached(&full_key), None);
+    let directory = if show_hidden || !full.entries.iter().any(|e| e.is_hidden) {
+        Arc::clone(&full)
+    } else {
+        let visible = full
+            .entries
+            .iter()
+            .filter(|e| !e.is_hidden)
+            .cloned()
+            .collect();
+        indexed_directory(&canonical, visible, cached(&key), Some(full.gps.clone()))
+    };
+    if let Ok(mut guard) = cache().lock() {
+        // A watch event or a write may have invalidated this read while it was in flight.
+        if valid.load(Ordering::Acquire) {
+            full.gps.remember(&canonical);
+            let mut store = |key: CacheKey, directory: &Arc<Directory>| {
+                if guard
+                    .get(&key)
+                    .is_some_and(|old| Arc::ptr_eq(&old.directory, directory))
+                {
+                    return;
+                }
+                if guard.len() >= DIRECTORY_LIMIT && !guard.contains_key(&key) {
+                    if let Some(old) = guard
+                        .iter()
+                        .min_by_key(|(_, entry)| entry.last_used)
+                        .map(|(key, _)| key.clone())
+                    {
+                        guard.remove(&old);
+                    }
+                }
+                guard.insert(
+                    key,
+                    FolderSnapshot {
+                        last_used: std::time::Instant::now(),
+                        dir_modified,
+                        directory: Arc::clone(directory),
+                        metadata: HashMap::new(),
+                    },
+                );
+            };
+            store(full_key, &full);
+            if !show_hidden {
+                store(key, &directory);
+            }
         }
+    }
+    Ok(directory)
+}
+
+fn indexed_directory(
+    path: &Path,
+    entries: Vec<FolderEntry>,
+    cached: Option<Arc<Directory>>,
+    gps: Option<Arc<crate::geo_cache::Files>>,
+) -> Arc<Directory> {
+    if let Some(directory) = cached.filter(|d| {
+        gps.as_ref().is_none_or(|files| Arc::ptr_eq(files, &d.gps)) && d.entries == entries
+    }) {
+        return directory;
     }
     let (shots, cards, names) = photoshot::project(&entries);
     let mut by_member = HashMap::new();
@@ -129,35 +209,15 @@ fn load_directory(
             by_member.entry(member.path.clone()).or_insert(index);
         }
     }
-    let directory = Arc::new(Directory {
-        canonical,
+    Arc::new(Directory {
+        gps: gps.unwrap_or_else(|| crate::geo_cache::Files::from_listing(path, &entries)),
+        canonical: path.to_owned(),
         entries,
         shots,
         cards,
         by_member,
         names,
-    });
-    if let Ok(mut guard) = cache().lock() {
-        // A watch event or a write may have invalidated this read while it was in flight.
-        if generation == INVALIDATION.load(Ordering::Acquire) {
-            if guard.len() >= DIRECTORY_LIMIT && !guard.contains_key(&key) {
-                if let Some(old) = guard.keys().next().cloned() {
-                    guard.remove(&old);
-                }
-            }
-            guard.insert(
-                key,
-                FolderSnapshot {
-                    dir_modified,
-                    directory: Arc::clone(&directory),
-                    metadata: HashMap::new(),
-                    gps: HashMap::new(),
-                    geo_points: None,
-                },
-            );
-        }
-    }
-    Ok(directory)
+    })
 }
 
 pub fn shot_for_path(path: &Path) -> Option<Photoshot> {
@@ -195,73 +255,8 @@ pub fn store_metadata(shot: &Photoshot, stamp: String, metadata: &FileMetadata) 
     }
 }
 
-pub fn cached_gps(path: &Path, stamp: &str) -> Option<Option<(f64, f64)>> {
-    let parent = path.parent()?;
-    let canonical = canonical_folder(parent).ok()?;
-    let guard = cache().lock().ok()?;
-    for show_hidden in [true, false] {
-        if let Some(snapshot) = guard.get(&(canonical.clone(), show_hidden)) {
-            if let Some((cached_stamp, value)) = snapshot.gps.get(path) {
-                if cached_stamp == stamp {
-                    return Some(*value);
-                }
-            }
-        }
-    }
-    None
-}
-
-pub fn store_gps(path: &Path, stamp: &str, value: Option<(f64, f64)>) {
-    let Some(parent) = path.parent() else {
-        return;
-    };
-    let Ok(canonical) = canonical_folder(parent) else {
-        return;
-    };
-    if let Ok(mut guard) = cache().lock() {
-        for show_hidden in [true, false] {
-            if let Some(snapshot) = guard.get_mut(&(canonical.clone(), show_hidden)) {
-                snapshot
-                    .gps
-                    .insert(path.to_path_buf(), (stamp.to_string(), value));
-            }
-        }
-    }
-}
-
-pub fn folder_stamp(directory: &Directory) -> Result<String, String> {
-    let mut stamps = vec![];
-    for member in directory.cards.iter().flat_map(|card| &card.members) {
-        crate::workers::checkpoint()?;
-        stamps.push(file_stamp(&folders::decode_ui_path(member)));
-    }
-    Ok(stamps.join("|"))
-}
-
-pub fn cached_geo_points(folder: &Path, show_hidden: bool, stamp: &str) -> Option<Vec<GeoPoint>> {
-    let canonical = canonical_folder(folder).ok()?;
-    let guard = cache().lock().ok()?;
-    let snapshot = guard.get(&(canonical, show_hidden))?;
-    let (cached_stamp, points) = snapshot.geo_points.as_ref()?;
-    if cached_stamp == stamp {
-        Some(points.clone())
-    } else {
-        None
-    }
-}
-
-pub fn store_geo_points(folder: &Path, show_hidden: bool, stamp: String, points: &[GeoPoint]) {
-    let Ok(canonical) = canonical_folder(folder) else {
-        return;
-    };
-    if let Ok(mut guard) = cache().lock() {
-        if let Some(snapshot) = guard.get_mut(&(canonical, show_hidden)) {
-            snapshot.geo_points = Some((stamp, points.to_vec()));
-        }
-    }
-}
-
 pub fn invalidate(path: &Path) {
+    crate::geo_cache::changed(path);
     let folder = if path.is_dir() {
         path.to_path_buf()
     } else {
@@ -269,11 +264,16 @@ pub fn invalidate(path: &Path) {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| path.to_path_buf())
     };
-    let canonical = fs::canonicalize(&folder)
-        .map(folders::simplify_path)
-        .unwrap_or(folder);
+    let canonical = canonical_folder(&folder).unwrap_or(folder);
     if let Ok(mut guard) = cache().lock() {
-        INVALIDATION.fetch_add(1, Ordering::Release);
+        if let Some(token) = listings()
+            .lock()
+            .unwrap()
+            .remove(&canonical)
+            .and_then(|w| w.upgrade())
+        {
+            token.store(false, Ordering::Release);
+        }
         guard.retain(|(cached, _), _| cached != &canonical);
     }
     crate::histogram::invalidate_all();

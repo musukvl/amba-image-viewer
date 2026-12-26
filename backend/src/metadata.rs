@@ -4,8 +4,9 @@ use std::{
     path::Path,
 };
 
-use exif::{In, Reader, Tag, Value};
+use crate::geo_cache::Coordinates;
 use crate::metadata_codec::*;
+use exif::{In, Reader, Tag, Value};
 use serde::Serialize;
 
 use crate::folders::{find_sidecar, io_error_message, is_jpeg_path};
@@ -187,14 +188,15 @@ fn jpeg_open_error(err: std::io::Error, path: &Path) -> String {
 }
 
 fn directory_file_size(path: &Path) -> u64 {
-    let Ok(reader) = fs::read_dir(path) else {
+    // The full listing includes hidden files even when the grid hides them.
+    let Ok(directory) = crate::folder_cache::snapshot(path, true) else {
         return 0;
     };
-    reader
-        .flatten()
-        .filter_map(|entry| entry.metadata().ok())
-        .filter(|metadata| metadata.is_file())
-        .map(|metadata| metadata.len())
+    directory
+        .entries
+        .iter()
+        .filter(|entry| !entry.is_dir)
+        .map(|entry| entry.size)
         .sum()
 }
 
@@ -259,7 +261,7 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
         if shot.is_companion(path) {
             // A physical JPEG has its own EXIF, independent of the RAW inspector.
             apply_jpeg_header(&mut result, path, false)?;
-            set_position(&mut result, image_gps(path));
+            set_position(&mut result, crate::geo_cache::inspect(path));
             return Ok(result);
         }
         if shot.path.file_name() == path.file_name() {
@@ -268,7 +270,7 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
                 return Ok(cached);
             }
             let mut metadata = shot_metadata(result, &shot);
-            set_position(&mut metadata, shot_gps(&shot));
+            set_position(&mut metadata, shot_gps(&shot, crate::geo_cache::inspect));
             crate::folder_cache::store_metadata(&shot, stamp, &metadata);
             return Ok(metadata);
         }
@@ -531,16 +533,6 @@ fn raw_fields_missing(result: &FileMetadata) -> bool {
         || result.height.is_none()
 }
 
-fn image_gps(path: &Path) -> Option<(f64, f64)> {
-    let stamp = crate::folder_cache::path_stamp(path);
-    if let Some(cached) = crate::folder_cache::cached_gps(path, &stamp) {
-        return cached;
-    }
-    let coords = read_image_gps(path);
-    crate::folder_cache::store_gps(path, &stamp, coords);
-    coords
-}
-
 const GPS_HEADER_LIMIT: usize = 1024 * 1024;
 
 fn gps_from_exif(exif: &exif::Exif) -> Option<(f64, f64)> {
@@ -554,11 +546,16 @@ fn read_prefix(path: &Path, limit: usize) -> Option<Vec<u8>> {
 }
 
 fn read_full_exif(path: &Path) -> Option<exif::Exif> {
-    let bytes = crate::photo_io::bytes(path).ok()?;
+    parse_full_exif(path, crate::photo_io::bytes(path).ok()?)
+}
+
+fn parse_full_exif(path: &Path, bytes: Vec<u8>) -> Option<exif::Exif> {
     if crate::photoshot::is_arw_path(path) {
         Reader::new().read_raw(bytes).ok()
     } else {
-        Reader::new().read_from_container(&mut Cursor::new(bytes)).ok()
+        Reader::new()
+            .read_from_container(&mut Cursor::new(bytes))
+            .ok()
     }
 }
 
@@ -570,44 +567,49 @@ fn embedded_position(bytes: &[u8]) -> Option<(f64, f64)> {
     ))
 }
 
-fn read_image_gps(path: &Path) -> Option<(f64, f64)> {
+#[cfg(test)]
+thread_local! { static GPS_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+pub(crate) fn read_file_gps(path: &Path) -> std::io::Result<Option<Coordinates>> {
+    #[cfg(test)]
+    GPS_READS.with(|count| count.set(count.get() + 1));
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("xmp"))
+    {
+        let xml = crate::photo_io::text(path)?;
+        return Ok(
+            xmp_gps_coord(&xml, "GPSLatitude", "GPSLatitudeRef").zip(xmp_gps_coord(
+                &xml,
+                "GPSLongitude",
+                "GPSLongitudeRef",
+            )),
+        );
+    }
     if crate::folders::is_jpeg_path(path) {
-        if let Ok(header) = crate::thumbnails::read_jpeg_header_bytes(path) {
-            if let Ok(exif) =
-                Reader::new().read_from_container(&mut BufReader::new(Cursor::new(&header)))
-            {
-                if let Some(coords) = gps_from_exif(&exif) {
-                    return Some(coords);
-                }
-            }
-            return embedded_position(&header);
-        }
+        let header =
+            crate::thumbnails::read_jpeg_header_bytes(path).map_err(std::io::Error::other)?;
+        let coords = Reader::new()
+            .read_from_container(&mut Cursor::new(&header))
+            .ok()
+            .and_then(|exif| gps_from_exif(&exif));
+        return Ok(coords.or_else(|| embedded_position(&header)));
     }
-    if let Some(prefix) = read_prefix(path, GPS_HEADER_LIMIT) {
-        if let Some(coords) = embedded_position(&prefix) {
-            return Some(coords);
-        }
-        let at_limit = prefix.len() == GPS_HEADER_LIMIT;
-        let result = if crate::photoshot::is_arw_path(path) {
-            Reader::new().read_raw(prefix)
-        } else {
-            Reader::new().read_from_container(&mut BufReader::new(Cursor::new(prefix)))
-        };
-        match result {
-            Ok(exif) => return gps_from_exif(&exif),
-            Err(_) if at_limit => {}
-            Err(_) => return None,
-        }
+    let prefix = crate::photo_io::prefix(path, GPS_HEADER_LIMIT)?;
+    if let Some(coords) = embedded_position(&prefix) {
+        return Ok(Some(coords));
     }
-    let exif = read_full_exif(path)?;
-    gps_from_exif(&exif)
+    let at_limit = prefix.len() == GPS_HEADER_LIMIT;
+    let exif = match parse_full_exif(path, prefix) {
+        None if at_limit => parse_full_exif(path, crate::photo_io::bytes(path)?),
+        other => other,
+    };
+    Ok(exif.as_ref().and_then(gps_from_exif))
 }
 
-pub(crate) fn read_sidecar_gps(path: &Path) -> Option<(f64, f64)> {
-    let xml = crate::photo_io::text(path).ok()?;
-    let latitude = xmp_gps_coord(&xml, "GPSLatitude", "GPSLatitudeRef")?;
-    let longitude = xmp_gps_coord(&xml, "GPSLongitude", "GPSLongitudeRef")?;
-    Some((latitude, longitude))
+#[cfg(test)]
+pub(crate) fn read_sidecar_gps(path: &Path) -> Option<Coordinates> {
+    read_file_gps(path).ok().flatten()
 }
 
 fn set_position(metadata: &mut FileMetadata, coords: Option<(f64, f64)>) {
@@ -615,63 +617,138 @@ fn set_position(metadata: &mut FileMetadata, coords: Option<(f64, f64)>) {
     metadata.longitude = coords.map(|pair| pair.1);
 }
 
-type Coordinates = (f64,f64);
-
 // Priority follows the selected physical scope. Keep I/O lazy on remote folders.
-fn preferred_position(raw: bool, sidecar:impl FnOnce()->Option<Coordinates>,
-                      jpeg:impl FnOnce()->Option<Coordinates>, original:impl FnOnce()->Option<Coordinates>) -> Option<Coordinates> {
-    if raw { sidecar().or_else(jpeg).or_else(original) } else { jpeg().or_else(sidecar) }
+fn preferred_position(
+    raw: bool,
+    sidecar: impl FnOnce() -> Option<Coordinates>,
+    jpeg: impl FnOnce() -> Option<Coordinates>,
+    original: impl FnOnce() -> Option<Coordinates>,
+) -> Option<Coordinates> {
+    if raw {
+        sidecar().or_else(jpeg).or_else(original)
+    } else {
+        jpeg().or_else(sidecar)
+    }
 }
 
-fn shot_gps(shot: &crate::photoshot::Photoshot) -> Option<Coordinates> {
-    preferred_position(shot.arw.is_some(),
-        || shot.sidecars.first().and_then(|sidecar|read_sidecar_gps(&sidecar.path)),
-        || shot.jpegs.iter().find_map(|jpeg| image_gps(&jpeg.path)),
-        || shot.arw.as_ref().and_then(|raw| image_gps(&raw.path)))
+fn shot_gps(
+    shot: &crate::photoshot::Photoshot,
+    get: impl Fn(&Path) -> Option<Coordinates>,
+) -> Option<Coordinates> {
+    preferred_position(
+        shot.arw.is_some(),
+        || shot.sidecars.first().and_then(|sidecar| get(&sidecar.path)),
+        || shot.jpegs.iter().find_map(|jpeg| get(&jpeg.path)),
+        || shot.arw.as_ref().and_then(|raw| get(&raw.path)),
+    )
 }
 
-fn standalone_gps(path:&Path) -> Option<Coordinates> {
-    preferred_position(false, || find_sidecar(path).and_then(|sidecar|read_sidecar_gps(&sidecar)), || image_gps(path), || None)
+fn standalone_gps(path: &Path) -> Option<Coordinates> {
+    preferred_position(
+        false,
+        || find_sidecar(path).and_then(|sidecar| crate::geo_cache::inspect(&sidecar)),
+        || crate::geo_cache::inspect(path),
+        || None,
+    )
 }
 
 #[test]
 fn raw_prioritizes_sidecar_and_standalone_prioritizes_embedded_gps() {
-    let a = || Some((1.,2.));
-    let b = || Some((3.,4.));
-    assert_eq!(preferred_position(true,a,b,||panic!()),a());
-    assert_eq!(preferred_position(false,a,b,||panic!()),b());
-    assert_eq!(preferred_position(true,||None,||None,b),b());
+    let a = || Some((1., 2.));
+    let b = || Some((3., 4.));
+    assert_eq!(preferred_position(true, a, b, || panic!()), a());
+    assert_eq!(preferred_position(false, a, b, || panic!()), b());
+    assert_eq!(preferred_position(true, || None, || None, b), b());
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderGeo {
+    pub points: Vec<GeoPoint>,
+    pub needs_scan: bool,
+}
+
+fn card_position(
+    directory: &crate::folder_cache::Directory,
+    entry: &crate::folders::FolderEntry,
+    get: impl Fn(&Path) -> Option<Coordinates>,
+) -> Option<Coordinates> {
+    let path = &entry.native;
+    match directory.shot_for_member(path) {
+        Some(shot) if shot.is_companion(path) => get(path),
+        Some(shot) if !entry.is_rendering => shot_gps(shot, get),
+        _ => get(path).or_else(|| {
+            let index = directory.names.jpeg_sidecar(path)?;
+            let sidecar = &directory.entries[index];
+            if sidecar.is_dir {
+                None
+            } else {
+                get(&sidecar.native)
+            }
+        }),
+    }
+}
+
+pub fn photo_geo_point(path: &Path, show_hidden: bool) -> Result<Option<GeoPoint>, String> {
+    let parent = path.parent().ok_or("Missing photo folder")?;
+    let directory = crate::folder_cache::snapshot(parent, show_hidden)?;
+    let Some(entry) = directory
+        .cards
+        .iter()
+        .find(|e| e.native.file_name() == path.file_name())
+    else {
+        return Ok(None);
+    };
+    Ok(
+        card_position(&directory, entry, |p| directory.gps.read(p)).map(|(latitude, longitude)| {
+            GeoPoint {
+                path: entry.path.clone(),
+                name: entry.name.clone(),
+                latitude,
+                longitude,
+            }
+        }),
+    )
+}
+
+// Use the same lazy source order for a cache-only preview and the background
+// scan. A missing high-priority source must not expose a lower-priority guess.
+pub fn folder_locations(
+    directory: &crate::folder_cache::Directory,
+    scan: bool,
+) -> Result<FolderGeo, String> {
+    let mut result = FolderGeo::default();
+    for entry in &directory.cards {
+        crate::workers::checkpoint()?;
+        let missing = std::cell::Cell::new(false);
+        let get = |path: &Path| {
+            if scan {
+                directory.gps.read(path)
+            } else {
+                directory.gps.peek(path).unwrap_or_else(|| {
+                    missing.set(true);
+                    None
+                })
+            }
+        };
+        let coords = card_position(directory, entry, get);
+        if missing.get() {
+            result.needs_scan = true;
+        } else if let Some((latitude, longitude)) = coords {
+            result.points.push(GeoPoint {
+                path: entry.path.clone(),
+                name: entry.name.clone(),
+                latitude,
+                longitude,
+            });
+        }
+    }
+    Ok(result)
 }
 
 pub fn folder_geo_points(folder: &Path, show_hidden: bool) -> Result<Vec<GeoPoint>, String> {
     let directory = crate::folder_cache::snapshot(folder, show_hidden)?;
-    let canonical = &directory.canonical;
-    let stamp = crate::folder_cache::folder_stamp(&directory)?;
-    if let Some(points) = crate::folder_cache::cached_geo_points(canonical, show_hidden, &stamp) {
-        return Ok(points);
-    }
-    let items = &directory.cards;
-    let mut points = Vec::new();
-    for entry in items {
-        crate::workers::checkpoint()?;
-        let shot_path = entry.native.clone();
-        let coords = match directory.shot_for_member(&shot_path) {
-            Some(shot) if shot.is_companion(&shot_path) => image_gps(&shot_path),
-            Some(shot) if !entry.is_rendering => shot_gps(shot),
-            _ => standalone_gps(&shot_path),
-        };
-        let Some((latitude, longitude)) = coords else {
-            continue;
-        };
-        points.push(GeoPoint {
-            path: entry.path.clone(),
-            name: entry.name.clone(),
-            latitude,
-            longitude,
-        });
-    }
-    crate::folder_cache::store_geo_points(canonical, show_hidden, stamp, &points);
-    Ok(points)
+    Ok(folder_locations(&directory, true)?.points)
 }
 
 #[cfg(test)]
@@ -771,6 +848,107 @@ mod tests {
         let jpeg = fs::read(path).unwrap();
         let with_exif = jpeg_with_exif(&jpeg, &gps_exif_tiff(altitude_m, below_sea_level));
         fs::write(path, with_exif).unwrap();
+    }
+
+    #[test]
+    fn revisiting_a_folder_only_reads_new_or_changed_gps_sources() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let open = || crate::folders::folder_result(a.path(), false).unwrap().geo;
+        let scan = || folder_geo_points(a.path(), false).unwrap();
+        let reads = || GPS_READS.with(|count| count.replace(0));
+        let tagged = a.path().join("tagged.jpg");
+        let plain = a.path().join("plain.jpg");
+        let xmp = a.path().join("raw.xmp");
+        write_gps_jpeg(&tagged, 3, false);
+        write_plain_jpeg(&plain);
+        fs::write(a.path().join("raw.ARW"), b"raw").unwrap();
+        fs::write(
+            &xmp,
+            r#"<x exif:GPSLatitude="30N" exif:GPSLongitude="40E"/>"#,
+        )
+        .unwrap();
+        reads();
+        assert!(open().needs_scan);
+        assert_eq!(reads(), 0);
+        assert!(photo_geo_point(&tagged, false).unwrap().is_some());
+        assert_eq!(reads(), 1);
+        assert_eq!(scan().len(), 2);
+        assert_eq!(reads(), 2);
+        write_plain_jpeg(&b.path().join("plain.jpg"));
+        crate::folders::folder_result(b.path(), false).unwrap();
+        assert!(folder_geo_points(b.path(), false).unwrap().is_empty());
+        assert_eq!(reads(), 1);
+        crate::folders::LISTINGS.with(|listings| listings.set(0));
+        let warm = open();
+        assert!(!warm.needs_scan);
+        assert_eq!(warm.points.len(), 2);
+        assert_eq!(scan().len(), 2);
+        read_metadata(a.path()).unwrap();
+        assert_eq!(crate::folders::LISTINGS.with(|listings| listings.get()), 1);
+        assert_eq!(reads(), 0);
+
+        fs::write(
+            &xmp,
+            r#"<x exif:GPSLatitude="31.5N" exif:GPSLongitude="40E"/>"#,
+        )
+        .unwrap();
+        crate::folder_cache::invalidate(a.path());
+        let partial = open();
+        assert!(partial.needs_scan);
+        assert_eq!(partial.points.len(), 1);
+        assert_eq!(partial.points[0].name, "tagged.jpg");
+        assert!(scan().iter().any(|point| point.latitude == 31.5));
+        assert_eq!(reads(), 1);
+
+        fs::remove_file(&tagged).unwrap();
+        write_plain_jpeg(&a.path().join("new.jpg"));
+        assert!(open().needs_scan);
+        assert_eq!(scan().len(), 1);
+        assert_eq!(reads(), 1);
+        write_gps_jpeg(&plain, 1, false);
+        assert!(open().needs_scan);
+        assert_eq!(scan().len(), 2);
+        assert_eq!(reads(), 1);
+        crate::folder_cache::invalidate(&plain);
+        assert!(open().needs_scan);
+        assert_eq!(scan().len(), 2);
+        assert_eq!(reads(), 1);
+    }
+
+    #[test]
+    fn hidden_photos_share_visible_gps_reads_but_never_leak_into_the_visible_map() {
+        let dir = tempfile::tempdir().unwrap();
+        write_gps_jpeg(&dir.path().join("a.jpg"), 5, false);
+        write_gps_jpeg(&dir.path().join(".b.jpg"), 5, false);
+        let open = |hidden| {
+            crate::folders::folder_result(dir.path(), hidden)
+                .unwrap()
+                .geo
+        };
+        let scan = |hidden| folder_geo_points(dir.path(), hidden).unwrap();
+        GPS_READS.with(|count| count.set(0));
+        assert!(open(false).needs_scan);
+        assert_eq!(scan(false).len(), 1);
+        assert_eq!(open(true).points.len(), 1);
+        assert_eq!(scan(true).len(), 2);
+        assert_eq!(open(false).points.len(), 1);
+        assert_eq!(GPS_READS.with(|count| count.get()), 2);
+    }
+
+    #[test]
+    fn empty_gps_results_are_cached_but_failed_reads_are_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("test.jpg");
+        write_plain_jpeg(&image);
+        let listing = crate::folder_cache::open_directory(dir.path(), false).unwrap();
+        let bytes = fs::read(&image).unwrap();
+        fs::remove_file(&image).unwrap();
+        assert!(folder_locations(&listing, true).unwrap().points.is_empty());
+        assert!(folder_locations(&listing, false).unwrap().needs_scan);
+        fs::write(&image, bytes).unwrap();
+        assert!(folder_locations(&listing, true).unwrap().points.is_empty());
+        assert!(!folder_locations(&listing, false).unwrap().needs_scan);
     }
 
     #[test]

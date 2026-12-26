@@ -3,11 +3,11 @@ export type PhotoPosition = {
   longitude: number;
 };
 
-const LAST_POSITION_KEY = "amba.lastPhotoPosition";
+const LAST_POSITION_KEY = "amba.lastPickedPosition";
 
 export function readLastPhotoPosition(): PhotoPosition | null {
   try {
-    const raw = window.localStorage.getItem(LAST_POSITION_KEY);
+    const raw = window.localStorage.getItem(LAST_POSITION_KEY) ?? window.localStorage.getItem("amba.lastPhotoPosition");
     if (!raw) {
       return null;
     }
@@ -15,8 +15,8 @@ export function readLastPhotoPosition(): PhotoPosition | null {
     if (
       typeof parsed.latitude === "number" &&
       typeof parsed.longitude === "number" &&
-      Number.isFinite(parsed.latitude) &&
-      Number.isFinite(parsed.longitude)
+      Math.abs(parsed.latitude) <= 90 &&
+      Math.abs(parsed.longitude) <= 180
     ) {
       return { latitude: parsed.latitude, longitude: parsed.longitude };
     }
@@ -27,5 +27,9 @@ export function readLastPhotoPosition(): PhotoPosition | null {
 }
 
 export function writeLastPhotoPosition(position: PhotoPosition): void {
-  window.localStorage.setItem(LAST_POSITION_KEY, JSON.stringify(position));
+  try {
+    window.localStorage.setItem(LAST_POSITION_KEY, JSON.stringify(position));
+  } catch {
+    // The session pick is still available when local storage is unavailable.
+  }
 }
