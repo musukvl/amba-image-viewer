@@ -53,6 +53,28 @@ try {
     assert.deepEqual(fs.readdirSync(to).sort(), ["alpha.jpg", "alpha.xmp"]);
   }
   console.log("PASS #107 immediate paste after navigation (12 attempts)");
+
+  const click = name => page.getByRole("button", { name, exact: true }).click();
+  const filtered = folder("a.jpg", "a.xmp", "b.jpg");
+  await navigate(filtered);
+  await cards.first().click();
+  await click("Filter");
+  await click("4★");
+  const count = page.locator(".gallery-count");
+  await count.getByText("1 / 2", { exact: true }).waitFor();
+  assert.deepEqual(await page.locator(".selected.thumb-card").allTextContents(), ["a.jpg"]);
+  await key("Control+h");
+  await page.waitForFunction(() => document.querySelector(".show-hidden input").checked);
+  // A watcher refresh changes the index as well. Wait for the new total.
+  fs.copyFileSync(path.join(filtered, "b.jpg"), path.join(filtered, "c.jpg"));
+  await count.getByText("1 / 3", { exact: true }).waitFor();
+  assert.deepEqual(await page.locator(".selected.thumb-card").allTextContents(), ["a.jpg"]);
+  await click("None");
+  await count.getByText("2 / 3", { exact: true }).waitFor();
+  assert.equal(await page.locator(".selected.thumb-card").count(), 0);
+  await key("Delete");
+  assert.equal(await page.locator(".delete-confirm").count(), 0);
+  console.log("PASS #112 rating selection through filtering and refresh");
 } finally {
   await app.close();
   fs.rmSync(root, { recursive: true });

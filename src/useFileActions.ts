@@ -19,6 +19,7 @@ export function useFileActions(
   { session, navigateTo, refreshFolder, captureDestination }: Pick<ReturnType<typeof useFolderSession>, "session" | "navigateTo" | "refreshFolder" | "captureDestination">,
   rootPaths: Set<string>, notify: (message:string,error?:boolean)=>void,
   setSelection: (selection: SelectionState)=>void,
+  selectionBlocked: boolean,
 ) {
   const { index, folder: { path: currentFolder, entries }, selection } = session;
   const selected = selectedItems(selection);
@@ -91,11 +92,11 @@ export function useFileActions(
 
   const actions = (path: string) => actionsFor(path, session.folder.location, index, rootPaths);
   const items = actionableSelectionItems(selected.map(item => commandTarget(item, index)), currentFolder);
-  const complete = items.length > 0 && items.length === selected.length;
+  const complete = !selectionBlocked && items.length > 0 && items.length === selected.length;
   const canTransfer = complete && items.every(item => actions(item.path).transfer);
   const canDelete = complete && items.every(item => actions(item.path).remove);
   const photos = selected.filter(item => item.isJpeg);
-  const canSetPosition = photos.length > 0 && photos.every(item => actions(item.path).position);
+  const canSetPosition = !selectionBlocked && photos.length > 0 && photos.every(item => actions(item.path).position);
 
   function copySelection(mode: "copy" | "cut") {
     if (!canTransfer) return;
@@ -143,7 +144,7 @@ export function useFileActions(
   useEffect(() => {
     deleteRequest.current++;
     setDeleteTargets(null);
-  }, [currentFolder, selectionKey]);
+  }, [currentFolder, selectionKey, selectionBlocked]);
 
   async function runDelete() {
     const id = ++deleteRequest.current;
@@ -161,7 +162,7 @@ export function useFileActions(
   }
 
   async function confirmDelete() {
-    if (!deleteTargets) return;
+    if (!deleteTargets || !canDelete) return;
     const { paths, confirmed } = deleteTargets;
     setDeleteTargets(null);
     try {
@@ -185,7 +186,7 @@ export function useFileActions(
   }
 
   function canRename(target: RenameTarget | null) {
-    return !!target && actions(target.path).rename;
+    return !selectionBlocked && !!target && actions(target.path).rename;
   }
 
   function beginRename(target = defaultRename()) {

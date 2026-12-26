@@ -134,14 +134,17 @@ function App() {
   );
   const jpegEntries = gallery.entries;
   const matches = useMemo(() => new Set(jpegEntries.map(item => item.path)), [jpegEntries]);
-  // Hidden photos must not be included in subsequent file operations.
+  // A fresh index temporarily has no ratings. Keep the selection until the
+  // scan settles, but never let a command act on a hidden or unverified item.
+  const selectionBlocked = gallery.active && folderView &&
+    selected.some(item => item.isJpeg && !matches.has(item.path));
   useEffect(() => {
-    if (!gallery.active || !folderView || !selected.length) return;
+    if (!selectionBlocked || gallery.loading) return;
     const remaining = selected.filter(item => !item.isJpeg || matches.has(item.path));
     if (remaining.length !== selected.length) {
       dispatch({ type: "select", selection: selectionFromItems(remaining, true) });
     }
-  }, [dispatch, folderView, gallery.active, matches, selected]);
+  }, [dispatch, selectionBlocked, gallery.loading, matches, selected]);
   const readOnly = !session.folder.location?.capabilities.create;
   const thumbnails = useThumbnails(
     visibleShots, previewKeys, folderView, setOperation,
@@ -265,10 +268,10 @@ function App() {
 
   const { canSetPosition, canTransfer, canDelete, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
     renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete } = useFileActions(
-    { session, navigateTo, refreshFolder, captureDestination }, rootPaths, notify, setSelection,
+    { session, navigateTo, refreshFolder, captureDestination }, rootPaths, notify, setSelection, selectionBlocked,
   );
   const menuRename = menu ? menu.rename ?? defaultRename() : null;
-  const menuFile = menu && openWithTarget(primary, menu.rename?.kind === "file" ? menu.rename.path : undefined, index);
+  const menuFile = selectionBlocked ? null : menu && openWithTarget(primary, menu.rename?.kind === "file" ? menu.rename.path : undefined, index);
 
   useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -415,6 +418,7 @@ function App() {
 
   function drop(source: string, destination: string, copy: boolean) {
     const path = index.cards.get(source)?.path ?? source;
+    if (selectionBlocked && selectedPaths.has(path)) return;
     const sources = actionableSelectionItems<{ path: string }>(
       selectedPaths.has(path) ? selected.map(item => ({ path: item.rowPath ?? item.path })) : [{ path: source }],
       currentFolder,
