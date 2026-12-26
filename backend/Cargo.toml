@@ -1,6 +1,6 @@
 [package]
 name = "amba-image-viewer"
-version = "0.8.0"
+version = "0.9.0"
 description = "Amba image-first file manager backend"
 authors = ["Amba"]
 edition = "2024"
