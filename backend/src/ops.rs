@@ -636,22 +636,14 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> 
 
 // Expand logical items to physical files for the clipboard and deletion confirmation.
 // Never rediscover members while deleting them, since removing the primary can change grouping.
-fn selection_files(paths: &[String]) -> Result<Vec<(PathBuf, fs::FileType)>, String> {
-    let mut parents = HashSet::new();
-    for raw in paths {
-        let path = crate::folders::decode_ui_path(raw);
-        if let Some(parent) = path.parent() {
-            if parents.insert(parent.to_path_buf()) {
-                crate::folder_cache::invalidate(parent);
-            }
-        }
-    }
+fn selection_files(paths: &[String], deleting: bool) -> Result<Vec<(PathBuf, fs::FileType)>, String> {
+    let sources = transfer::source_units(paths)?;
     let mut targets = Vec::new();
     let mut seen = HashSet::new();
-    for raw in independent_sources(paths) {
-        let source = crate::folders::decode_ui_path(&raw);
-        let unit = unit_for(&source);
-        for target in std::iter::once(unit.primary).chain(unit.extras) {
+    for (_, unit) in sources.units {
+        let extras = unit.extras.into_iter()
+            .filter(|path| !deleting || !sources.retained.contains(path));
+        for target in std::iter::once(unit.primary).chain(extras) {
             if seen.insert(target.clone()) {
                 let info =
                     fs::symlink_metadata(&target).map_err(|err| io_error_message(err, &target))?;
@@ -663,7 +655,7 @@ fn selection_files(paths: &[String]) -> Result<Vec<(PathBuf, fs::FileType)>, Str
 }
 
 pub fn selection_paths(paths: &[String]) -> Result<Vec<String>, String> {
-    Ok(selection_files(paths)?
+    Ok(selection_files(paths, false)?
         .iter()
         .map(|(path, _)| crate::folders::ui_path(path))
         .collect())
@@ -678,7 +670,7 @@ pub struct DeleteTarget {
 }
 
 fn delete_plan(paths: &[String]) -> Result<Vec<(PathBuf, fs::FileType, DeleteTarget)>, String> {
-    selection_files(paths)?
+    selection_files(paths, true)?
         .into_iter()
         .map(|(path, kind)| {
             let raw = crate::folders::ui_path(&path);
@@ -1387,6 +1379,47 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![src.join("photo.jpg").to_string_lossy().into_owned()]
         );
+    }
+
+    #[test]
+    fn shared_sidecar_is_transferred_once_in_either_order() {
+        for moving in [false, true] {
+            for names in [["a.jpg", "a.jpeg"], ["a.jpeg", "a.jpg"]] {
+                let src = tempfile::tempdir().unwrap();
+                let dst = tempfile::tempdir().unwrap();
+                let paths = names.map(|name| {
+                    let path = src.path().join(name);
+                    fs::write(&path, name).unwrap();
+                    crate::folders::ui_path(&path)
+                });
+                fs::write(src.path().join("a.xmp"), "rating").unwrap();
+                assert_eq!(preview_delete(&paths).unwrap().len(), 3);
+                let result = transfer_paths(&paths, dst.path(), ConflictChoice::KeepBoth, moving).unwrap();
+                assert!(result.partial_failure.is_none());
+                assert_eq!(result.outcomes.len(), 3);
+                for name in ["a.jpg", "a.jpeg", "a.xmp"] {
+                    assert!(dst.path().join(name).exists());
+                    assert_eq!(src.path().join(name).exists(), !moving);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shared_sidecar_survives_partial_move_and_delete_preview() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        for name in ["a.jpg", "a.jpeg", "a.xmp"] {
+            fs::write(src.path().join(name), name).unwrap();
+        }
+        let paths = [crate::folders::ui_path(&src.path().join("a.jpg"))];
+        assert_eq!(preview_delete(&paths).unwrap().len(), 1);
+        let result = move_paths(&paths, dst.path(), ConflictChoice::KeepBoth).unwrap();
+        assert!(result.partial_failure.is_none());
+        assert_eq!(result.outcomes[1].step, "copy");
+        for dir in [src.path(), dst.path()] {
+            assert_eq!(fs::read(dir.join("a.xmp")).unwrap(), b"a.xmp");
+        }
     }
 
     #[test]

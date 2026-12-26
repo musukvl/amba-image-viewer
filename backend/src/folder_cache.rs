@@ -1,7 +1,7 @@
 //! In-memory folder snapshots for listings, photoshot groups, metadata, and GPS.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -27,6 +27,19 @@ pub struct Directory {
 }
 
 impl Directory {
+    // Reading shared metadata does not grant ownership of the sidecar.
+    // Avoid removing it while any JPEG outside the operation still uses it.
+    pub fn sidecars_in_use(&self, selected: &HashSet<&Path>) -> HashSet<PathBuf> {
+        self.entries.iter()
+            .filter(|e| e.is_jpeg && !selected.contains(e.native.as_path()))
+            .flat_map(|e| self.names.jpeg_metadata_sidecars(
+                &e.native, self.shot_for_member(&e.native),
+            ))
+            .flatten()
+            .map(|i| self.entries[i].native.clone())
+            .collect()
+    }
+
     pub fn shot_for_member(&self, path: &Path) -> Option<&Photoshot> {
         self.by_member.get(path).map(|&index| &self.shots[index])
     }

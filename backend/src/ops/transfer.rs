@@ -11,6 +11,8 @@ pub struct TransferReview {
     members: Vec<Review>,
     destinations: Vec<Review>,
     obsolete: Vec<Review>,
+    #[serde(default)]
+    copy_only: Vec<usize>,
 }
 
 struct Planned {
@@ -19,7 +21,12 @@ struct Planned {
     review: TransferReview,
 }
 
-fn source_units(sources: &[String]) -> Result<Vec<(String, TransferUnit)>, String> {
+pub(super) struct Sources {
+    pub units: Vec<(String, TransferUnit)>,
+    pub retained: HashSet<PathBuf>,
+}
+
+pub(super) fn source_units(sources: &[String]) -> Result<Sources, String> {
     use std::collections::HashMap;
     let mut parents = HashMap::new();
     let mut units = Vec::new();
@@ -35,21 +42,60 @@ fn source_units(sources: &[String]) -> Result<Vec<(String, TransferUnit)>, Strin
         let dir = &parents[parent];
         units.push((raw.clone(), indexed_unit(&path, dir)));
     }
-    Ok(independent(units))
+    // Two JPEG cards can have one physical sidecar. Give them one
+    // conflict decision and one stem so Keep both also stays consistent.
+    let mut groups: Vec<(String, TransferUnit)> = Vec::new();
+    let mut owners: HashMap<PathBuf, usize> = HashMap::new();
+    for (raw, unit) in independent(units) {
+        if let Some(owner) = unit.extras.iter().find_map(|p| owners.get(p).copied()) {
+            let group = &mut groups[owner].1;
+            group.extras.insert(0, unit.primary);
+            for extra in unit.extras {
+                if !group.extras.contains(&extra) {
+                    owners.insert(extra.clone(), owner);
+                    group.extras.push(extra);
+                }
+            }
+        } else {
+            for extra in &unit.extras {
+                owners.insert(extra.clone(), groups.len());
+            }
+            groups.push((raw, unit));
+        }
+    }
+    let mut retained = HashSet::new();
+    if !owners.is_empty() {
+        let selected = groups
+            .iter()
+            .flat_map(|(_, unit)| {
+                std::iter::once(&unit.primary)
+                    .chain(&unit.extras)
+                    .map(PathBuf::as_path)
+            })
+            .collect();
+        for dir in parents.values() {
+            retained.extend(dir.sidecars_in_use(&selected));
+        }
+    }
+    Ok(Sources {
+        units: groups,
+        retained,
+    })
 }
 
 #[cfg(test)]
 pub(super) fn source_paths(sources: &[String]) -> Result<Vec<String>, String> {
     Ok(source_units(sources)?
+        .units
         .into_iter()
         .map(|(raw, _)| raw)
         .collect())
 }
 
 fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
-    let sources = source_units(sources)?;
+    let Sources { units, retained } = source_units(sources)?;
     let directory = crate::folder_cache::open_directory(dest, true)?;
-    sources
+    units
         .into_iter()
         .map(|(source, unit)| {
             let path = &unit.primary;
@@ -84,7 +130,14 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
                 .map(|old| old.extras)
                 .unwrap_or_default();
             let obsolete = previous.iter().map(|p| Review::new(p)).collect();
+            let copy_only = unit
+                .extras
+                .iter()
+                .enumerate()
+                .filter_map(|(i, path)| retained.contains(path).then_some(i + 1))
+                .collect();
             let review = TransferReview {
+                copy_only,
                 source,
                 conflict,
                 members,
@@ -217,7 +270,7 @@ fn execute(
         }
 
         let final_primary = dest_dir.join(&dest_name);
-        let mut transfer_member = |source: &Path, dest: &Path, index: usize| {
+        let mut transfer_member = |source: &Path, dest: &Path, index: usize, moving: bool| {
             let replaced = replacing && review.destinations[index].revision != "NotFound";
             if !matches_revision(source, &review.members[index].revision)
                 || (replacing && !matches_revision(dest, &review.destinations[index].revision))
@@ -234,14 +287,14 @@ fn execute(
             transfer_file(
                 source,
                 dest,
-                move_items,
+                moving,
                 replaced.then_some((
                     review.members[index].revision.as_str(),
                     review.destinations[index].revision.as_str(),
                 )),
             )
         };
-        let primary = transfer_member(&unit.primary, &final_primary, 0);
+        let primary = transfer_member(&unit.primary, &final_primary, 0, move_items);
         let blocked = primary.status == Status::Failed;
         outcomes.push(primary);
         if !blocked {
@@ -256,7 +309,14 @@ fn execute(
                 o.fail("companion", "dependencyFailed", "Primary transfer failed");
                 o
             } else {
-                transfer_member(extra, &dest, i + 1)
+                // Keep metadata at the source if another JPEG stays behind.
+                let moving = move_items
+                    && !review.copy_only.contains(&(i + 1))
+                    && (complete
+                        || !extra
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("xmp")));
+                transfer_member(extra, &dest, i + 1, moving)
             };
             complete &= result.status == Status::Completed;
             outcomes.push(result);

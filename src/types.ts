@@ -136,6 +136,7 @@ export type TransferReview = {
   members: ReviewedFile[];
   destinations: ReviewedFile[];
   obsolete: ReviewedFile[];
+  copyOnly?: number[];
 };
 export type FileOutcome = {
   path: string;

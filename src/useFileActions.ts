@@ -60,7 +60,9 @@ export function useFileActions(
       const skipped = outcomes.filter(o => o.status === "skipped").length;
       const errors = outcomes.filter(o => o.status === "failed").map(o =>
         [o.path, o.step, o.error, ...o.recoveryPaths].join(" · "));
-      const summary = transferSummary(mode, done, skipped);
+      const copied = mode === "cut" ? outcomes.filter(o => o.status === "completed" && o.step === "copy").length : 0;
+      const summary = transferSummary(mode, done - copied, skipped) +
+        (copied ? " · " + transferSummary("copy", copied, 0) : "");
       notify([cancelled && "Transfer cancelled", summary, ...errors].filter(Boolean).join(" · "), !!errors.length);
       if (!cancelled && !errors.length && mode === "cut" && clipboard.current?.mode === "cut") clipboard.current = null;
     } catch (err) {
