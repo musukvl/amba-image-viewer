@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::folders::io_error_message;
 use crate::operation_plan::*;
-use crate::outcome::{Outcome, Status, revision};
+use crate::outcome::{Outcome, Status, matches_revision, revision};
 use crate::photo_io::change;
 mod move_guard;
 mod transfer;
@@ -343,7 +343,7 @@ fn replace_path(
         return;
     }
     let (source_before, before) = expected;
-    if revision(source) != source_before || revision(dest) != before {
+    if !matches_revision(source, source_before) || !matches_revision(dest, before) {
         result.fail(
             "validate",
             "changed",
@@ -377,12 +377,12 @@ fn replace_path(
     let rename = |a: &Path, b: &Path| change(|| publish_new(a, b));
     if let Err(e) = copy_one(source, &staged) {
         result.fail("stage", "copyFailed", e);
-    } else if before != revision(dest) || source_before != revision(source) {
+    } else if !matches_revision(source, source_before) || !matches_revision(dest, before) {
         result.fail("validate", "changed", "File changed during replacement");
     } else if let Err(e) = rename(dest, &old) {
         result.fail("backup", "renameFailed", e);
     } else {
-        if revision(&old) != before {
+        if !matches_revision(&old, before) {
             result.fail("publish", "changed", "Destination changed during backup");
         } else if let Err(e) = publish(&staged, dest) {
             result.fail("publish", "renameFailed", e);
@@ -822,6 +822,50 @@ mod tests {
             assert_eq!(fs::read(edited).unwrap(), b"external edit");
             assert_eq!(fs::read(dst.path().join("A.ARW")).unwrap(), b"old");
         }
+    }
+
+    #[test]
+    fn replacement_rechecks_nested_file_edits_before_copy_or_move() {
+        for moving in [true, false] {
+            for edit_source in [true, false] {
+                let src = tempfile::tempdir().unwrap();
+                let dst = tempfile::tempdir().unwrap();
+                for dir in [src.path(), dst.path()] {
+                    fs::create_dir_all(dir.join("set/sub")).unwrap();
+                    fs::write(dir.join("set/sub/photo"), "old").unwrap();
+                }
+                let paths = [crate::folders::ui_path(&src.path().join("set"))];
+                let plan = plan_transfer(&paths, dst.path()).unwrap();
+                let dir = if edit_source { src.path() } else { dst.path() };
+                let file = dir.join("set/sub/photo");
+                fs::write(&file, "edited in place").unwrap();
+                let result = execute_transfer(
+                    &paths, dst.path(), &plan, &[ConflictChoice::Replace], moving,
+                );
+                assert!(matches!(result, Err(TransferError::ReviewChanged)));
+                assert_eq!(fs::read(file).unwrap(), b"edited in place");
+                assert!(src.path().join("set/sub/photo").exists());
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacement_stamp_survives_backup_rename_and_ignores_symlink_targets() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("folder");
+        let backup = root.path().join("previous");
+        let outside = root.path().join("outside");
+        fs::create_dir(&dir).unwrap();
+        fs::write(&outside, "external").unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
+        fs::write(dir.join("child"), "initial").unwrap();
+        let stamp = crate::outcome::replacement_revision(&dir).unwrap();
+        fs::write(&outside, "new contents").unwrap();
+        fs::rename(dir, &backup).unwrap();
+        assert!(matches_revision(&backup, &stamp));
+        fs::write(backup.join("child"), "changed during staging").unwrap();
+        assert!(!matches_revision(&backup, &stamp));
     }
 
     #[test]

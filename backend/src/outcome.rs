@@ -23,6 +23,10 @@ pub fn revision(path: &Path) -> String {
         Ok(m) => m,
         Err(e) => return format!("{:?}", e.kind()),
     };
+    metadata_revision(&m)
+}
+
+fn metadata_revision(m: &fs::Metadata) -> String {
     #[cfg(unix)]
     let id = {
         use std::os::unix::fs::MetadataExt;
@@ -36,6 +40,50 @@ pub fn revision(path: &Path) -> String {
         m.modified().ok(),
         m.len()
     )
+}
+
+// A directory mtime does not reflect edits to existing descendants. Keep
+// replacement reviews compact and independent of the backup root's name.
+pub fn replacement_revision(path: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let root = fs::symlink_metadata(path)?;
+    if !root.is_dir() {
+        return Ok(metadata_revision(&root));
+    }
+    let mut digest = Sha256::new();
+    let mut pending = vec![(path.to_owned(), root)];
+    while let Some((entry, meta)) = pending.pop() {
+        let rel = entry
+            .strip_prefix(path)
+            .unwrap()
+            .as_os_str()
+            .as_encoded_bytes();
+        let stamp = metadata_revision(&meta);
+        for bytes in [rel, stamp.as_bytes()] {
+            digest.update((bytes.len() as u64).to_le_bytes());
+            digest.update(bytes);
+        }
+        // Never follow a symlink into an unrelated tree.
+        if meta.is_dir() {
+            let mut children = fs::read_dir(&entry)?
+                .map(|child| child.map(|e| e.path()))
+                .collect::<std::io::Result<Vec<_>>>()?;
+            children.sort_unstable();
+            for child in children {
+                let info = fs::symlink_metadata(&child)?;
+                pending.push((child, info));
+            }
+        }
+    }
+    Ok(format!("tree:{:02x?}", digest.finalize().as_slice()))
+}
+
+pub fn matches_revision(path: &Path, expected: &str) -> bool {
+    if expected.starts_with("tree:") {
+        replacement_revision(path).is_ok_and(|current| current == expected)
+    } else {
+        revision(path) == expected
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]

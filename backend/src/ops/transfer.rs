@@ -64,11 +64,18 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
             let mut conflict = false;
             for member in std::iter::once(&unit.primary).chain(&unit.extras) {
                 let target = dest.join(member.file_name().ok_or("Missing source name")?);
-                let observed = Review::new(&target);
+                let mut observed = Review::new(&target);
+                let mut incoming = Review::new(member);
                 if observed.revision != "NotFound" && !same_path(member, &target) {
                     conflict = true;
+                    // Incomplete snapshots can still be skipped. They must
+                    // never authorize replacement, even on a repeated error.
+                    for (review, path) in [(&mut incoming, member), (&mut observed, &target)] {
+                        review.revision = crate::outcome::replacement_revision(path)
+                            .unwrap_or_else(|_| "tree:unavailable".into());
+                    }
                 }
-                members.push(Review::new(member));
+                members.push(incoming);
                 destinations.push(observed);
             }
             let previous = conflict
@@ -212,8 +219,8 @@ fn execute(
         let final_primary = dest_dir.join(&dest_name);
         let mut transfer_member = |source: &Path, dest: &Path, index: usize| {
             let replaced = replacing && review.destinations[index].revision != "NotFound";
-            if revision(source) != review.members[index].revision
-                || (replacing && revision(dest) != review.destinations[index].revision)
+            if !matches_revision(source, &review.members[index].revision)
+                || (replacing && !matches_revision(dest, &review.destinations[index].revision))
             {
                 let mut o = Outcome::new(source, "validate").to(dest);
                 o.fail(
