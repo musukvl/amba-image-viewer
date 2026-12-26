@@ -190,7 +190,9 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
     // Process originals before their edits even when "a.edit.jpg" sorts before "a.jpg".
     let mut jpegs: Vec<_> = entries.iter().filter(|e| e.is_jpeg).collect();
     jpegs.sort_by_cached_key(|e| {
-        memchr::memchr_iter(b'.', capture(&e.native).as_encoded_bytes()).count()
+        let depth = memchr::memchr_iter(b'.', capture(&e.native).as_encoded_bytes()).count();
+        // Keep the processed JPEG as the group anchor if the RAW was removed.
+        (depth, !is_arw_name(file_stem_name(&e.name)))
     });
     for entry in entries.iter().filter(|e| e.is_arw).chain(jpegs) {
         let stem = capture(&entry.native);

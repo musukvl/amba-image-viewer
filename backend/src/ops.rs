@@ -107,6 +107,8 @@ fn rename_on_disk(from: &Path, to: &Path) -> Result<(), String> {
             let _ = change(|| fs::rename(&temp, from));
             return Err(io_error_message(err, to));
         }
+    } else if from.parent() != to.parent() {
+        change(|| publish_new(from, to)).map_err(|err| io_error_message(err, to))?;
     } else {
         change(|| fs::rename(from, to)).map_err(|err| io_error_message(err, from))?;
     }
@@ -506,14 +508,38 @@ pub fn rename_target(
 }
 
 fn rename_shot(path: &Path, new_stem: &str) -> Result<Vec<(String, String)>, String> {
-    if let Some(parent) = path.parent() {
-        crate::folder_cache::invalidate(parent);
-    }
-    let shot = crate::photoshot::shot_for_path(path)
-        .filter(|shot| shot.path.file_name() == path.file_name())
+    let parent = path.parent().ok_or("Missing photo folder")?;
+    let dir = crate::folder_cache::open_directory(parent, true)?;
+    let name = path.file_name().ok_or("Missing photo name")?;
+    let shot = dir.shot_for_member(&dir.canonical.join(name))
+        .filter(|shot| shot.path.file_name() == Some(name))
         .ok_or("The photoshot changed. Select it again.")?;
-    let moves = rename_members(&shot, new_stem)?;
-    apply_renames(moves)
+    let mut moves = rename_members(shot, new_stem)?;
+    let selected = moves.iter().map(|(from, _)| from.as_path()).collect();
+    let shared = dir.sidecars_in_use(&selected);
+
+    // Stage private copies of shared XMP files. A failed rename rolls these
+    // back into the temporary directory, never over the original sidecar.
+    let mut staging = None;
+    let mut copies = Vec::new();
+    for (i, (from, to)) in moves.iter_mut().enumerate() {
+        if !shared.contains(from) || same_file(from, to) {
+            continue;
+        }
+        if staging.is_none() {
+            staging = Some(tempfile::tempdir_in(&dir.canonical)
+                .map_err(|e| io_error_message(e, parent))?);
+        }
+        let copy = staging.as_ref().unwrap().path().join(i.to_string());
+        copy_one(from, &copy)?;
+        *from = copy;
+        copies.push(i);
+    }
+    let mut changes = apply_renames(moves)?;
+    for index in copies.into_iter().rev() {
+        changes.remove(index);
+    }
+    Ok(changes)
 }
 
 fn apply_renames(moves: Vec<(PathBuf, PathBuf)>) -> Result<Vec<(String, String)>, String> {
@@ -1615,6 +1641,37 @@ mod tests {
         assert_eq!(fs::read(dest.join("AAAA.arw")).unwrap(), b"arw-bytes");
         assert_eq!(fs::read(dest.join("AAAA.jpg")).unwrap(), b"jpeg-bytes");
         assert!(dest.join("AAAA.xmp").is_file());
+    }
+
+    #[test]
+    fn renaming_processed_jpeg_without_raw_preserves_shared_metadata() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        for name in ["a.jpg", "a.ARW.jpg"] {
+            fs::write(dir.join(name), include_bytes!("../../scripts/fixtures/alpha.jpg")).unwrap();
+        }
+        let metadata = include_bytes!("../../scripts/fixtures/alpha.xmp");
+        fs::write(dir.join("a.xmp"), metadata).unwrap();
+        let mut entries = crate::folders::list_directory(dir, true).unwrap();
+        for _ in 0..2 {
+            entries.reverse();
+            let (shots, _, _) = crate::photoshot::project(&entries);
+            assert_eq!(shots[0].name, "a.ARW.jpg");
+        }
+        let original = dir.join("a.ARW.jpg");
+        fs::write(dir.join("b.xmp"), "occupied").unwrap();
+        assert!(rename_target(&original, "b", "shot").is_err());
+        assert_eq!(fs::read(dir.join("b.xmp")).unwrap(), b"occupied");
+        assert!(original.exists());
+        fs::remove_file(dir.join("b.xmp")).unwrap();
+        let changes = rename_target(&original, "b", "shot").unwrap();
+        assert_eq!(changes.len(), 1);
+        for name in ["a.jpg", "b.ARW.jpg"] {
+            let info = crate::metadata::read_metadata(&dir.join(name)).unwrap();
+            assert_eq!(info.rating.as_deref(), Some("4"));
+            assert_eq!((info.latitude, info.longitude), (Some(30.), Some(40.)));
+        }
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 4);
     }
 
     #[test]
