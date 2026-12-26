@@ -39,3 +39,7 @@ For manual checks, use a disposable SMB test directory and a portable device wit
 5. On the device, open a JPEG and confirm that write controls, keyboard shortcuts and drag-and-drop cannot change device files. Disconnect while loading, refresh, reconnect and refresh again. Check that a stale device listing does not override the new one. Repeat for the share, including refreshing from Home while the share is disconnected.
 
 The bridge test `viewer_releases_original_for_independent_replace` keeps the backend alive while a second process opens and replaces a viewed JPEG. Windows requests exclusive access and exercises GPS save under that lock. The default fixture is local. Set `AMBA_TEST_SHARE` to a writable test directory on a mounted share or UNC path to exercise the same workflow in a temporary subdirectory there.
+
+### Windows and portable verification on 26 December 2026
+
+See the [hardware log and open checks](../reports/storage-verification-2026-12-26.md#hardware-log) and [batch measurements](../reports/transfer-benchmark-2026-12-26.md). The Windows bridge test `hidden_companion_and_locked_camera_retry` also honors `AMBA_TEST_SHARE`. It sets the Windows hidden attribute on a generated XMP, checks both physical target lists and retries a locked JPEG. Use a disposable writable directory that supports the hidden attribute. Run `cargo test --locked --manifest-path backend/Cargo.toml --test bridge` once locally and again for each mounted or UNC path. The temporary directories are created and cleaned up by the tests.
