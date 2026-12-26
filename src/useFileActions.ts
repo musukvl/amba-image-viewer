@@ -1,0 +1,233 @@
+import { useState, useRef, useEffect } from "react";
+import { type DeleteTarget, copyPaths, createFolder, errorMessage, listDir, movePaths,
+  readClipboardFiles, renamePath, previewDelete, deletePaths, watchFolder, writeClipboardFiles } from "./backend";
+import { commandTarget, renameSelection, toSelection, centerMode } from "./session";
+import { actionableSelection as actionableSelectionItems, deleteSelectionPaths, selectionFromItems, selectedItems, type SelectionState } from "./selection";
+import type { ConflictChoice, RenameTarget, SelectionItem } from "./types";
+import { isFolderAncestor, parentPath, rebasePath } from "./format";
+import { detectConflicts, fileName, nextUntitledName, transferSummary } from "./transfer";
+import { transfer, type Decision } from "./transferController";
+import type { useFolderSession } from "./useFolderSession";
+type ClipboardState = {
+  mode: "copy" | "cut";
+  paths: string[];
+} | null;
+
+
+export function useFileActions(
+  { session, navigateTo, refreshFolder }: Pick<ReturnType<typeof useFolderSession>, "session" | "navigateTo" | "refreshFolder">,
+  rootPaths: Set<string>, portable: boolean, notify: (message:string,error?:boolean)=>void,
+  setSelection: (selection: SelectionState)=>void,
+) {
+  const { index, folder: { path: currentFolder, entries }, selection } = session;
+  const selected = selectedItems(selection);
+  const primary = selected.length === 1 ? selected[0] : null;
+  const folderView = centerMode(selection);
+  const clipboard = useRef<ClipboardState>(null);
+  const clipboardWrite = useRef(Promise.resolve());
+  const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
+  const [folderMove, setFolderMove] = useState<[string, string] | null>(null);
+  const [deleteTargets, setDeleteTargets] = useState<{
+    paths: string[];
+    confirmed: DeleteTarget[];
+  } | null>(null);
+  const transferRef = useRef(false);
+  const [conflict, setConflict] = useState<{name: string; resolve: (value: Decision | null) => void} | null>(null);
+  const [applyToRest, setApplyToRest] = useState(false);
+
+  async function startTransfer(sources: string[], destDir: string, mode: "copy" | "cut") {
+    if (destDir.startsWith("device://") || sources.some(p => p.startsWith("device://"))) {
+      return notify("Portable devices are read-only");
+    }
+    if (sources.some(p => rootPaths.has(p)) || !sources.length || transferRef.current) return;
+    transferRef.current = true;
+    try {
+      const { outcomes, cancelled } = await transfer({sources, destDir, mode}, {
+        conflicts: detectConflicts,
+        execute: mode === "copy" ? copyPaths : movePaths,
+        decide: source => new Promise(resolve => {
+          setApplyToRest(false);
+          setConflict({name: fileName(source), resolve});
+        }),
+      });
+      const done = outcomes.filter(o => o.status === "completed" && o.step !== "trash").length;
+      const skipped = outcomes.filter(o => o.status === "skipped").length;
+      const errors = outcomes.filter(o => o.status === "failed").map(o =>
+        [o.path, o.step, o.error, ...o.recoveryPaths].join(" · "));
+      const summary = transferSummary(mode, done, skipped);
+      notify([cancelled && "Transfer cancelled", summary, ...errors].filter(Boolean).join(" · "), !!errors.length);
+      if (!cancelled && !errors.length && mode === "cut" && clipboard.current?.mode === "cut") clipboard.current = null;
+    } catch (err) {
+      notify(errorMessage(err),true);
+    } finally {
+      transferRef.current = false;
+      await refreshFolder(currentFolder, true);
+    }
+  }
+
+  const conflictDialog = conflict && {
+    name: conflict.name,
+    isDir: entries.some(entry => entry.name === conflict.name && entry.isDir),
+    applyToRest,
+    onApplyToRestChange: setApplyToRest,
+    onChoice: (choice: ConflictChoice) => {
+      conflict.resolve({choice, remaining: applyToRest});
+      setConflict(null);
+    },
+    onCancel: () => { conflict.resolve(null); setConflict(null); },
+  };
+
+  function copySelection(mode: "copy" | "cut") {
+    const paths = actionableSelection().map((item) => item.path);
+    if (!paths.length) return;
+    const selection = { mode, paths };
+    clipboard.current = selection;
+    const items = paths.length === 1 ? "1 item" : `${paths.length} items`;
+    notify(`${items} ready to ${mode === "copy" ? "copy" : "move"}`);
+    if (mode === "cut") return;
+
+    // Serialize writes so a quick second copy or paste cannot race the first one.
+    clipboardWrite.current = clipboardWrite.current.then(async () => {
+      if (clipboard.current !== selection) return;
+      try {
+        await writeClipboardFiles(paths);
+        if (clipboard.current === selection) clipboard.current = null;
+      } catch {
+        if (clipboard.current === selection) notify(`${items} ready to copy within Amba only`);
+      }
+    });
+  }
+
+  async function pasteInto(destDir: string) {
+    if (!destDir || transferRef.current) return;
+    try {
+      await clipboardWrite.current;
+      const local = clipboard.current;
+      const paths = local?.paths ?? (await readClipboardFiles());
+      if (!paths.length) {
+        notify("No files on the clipboard");
+        return;
+      }
+      await startTransfer(paths, destDir, local?.mode ?? "copy");
+    } catch (err) {
+      notify(errorMessage(err), true);
+    }
+  }
+
+  function actionableSelection(items: SelectionItem[] = selected): SelectionItem[] {
+    return actionableSelectionItems(items.map(item => commandTarget(item, index)), currentFolder).filter(
+      (item) => !rootPaths.has(item.path) && !item.path.startsWith("device://"),
+    );
+  }
+
+  const deleteRequest = useRef(0);
+  const selectionKey = JSON.stringify(selected.map((item) => item.rowPath ?? item.path));
+  useEffect(() => {
+    deleteRequest.current++;
+    setDeleteTargets(null);
+  }, [currentFolder, selectionKey]);
+
+  async function runDelete() {
+    const id = ++deleteRequest.current;
+    const paths = deleteSelectionPaths(actionableSelection(), currentFolder);
+    if (!paths.length) return;
+    try {
+      const confirmed = await previewDelete(paths);
+      if (id !== deleteRequest.current) return;
+      if (confirmed.length && !confirmed.some((target) => target.path === currentFolder))
+        setDeleteTargets({ paths, confirmed });
+    } catch (err) {
+      if (id === deleteRequest.current) notify(errorMessage(err), true);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTargets) return;
+    const { paths, confirmed } = deleteTargets;
+    setDeleteTargets(null);
+    try {
+      const result = await deletePaths(paths, confirmed);
+      notify(result.partialFailure ?? result.message, Boolean(result.partialFailure));
+      await refreshFolder(currentFolder, false);
+    } catch (err) {
+      notify(errorMessage(err), true);
+      await refreshFolder(currentFolder);
+    }
+  }
+
+  function defaultRename(): RenameTarget | null {
+    if (primary) return renameSelection(primary, index);
+    if (selected.length || !currentFolder) return null;
+    const name = fileName(currentFolder);
+    return {
+      kind: "folder", path: currentFolder,
+      name: currentFolder.startsWith("smb://") ? decodeURIComponent(name) : name,
+    };
+  }
+
+  function canRename(target: RenameTarget | null) {
+    return !!target && !rootPaths.has(target.path) && !target.path.startsWith("device://")
+      && !/^smb:\/\/[^/]+(?:\/[^/]+)?\/?$/i.test(target.path);
+  }
+
+  function beginRename(target = defaultRename()) {
+    if (canRename(target)) setRenameTarget(target);
+  }
+
+  async function commitRename(nextName: string) {
+    if (!renameTarget) return;
+    const { path, kind } = renameTarget;
+    // A Windows watcher can hold the folder, or an ancestor, open during rename.
+    const activeFolder = kind === "folder" && isFolderAncestor(path, currentFolder);
+    let resumeWatch = activeFolder;
+    try {
+      if (activeFolder) await watchFolder("");
+      const changes = await renamePath(renameTarget, nextName);
+      setRenameTarget(null);
+      const [from, to] = changes[0];
+      if (kind === "folder") {
+        setFolderMove([from, to]);
+        const folder = rebasePath(currentFolder, from, to);
+        if (folder !== currentFolder) {
+          const focus = session.focus && rebasePath(session.focus, from, to);
+          const opened = await navigateTo(folder, focus && focus !== folder
+            ? { path: focus, mode: folderView ? "inspect" : "open" }
+            : undefined);
+          resumeWatch = !opened;
+          return;
+        }
+      }
+      if (parentPath(to) === currentFolder) {
+        const focus = changes.find(([old]) => old === session.focus)?.[1] ?? to;
+        await navigateTo(currentFolder, { path: focus, mode: folderView ? "inspect" : "open" });
+      } else {
+        await refreshFolder(currentFolder);
+      }
+    } finally {
+      if (resumeWatch) await watchFolder(currentFolder);
+    }
+  }
+
+  async function beginNewFolder() {
+    if (portable) return notify("Portable devices are read-only");
+    try {
+      const listing = await listDir(currentFolder, true);
+      const name = nextUntitledName(listing.map((entry) => entry.name));
+      const result = await createFolder(currentFolder, name);
+      notify(result.message);
+      const opened = await refreshFolder(currentFolder, true);
+      const created = opened?.entries.find((entry) => entry.name === name);
+      if (created) {
+        const item = toSelection(created);
+        setSelection(selectionFromItems([item], true));
+        beginRename({ kind: "folder", name, path: created.path });
+      }
+    } catch (err: unknown) {
+      notify(errorMessage(err),true);
+    }
+  }
+
+
+  return { copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
+    renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete };
+}

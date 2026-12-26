@@ -6,17 +6,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::folders::{io_error_message, is_jpeg_path, names_equal};
+use crate::folders::io_error_message;
+use crate::operation_plan::*;
 use crate::outcome::{Outcome, Status, revision};
 use crate::photo_io::change;
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ConflictChoice {
-    Replace,
-    Skip,
-    KeepBoth,
-}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,19 +22,6 @@ pub struct FileOpResult {
 struct TransferUnit {
     primary: PathBuf,
     extras: Vec<PathBuf>,
-}
-
-fn validate_name(name: &str) -> Result<&str, String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty()
-        || trimmed == "."
-        || trimmed == ".."
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-    {
-        return Err("Rename failed: invalid name".into());
-    }
-    Ok(trimmed)
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
@@ -147,91 +127,6 @@ fn unit_for(path: &Path) -> TransferUnit {
         .filter(|member| !same_path(member, &primary))
         .collect();
     TransferUnit { primary, extras }
-}
-
-fn extra_dest_name(extra: &Path, old_primary: &Path, new_primary_name: &str) -> String {
-    let extra_name = extra
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    if is_jpeg_path(old_primary) && extra_name.to_ascii_lowercase().ends_with(".xmp") {
-        return sidecar_name_for(new_primary_name, extra, old_primary);
-    }
-    let old_stem = old_primary
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    let new_stem = Path::new(new_primary_name)
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or(new_primary_name);
-    if extra_name.len() >= old_stem.len()
-        && (extra_name.starts_with(old_stem)
-            || (cfg!(windows)
-                && extra_name
-                    .to_ascii_lowercase()
-                    .starts_with(&old_stem.to_ascii_lowercase())))
-    {
-        format!("{new_stem}{}", &extra_name[old_stem.len()..])
-    } else {
-        extra_name.to_string()
-    }
-}
-
-fn sidecar_name_for(new_jpeg_name: &str, old_sidecar: &Path, old_jpeg: &Path) -> String {
-    let old_sidecar_name = old_sidecar
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    let old_jpeg_name = old_jpeg
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    if names_equal(old_sidecar_name, &format!("{old_jpeg_name}.xmp")) {
-        format!("{new_jpeg_name}.xmp")
-    } else {
-        let stem = Path::new(new_jpeg_name)
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or(new_jpeg_name);
-        format!("{stem}.xmp")
-    }
-}
-
-fn split_name(name: &str) -> (String, Option<String>) {
-    let path = Path::new(name);
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or(name)
-        .to_string();
-    let ext = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(str::to_string);
-    (stem, ext)
-}
-
-fn looks_like_file_extension(ext: &str) -> bool {
-    let lower = ext.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "jpg" | "jpeg" | "jpe" | "arw" | "png" | "gif" | "webp" | "xmp" | "tif" | "tiff" | "txt"
-    )
-}
-
-pub fn numbered_name_for(name: &str, index: u32, is_dir: bool) -> String {
-    if index == 0 {
-        return name.to_string();
-    }
-    if is_dir {
-        return format!("{name} ({index})");
-    }
-    let (stem, ext) = split_name(name);
-    match ext {
-        Some(ext) if looks_like_file_extension(&ext) => format!("{stem} ({index}).{ext}"),
-        _ => format!("{name} ({index})"),
-    }
 }
 
 pub fn keep_both_path(dest: &Path) -> PathBuf {
@@ -511,24 +406,7 @@ fn rename_shot(path: &Path, new_stem: &str) -> Result<Vec<(String, String)>, Str
     let shot = crate::photoshot::shot_for_path(path)
         .filter(|shot| shot.path.file_name() == path.file_name())
         .ok_or("The photoshot changed. Select it again.")?;
-    let old_stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .ok_or("Missing shot name")?;
-    let mut moves = Vec::new();
-    for member in shot.members() {
-        // Preserve the exact extension chain and casing, including .ARW.jpg and .ARW.xmp.
-        let suffix = member
-            .name
-            .get(old_stem.len()..)
-            .filter(|suffix| {
-                suffix.starts_with('.')
-                    && member.name[..old_stem.len()].eq_ignore_ascii_case(old_stem)
-            })
-            .ok_or("A photoshot member has an unexpected name")?;
-        let dest = member.path.with_file_name(format!("{new_stem}{suffix}"));
-        moves.push((member.path.clone(), dest));
-    }
+    let moves = rename_members(&shot, new_stem)?;
     apply_renames(moves)
 }
 
@@ -648,8 +526,12 @@ fn transfer_paths(
 
         let mut dest_name = primary_name.clone();
         let primary_dest = dest_dir.join(&dest_name);
-        let copying_onto_self = !move_items && same_path(&unit.primary, &primary_dest);
-        let conflict_exists = copying_onto_self || dest_conflict_for_unit(&unit, &dest_dir);
+        let decision = transfer_choice(
+            same_path(&unit.primary, &primary_dest),
+            move_items,
+            dest_conflict_for_unit(&unit, &dest_dir),
+            conflict,
+        );
         let mut skip = || {
             for path in std::iter::once(&unit.primary).chain(&unit.extras) {
                 let mut o = Outcome::new(path, "skip");
@@ -658,18 +540,9 @@ fn transfer_paths(
             }
             skipped += 1;
         };
-        if move_items && same_path(unit.primary.parent().unwrap_or(Path::new("")), &dest_dir) {
-            skip();
-            continue;
-        }
-
         let mut replacing = false;
-        if conflict_exists {
-            match if copying_onto_self {
-                ConflictChoice::KeepBoth
-            } else {
-                conflict
-            } {
+        if let Some(decision) = decision {
+            match decision {
                 ConflictChoice::Skip => {
                     skip();
                     continue;
@@ -916,9 +789,7 @@ fn delete_one(path: &Path, kind: fs::FileType) -> std::io::Result<()> {
 
 pub fn delete_paths(paths: &[String], confirmed: &[DeleteTarget]) -> Result<FileOpResult, String> {
     let plan = delete_plan(paths)?;
-    if !plan.iter().map(|(_, _, target)| target).eq(confirmed) {
-        return Err("The selection changed. Review the files again before deleting.".into());
-    }
+    require_confirmation(plan.iter().map(|(_, _, target)| target), confirmed)?;
     let mut outcomes = Vec::new();
     for (path, kind, target) in plan {
         let mut o = Outcome::new(&path, "delete");

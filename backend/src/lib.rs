@@ -2,6 +2,9 @@ mod clipboard;
 mod folder_cache;
 mod folders;
 mod gps_write;
+mod gps_codec;
+mod metadata_codec;
+mod operation_plan;
 mod histogram;
 mod metadata;
 mod network;
@@ -31,7 +34,7 @@ use serde_json::{Value, json};
 
 use folders::{FolderEntry, OpenFolderResult};
 use metadata::{FileMetadata, GeoPoint};
-use ops::ConflictChoice;
+use operation_plan::ConflictChoice;
 use thumbnails::ThumbnailResult;
 use watch::WatchState;
 
