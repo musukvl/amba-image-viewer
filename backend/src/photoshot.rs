@@ -111,6 +111,21 @@ impl Names {
             .or_else(|| self.get(&xmp_name(path.file_stem()?), cfg!(windows)))
     }
 
+    // Read-only dependencies. Inheriting metadata must never make the shot's
+    // sidecar part of a copy, rename or delete of an individual JPEG.
+    pub fn jpeg_metadata_sidecars(&self, path: &Path, shot: Option<&Photoshot>) -> [Option<usize>; 2] {
+        let (direct, root) = if let Some(shot) = shot.filter(|s| s.is_companion(path)) {
+            let direct = path.file_name().and_then(|name| self.get(&xmp_name(name), cfg!(windows)));
+            let root = shot.sidecars.first().and_then(|m| self.get(m.path.file_name()?, false));
+            (direct, root)
+        } else {
+            // A processed JPEG may outlive its RAW. Only strip the .ARW suffix,
+            // so that a named edit like DSC01527.small.jpg stays independent.
+            (self.jpeg_sidecar(path), self.get(&xmp_name(capture(path)), cfg!(windows)))
+        };
+        [direct, root.filter(|i| Some(*i) != direct)]
+    }
+
     fn insert(&mut self, name: &OsStr, i: usize) {
         self.exact.insert(name.to_owned(), i);
         self.folded
@@ -258,12 +273,20 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
     let mut cards = Vec::new();
     for shot in &shots {
         let primary = file(&shot.path);
+        let metadata_sidecars = |jpeg: &ShotMember| {
+            names.jpeg_metadata_sidecars(&jpeg.path, Some(shot))
+                .into_iter().flatten()
+                .filter(|&i| !entries[i].is_dir)
+                .map(|i| entries[i].path.clone())
+                .collect()
+        };
         cards.push(FolderEntry {
             name: shot.name.clone(),
             is_jpeg: true,
             is_photoshot: true,
             size: shot.members().map(|m| file(&m.path).size).sum(),
             display_path: shot.jpegs.first().map(|m| file(&m.path).path.clone()),
+            metadata_sidecars: shot.jpegs.first().map(metadata_sidecars).unwrap_or_default(),
             members: shot.members().map(|m| file(&m.path).path.clone()).collect(),
             artifacts: shot
                 .artifacts
@@ -289,6 +312,7 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
             cards.push(FolderEntry {
                 is_rendering: true,
                 display_path: Some(entry.path.clone()),
+                metadata_sidecars: metadata_sidecars(jpeg),
                 members,
                 ..entry.clone()
             });

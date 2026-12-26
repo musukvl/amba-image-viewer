@@ -1,4 +1,5 @@
 use image::ImageDecoder;
+use quick_xml::{XmlVersion, events::Event};
 use std::io::Cursor;
 pub fn jpeg_sof_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     jpeg_sof_frame(bytes).map(|(_depth, width, height)| (width, height))
@@ -65,27 +66,78 @@ pub fn decoder_bit_depth(bytes: &[u8]) -> Option<u32> {
     Some(u32::from(color.bits_per_pixel()) / channels)
 }
 
-fn attr_local_name(key: quick_xml::name::QName<'_>) -> String {
-    key.local_name().as_ref().to_string()
-}
-
-fn read_xmp_attributes(
-    event: &quick_xml::events::BytesStart<'_>,
-    rating: &mut Option<String>,
-    label: &mut Option<String>,
-) {
-    for attr in event.attributes().flatten() {
-        let name = attr_local_name(attr.key);
-        let Ok(value) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) else {
-            continue;
-        };
-        let value = value.trim().to_string();
-        if value.is_empty() {
-            continue;
-        }
-        match name.as_str() {
-            "Rating" if rating.is_none() => *rating = Some(value),
-            "Label" if label.is_none() => *label = Some(value),
+// Keep qualified names, nested property paths, array positions and qualifiers.
+// In particular, two languages or two history entries must not overwrite one another.
+pub fn visit_packet(xml: &str, mut emit: impl FnMut(String, String)) -> Result<(), String> {
+    #[derive(Default)]
+    struct Node {
+        path: String,
+        text: String,
+        children: usize,
+        attributes: bool,
+    }
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().expand_empty_elements = true;
+    let mut stack = vec![Node::default()];
+    let version = XmlVersion::Implicit1_0;
+    loop {
+        let depth = stack.len();
+        let parent = stack.last_mut().unwrap();
+        match reader.read_event().map_err(|e| e.to_string())? {
+            Event::Start(tag) => {
+                parent.children += 1;
+                let mut path = parent.path.clone();
+                match tag.name().as_ref() {
+                    "x:xmpmeta" | "rdf:RDF" | "rdf:Description" | "rdf:Seq" | "rdf:Alt"
+                    | "rdf:Bag" => {}
+                    "rdf:li" => path.push_str(&format!("[{}]", parent.children)),
+                    name => {
+                        if !path.is_empty() {
+                            path.push('/');
+                        }
+                        path.push_str(name);
+                    }
+                }
+                let mut node = Node {
+                    path,
+                    ..Node::default()
+                };
+                for attr in tag.attributes() {
+                    let attr = attr.map_err(|e| e.to_string())?;
+                    let key = attr.key.as_ref();
+                    if key == "xmlns" || key.starts_with("xmlns:") {
+                        continue;
+                    }
+                    let value = attr.normalized_value(version).map_err(|e| e.to_string())?;
+                    let name = if node.path.is_empty() {
+                        key.to_owned()
+                    } else {
+                        format!("{}/{}", node.path, key)
+                    };
+                    emit(name, value.into_owned());
+                    node.attributes = true;
+                }
+                stack.push(node);
+            }
+            Event::Text(text) => parent.text.push_str(&text.xml_content(version)),
+            Event::CData(text) => parent.text.push_str(&text.xml_content(version)),
+            Event::GeneralRef(reference) => {
+                parent.text.push_str(&decode_xml_ref(reference.as_ref()));
+            }
+            Event::End(_) => {
+                if stack.len() == 1 {
+                    return Err("Unexpected closing tag in XMP".into());
+                }
+                let node = stack.pop().unwrap();
+                let text = node.text.trim();
+                if !node.path.is_empty()
+                    && (!text.is_empty() || (node.children == 0 && !node.attributes))
+                {
+                    emit(node.path, text.to_owned());
+                }
+            }
+            Event::Eof if depth == 1 && parent.children > 0 => return Ok(()),
+            Event::Eof => return Err("Incomplete XMP document".into()),
             _ => {}
         }
     }
@@ -115,190 +167,114 @@ pub(crate) fn decode_xml_ref(reference: &str) -> String {
     }
 }
 
-fn append_xmp_text(
-    value: &str,
-    current: &str,
-    in_title: bool,
-    in_description: bool,
-    in_subject_li: bool,
-    title: &mut Option<String>,
-    description: &mut Option<String>,
-    rating: &mut Option<String>,
-    label: &mut Option<String>,
-    keywords: &mut Vec<String>,
-) {
-    if value.is_empty() {
-        return;
+#[derive(Default)]
+pub struct XmpSummary {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub rating: Option<String>,
+    pub label: Option<String>,
+    pub keywords: Vec<String>,
+    capture: std::collections::HashMap<String, String>,
+}
+
+impl XmpSummary {
+    pub fn field(&self, names: &[&str]) -> Option<&str> {
+        names
+            .iter()
+            .find_map(|name| self.capture.get(*name).map(String::as_str))
     }
-    if in_title {
-        title.get_or_insert_with(String::new).push_str(value);
-        return;
-    }
-    if in_description {
-        description.get_or_insert_with(String::new).push_str(value);
-        return;
-    }
-    if in_subject_li {
-        if let Some(last) = keywords.last_mut() {
-            last.push_str(value);
-        } else {
-            keywords.push(value.to_string());
-        }
-        return;
-    }
-    match current {
-        "Rating" if rating.is_none() => *rating = Some(value.trim().to_string()),
-        "Label" if label.is_none() => *label = Some(value.trim().to_string()),
-        _ => {}
+
+    pub fn position(&self) -> Option<(f64, f64)> {
+        let coord = |tag, reference| {
+            let raw = self.field(&[tag])?;
+            let value = parse_xmp_coord(raw)?;
+            let direction = self.field(&[reference]).unwrap_or(raw).chars().last()?;
+            Some(if matches!(direction, 'S' | 's' | 'W' | 'w') {
+                -value.abs()
+            } else {
+                value
+            })
+        };
+        let lat = coord("GPSLatitude", "GPSLatitudeRef")?;
+        let lon = coord("GPSLongitude", "GPSLongitudeRef")?;
+        (lat.abs() <= 90. && lon.abs() <= 180.).then_some((lat, lon))
     }
 }
 
-pub fn parse_xmp(
-    xml: &str,
-) -> Result<
-    (
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Vec<String>,
-    ),
-    String,
-> {
-    let mut title = None;
-    let mut description = None;
-    let mut rating = None;
-    let mut label = None;
-    let mut keywords = Vec::new();
-    let mut reader = quick_xml::Reader::from_str(xml);
-    reader.config_mut().trim_text(false);
-    let mut current = String::new();
-    let mut in_subject = false;
-    let mut in_subject_li = false;
-    let mut in_title = false;
-    let mut in_description = false;
-    loop {
-        match reader.read_event() {
-            Ok(quick_xml::events::Event::Start(event)) => {
-                current = event.local_name().as_ref().to_string();
-                read_xmp_attributes(&event, &mut rating, &mut label);
-                match current.as_str() {
-                    "subject" => in_subject = true,
-                    "li" if in_subject => {
-                        in_subject_li = true;
-                        keywords.push(String::new());
-                    }
-                    "title" => in_title = true,
-                    "description" => in_description = true,
-                    _ => {}
-                }
-            }
-            Ok(quick_xml::events::Event::Empty(event)) => {
-                current = event.local_name().as_ref().to_string();
-                read_xmp_attributes(&event, &mut rating, &mut label);
-            }
-            Ok(quick_xml::events::Event::Text(text)) => {
-                let value = text
-                    .xml_content(quick_xml::XmlVersion::Implicit1_0)
-                    .to_string();
-                append_xmp_text(
-                    &value,
-                    &current,
-                    in_title,
-                    in_description,
-                    in_subject_li,
-                    &mut title,
-                    &mut description,
-                    &mut rating,
-                    &mut label,
-                    &mut keywords,
-                );
-            }
-            Ok(quick_xml::events::Event::GeneralRef(reference)) => {
-                let value = decode_xml_ref(reference.as_ref());
-                append_xmp_text(
-                    &value,
-                    &current,
-                    in_title,
-                    in_description,
-                    in_subject_li,
-                    &mut title,
-                    &mut description,
-                    &mut rating,
-                    &mut label,
-                    &mut keywords,
-                );
-            }
-            Ok(quick_xml::events::Event::End(event)) => {
-                let name = event.local_name().as_ref().to_string();
-                match name.as_str() {
-                    "li" => in_subject_li = false,
-                    "subject" => {
-                        in_subject = false;
-                        in_subject_li = false;
-                    }
-                    "title" => in_title = false,
-                    "description" => in_description = false,
-                    _ => {}
-                }
-                current.clear();
-            }
-            Ok(quick_xml::events::Event::Eof) => break,
-            Err(err) => return Err(format!("XMP could not be read: {err}")),
-            _ => {}
+pub fn parse_xmp(xml: &str) -> Result<XmpSummary, String> {
+    let mut result = XmpSummary::default();
+    visit_packet(xml, |path, value| {
+        let value = value.trim();
+        if value.is_empty() || path.contains("]/") {
+            return;
         }
-    }
-    let keywords = keywords
-        .into_iter()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .collect();
-    Ok((title, description, rating, label, keywords))
+        // Use the first list item for scalar fields such as exif:ISOSpeedRatings.
+        let key = path.rsplit(['/', ':']).next().unwrap_or_default();
+        let name = key.split('[').next().unwrap_or_default();
+        let slot = match name {
+            "title" => &mut result.title,
+            "description" => &mut result.description,
+            "Rating" => &mut result.rating,
+            "Label" => &mut result.label,
+            "subject" => {
+                result.keywords.push(value.into());
+                return;
+            }
+            "Make"
+            | "Model"
+            | "Lens"
+            | "LensModel"
+            | "DateTimeOriginal"
+            | "CreateDate"
+            | "ExposureTime"
+            | "FNumber"
+            | "FocalLength"
+            | "ISOSpeedRatings"
+            | "PhotographicSensitivity"
+            | "ISO"
+            | "GPSLatitude"
+            | "GPSLongitude"
+            | "GPSLatitudeRef"
+            | "GPSLongitudeRef"
+            | "GPSAltitude"
+            | "GPSAltitudeRef" => {
+                result
+                    .capture
+                    .entry(name.into())
+                    .or_insert_with(|| value.into());
+                return;
+            }
+            _ => return,
+        };
+        slot.get_or_insert_with(|| value.into());
+    })
+    .map_err(|error| format!("XMP could not be read: {error}"))?;
+    Ok(result)
+}
+
+pub fn xmp_number(raw: &str) -> Option<f64> {
+    let value = match raw.split_once('/') {
+        Some((num, den)) => num.trim().parse::<f64>().ok()? / den.trim().parse::<f64>().ok()?,
+        None => raw.parse().ok()?,
+    };
+    value.is_finite().then_some(value)
 }
 
 pub fn extract_xmp_packet(bytes: &[u8]) -> Option<String> {
+    // A standard JPEG APP1 packet can omit the x:xmpmeta wrapper.
+    let prefix = b"http://ns.adobe.com/xap/1.0/\0";
+    if let Some(pos) = memchr::memmem::find(bytes, prefix)
+        .filter(|&i| i >= 4 && bytes[i - 4..i - 2] == [0xff, 0xe1])
+    {
+        let len = u16::from_be_bytes([bytes[pos - 2], bytes[pos - 1]]) as usize;
+        if let Some(packet) = bytes.get(pos + prefix.len()..pos - 2 + len) {
+            return Some(String::from_utf8_lossy(packet).into_owned());
+        }
+    }
     let start = memchr::memmem::find(bytes, b"<x:xmpmeta")?;
     let close = b"</x:xmpmeta>";
     let end = start + memchr::memmem::find(&bytes[start..], close)? + close.len();
     Some(String::from_utf8_lossy(&bytes[start..end]).into_owned())
-}
-
-pub fn xml_attr_or_text(xml: &str, name: &str) -> Option<String> {
-    let attr = format!("{name}=\"");
-    if let Some(start) = xml.find(&attr) {
-        let rest = &xml[start + attr.len()..];
-        if let Some(end) = rest.find('"') {
-            let value = rest[..end].trim();
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
-        }
-    }
-    let open = format!(":{name}>");
-    if let Some(start) = xml.find(&open) {
-        let rest = &xml[start + open.len()..];
-        if let Some(end) = rest.find('<') {
-            let value = rest[..end].trim();
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
-        }
-    }
-    None
-}
-
-pub fn xmp_gps_coord(xml: &str, tag: &str, reftag: &str) -> Option<f64> {
-    let raw = xml_attr_or_text(xml, tag)?;
-    let mut coord = parse_xmp_coord(&raw)?;
-    if let Some(reference) =
-        xml_attr_or_text(xml, reftag).or_else(|| raw.chars().last().map(|value| value.to_string()))
-    {
-        let upper = reference.to_ascii_uppercase();
-        if upper.starts_with('S') || upper.starts_with('W') {
-            coord = -coord.abs();
-        }
-    }
-    Some(coord)
 }
 
 fn parse_xmp_coord(raw: &str) -> Option<f64> {

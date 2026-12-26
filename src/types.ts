@@ -37,6 +37,7 @@ export type FolderEntry = {
   displayPath?: string | null;
   members?: string[];
   artifacts?: string[];
+  metadataSidecars?: string[];
 };
 
 export type Histogram = {

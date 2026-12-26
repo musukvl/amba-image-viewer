@@ -222,7 +222,7 @@ function App() {
       lastClickedPath: session.anchor
         ? (index.cards.get(session.anchor)?.path ?? session.anchor)
         : null,
-      stayInFolder: true,
+      stayInFolder: folderView,
     });
     setSelection(next.selection, focus, event.shiftKey ? next.lastClickedPath : focus);
   }
@@ -387,7 +387,11 @@ function App() {
     }
     const parent = parentPath(row.path);
     if (!row.isDir && parent && parent !== currentFolder) {
-      const opened = await navigateTo(parent, { path: row.path, mode: "inspect" });
+      const opened = await navigateTo(parent, {
+        path: row.path,
+        mode: folderView || !plain || context ? "inspect" : "open",
+        scope: "row",
+      });
       if (!opened?.entries.some((entry) => entry.path === row.path)) return;
     } else {
       const item = resolveRow(row, index);
@@ -579,7 +583,7 @@ function App() {
                   if (entry) {
                     if (!matches.has(path)) gallery.setFilter(noFilter);
                     const item = toSelection(entry);
-                    setSelection(selectionFromItems([item], true));
+                    setSelection(selectionFromItems([item], folderView));
                   }
                 }}
               />

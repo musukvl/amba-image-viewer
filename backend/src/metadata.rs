@@ -9,7 +9,7 @@ use crate::metadata_codec::*;
 use exif::{In, Reader, Tag, Value};
 use serde::Serialize;
 
-use crate::folders::{find_sidecar, io_error_message, is_jpeg_path};
+use crate::folders::{io_error_message, is_jpeg_path};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -124,33 +124,6 @@ fn gps_altitude(exif: &exif::Exif) -> Option<f64> {
     Some(altitude)
 }
 
-fn read_xmp_for_jpeg(path: &Path) -> (Option<std::path::PathBuf>, Option<String>, Option<String>) {
-    if let Some(sidecar) = find_sidecar(path) {
-        match crate::photo_io::text(&sidecar) {
-            Ok(contents) => {
-                if !contents.contains('<') {
-                    return (
-                        Some(sidecar),
-                        None,
-                        Some("XMP could not be read: sidecar is not valid XML".into()),
-                    );
-                }
-                return (Some(sidecar), Some(contents), None);
-            }
-            Err(err) => {
-                return (
-                    Some(sidecar),
-                    None,
-                    Some(format!("XMP could not be read: {err}")),
-                )
-            }
-        }
-    }
-    match crate::thumbnails::read_jpeg_header_bytes(path) {
-        Ok(bytes) => (None, extract_xmp_packet(&bytes), None),
-        Err(_) => (None, None, None),
-    }
-}
 
 fn read_jpeg_header(path: &Path) -> Result<Vec<u8>, String> {
     crate::thumbnails::read_jpeg_header_bytes(path).map_err(|_| jpeg_open_error(
@@ -257,31 +230,40 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
         return Ok(result);
     }
 
-    if let Some(shot) = crate::photoshot::shot_for_path(path) {
-        if shot.is_companion(path) {
-            // A physical JPEG has its own EXIF, independent of the RAW inspector.
-            apply_jpeg_header(&mut result, path, false)?;
-            set_position(&mut result, crate::geo_cache::inspect(path));
-            return Ok(result);
-        }
-        if shot.path.file_name() == path.file_name() {
-            let stamp = crate::folder_cache::shot_stamp(&shot);
-            if let Some(cached) = crate::folder_cache::cached_metadata(&shot, &stamp) {
-                return Ok(cached);
-            }
-            let mut metadata = shot_metadata(result, &shot);
-            set_position(&mut metadata, shot_gps(&shot, crate::geo_cache::inspect));
-            crate::folder_cache::store_metadata(&shot, stamp, &metadata);
-            return Ok(metadata);
-        }
-    }
+    let directory = path.parent().and_then(|dir| crate::folder_cache::snapshot(dir, true).ok());
+    let shot = directory.as_ref().and_then(|dir| {
+        dir.shot_for_member(&dir.canonical.join(path.file_name()?))
+    });
+    let sidecars = directory.as_ref().filter(|_| is_jpeg).map_or([None; 2], |dir| {
+        dir.names.jpeg_metadata_sidecars(path, shot)
+            .map(|index| index.map(|i| dir.entries[i].native.as_path()))
+    });
 
-    if !is_jpeg {
-        return Ok(result);
+    if let Some(primary) = shot.filter(|s| s.path.file_name() == path.file_name()) {
+        let mut stamp = crate::folder_cache::shot_stamp(primary);
+        if let Some(root) = sidecars[1] {
+            stamp.push_str(&crate::folder_cache::path_stamp(root));
+        }
+        if let Some(cached) = crate::folder_cache::cached_metadata(primary, &stamp) {
+            return Ok(cached);
+        }
+        let size: u64 = primary.members()
+            .filter_map(|m| fs::metadata(&m.path).ok())
+            .map(|meta| meta.len())
+            .sum();
+        if size > 0 {
+            result.size = size;
+        }
+        if is_jpeg {
+            fill_image_metadata(&mut result, path, sidecars)?;
+        } else {
+            result = shot_metadata(result, primary);
+            set_position(&mut result, shot_gps(primary, crate::geo_cache::inspect));
+        }
+        crate::folder_cache::store_metadata(primary, stamp, &result);
+    } else if is_jpeg {
+        fill_image_metadata(&mut result, path, sidecars)?;
     }
-
-    fill_image_metadata(&mut result, path)?;
-    set_position(&mut result, standalone_gps(path));
     Ok(result)
 }
 
@@ -376,11 +358,17 @@ fn apply_exif_fields(result: &mut FileMetadata, exif: &exif::Exif, fill_missing:
             .get_field(Tag::BitsPerSample, In::PRIMARY)
             .and_then(|field| field.value.get_uint(0));
     }
-    if result.latitude.is_none() {
-        result.latitude = gps_coord(&exif, Tag::GPSLatitude, Tag::GPSLatitudeRef);
+    if result.latitude.is_none() || result.longitude.is_none() {
+        set_position(result, gps_from_exif(exif));
     }
-    if result.longitude.is_none() {
-        result.longitude = gps_coord(&exif, Tag::GPSLongitude, Tag::GPSLongitudeRef);
+    // Windows stores a JPEG star rating in TIFF tag 0x4746. Never use a
+    // companion's rating for the RAW shot when reading its preview EXIF.
+    if result.rating.is_none() && !fill_missing && is_jpeg_path(Path::new(&result.name)) {
+        result.rating = exif
+            .get_field(Tag(exif::Context::Tiff, 0x4746), In::PRIMARY)
+            .and_then(|field| field.value.get_uint(0))
+            .filter(|rating| *rating <= 5)
+            .map(|rating| rating.to_string());
     }
     if result.altitude.is_none() {
         result.altitude = gps_altitude(&exif);
@@ -399,102 +387,80 @@ fn apply_exif_fields(result: &mut FileMetadata, exif: &exif::Exif, fill_missing:
     }
 }
 
-fn apply_xmp(
-    result: &mut FileMetadata,
-    sidecar: Option<std::path::PathBuf>,
-    xml: Option<String>,
-    error: Option<String>,
-) {
-    result.sidecar_path = sidecar.map(|value| {
-        crate::folders::simplify_path(value)
-            .to_string_lossy()
-            .into_owned()
-    });
-    result.xmp_error = error;
-    if let Some(xml) = xml {
-        match parse_xmp(&xml) {
-            Ok((title, description, rating, label, keywords)) => {
-                result.title = title.map(|value| value.trim().to_string());
-                result.description = description.map(|value| value.trim().to_string());
-                result.rating = rating;
-                result.label = label;
-                result.keywords = keywords
-                    .into_iter()
-                    .map(|value| value.trim().to_string())
-                    .filter(|value| !value.is_empty())
-                    .collect();
-            }
-            Err(err) => result.xmp_error = Some(err),
+fn apply_xmp(result: &mut FileMetadata, xmp: XmpSummary, inherited: bool) {
+    fill_if_empty(&mut result.camera_make, xmp.field(&["Make"]).map(str::to_owned));
+    fill_if_empty(&mut result.camera_model, xmp.field(&["Model"]).map(str::to_owned));
+    fill_if_empty(&mut result.lens_model, xmp.field(&["LensModel", "Lens"]).map(str::to_owned));
+    fill_if_empty(&mut result.date_time_original,
+        xmp.field(&["DateTimeOriginal", "CreateDate"]).map(|date| date.replacen('T', " ", 1)));
+    fill_if_empty(&mut result.iso,
+        xmp.field(&["PhotographicSensitivity", "ISOSpeedRatings", "ISO"]).map(str::to_owned));
+    let number = |name| xmp.field(&[name]).and_then(xmp_number).filter(|v| *v > 0.);
+    fill_if_empty(&mut result.f_number, number("FNumber").map(|v| format!("f/{v}")));
+    fill_if_empty(&mut result.focal_length, number("FocalLength").map(|v| format!("{v} mm")));
+    fill_if_empty(&mut result.exposure_time, number("ExposureTime").map(|v| {
+        let reciprocal = v.recip();
+        if v < 1. && (reciprocal - reciprocal.round()).abs() < 1e-8 {
+            format!("1/{} s", reciprocal.round())
+        } else {
+            format!("{v} s")
         }
-        apply_xmp_capture_fields(result, &xml);
-    }
-}
-
-fn apply_xmp_capture_fields(result: &mut FileMetadata, xml: &str) {
-    if result.lens_model.is_none() {
-        result.lens_model = xml_attr_or_text(xml, "Lens");
-    }
-    if result.latitude.is_none() {
-        result.latitude = xmp_gps_coord(xml, "GPSLatitude", "GPSLatitudeRef");
-    }
-    if result.longitude.is_none() {
-        result.longitude = xmp_gps_coord(xml, "GPSLongitude", "GPSLongitudeRef");
+    }));
+    if result.latitude.is_none() || result.longitude.is_none() {
+        set_position(result, xmp.position());
     }
     if result.altitude.is_none() {
-        result.altitude = xml_attr_or_text(xml, "GPSAltitude").and_then(|value| value.parse().ok());
+        result.altitude = xmp.field(&["GPSAltitude"]).and_then(xmp_number).map(|alt| {
+            if xmp.field(&["GPSAltitudeRef"]) == Some("1") { -alt.abs() } else { alt }
+        });
+    }
+    fill_if_empty(&mut result.rating, xmp.rating);
+    if !inherited {
+        result.title = xmp.title;
+        result.description = xmp.description;
+        result.label = xmp.label;
+        result.keywords = xmp.keywords;
     }
 }
 
-fn fill_image_metadata(result: &mut FileMetadata, path: &Path) -> Result<(), String> {
-    let (sidecar, xml, error) = read_xmp_for_jpeg(path);
-    apply_xmp(result, sidecar, xml, error);
-    apply_jpeg_header(result, path, false)?;
-    Ok(())
+fn apply_sidecar(result: &mut FileMetadata, path: &Path, inherited: bool) {
+    if !inherited {
+        result.sidecar_path = Some(crate::folders::simplify_path(path.to_owned()).to_string_lossy().into_owned());
+    }
+    match crate::photo_io::text(path)
+        .map_err(|err| format!("XMP could not be read: {err}"))
+        .and_then(|xml| parse_xmp(&xml))
+    {
+        Ok(xmp) => apply_xmp(result, xmp, inherited),
+        Err(error) => result.xmp_error = Some(error),
+    }
 }
 
-fn read_sidecar_file(path: &Path) -> (Option<std::path::PathBuf>, Option<String>, Option<String>) {
-    match crate::photo_io::text(path) {
-        Ok(contents) => {
-            if !contents.contains('<') {
-                return (
-                    Some(path.to_path_buf()),
-                    None,
-                    Some("XMP could not be read: sidecar is not valid XML".into()),
-                );
-            }
-            (Some(path.to_path_buf()), Some(contents), None)
+fn apply_embedded_xmp(result: &mut FileMetadata, bytes: &[u8]) {
+    if let Some(xml) = extract_xmp_packet(bytes) {
+        match parse_xmp(&xml) {
+            Ok(xmp) => apply_xmp(result, xmp, false),
+            Err(error) => result.xmp_error = Some(error),
         }
-        Err(err) => (
-            Some(path.to_path_buf()),
-            None,
-            Some(format!("XMP could not be read: {err}")),
-        ),
     }
+}
+
+fn fill_image_metadata(result: &mut FileMetadata, path: &Path, [direct, root]: [Option<&Path>; 2]) -> Result<(), String> {
+    let header = apply_jpeg_header(result, path, false)?;
+    apply_embedded_xmp(result, &header);
+    if let Some(sidecar) = direct {
+        apply_sidecar(result, sidecar, false);
+    }
+    if let Some(sidecar) = root {
+        apply_sidecar(result, sidecar, true);
+    }
+    Ok(())
 }
 
 fn shot_metadata(mut result: FileMetadata, shot: &crate::photoshot::Photoshot) -> FileMetadata {
     result.is_jpeg = true;
     result.name = shot.name.clone();
     result.path = crate::folders::ui_path(&shot.path);
-    let size: u64 = shot.members()
-        .filter_map(|m| fs::metadata(&m.path).ok())
-        .map(|meta| meta.len())
-        .sum();
-    if size > 0 {
-        result.size = size;
-    }
-
-    if let Some(sidecar) = shot.sidecars.first() {
-        let (path, xml, error) = read_sidecar_file(&sidecar.path);
-        apply_xmp(&mut result, path, xml, error);
-    } else if let Some(arw) = shot.arw.as_ref() {
-        if let Some(bytes) = read_prefix(&arw.path, 1024 * 1024) {
-            apply_xmp(&mut result, None, extract_xmp_packet(&bytes), None);
-        }
-    } else {
-        let (sidecar, xml, error) = read_xmp_for_jpeg(&shot.path);
-        apply_xmp(&mut result, sidecar, xml, error);
-    }
 
     if let Some(jpeg) = shot.jpegs.first() {
         let _ = apply_jpeg_header(&mut result, &jpeg.path, false);
@@ -502,6 +468,13 @@ fn shot_metadata(mut result: FileMetadata, shot: &crate::photoshot::Photoshot) -
     if let Some(arw) = shot.arw.as_ref() {
         if shot.jpegs.is_empty() || raw_fields_missing(&result) {
             apply_exif_path(&mut result, &arw.path, !shot.jpegs.is_empty());
+        }
+    }
+    if let Some(sidecar) = shot.sidecars.first() {
+        apply_sidecar(&mut result, &sidecar.path, false);
+    } else if let Some(arw) = shot.arw.as_ref() {
+        if let Some(bytes) = read_prefix(&arw.path, 1024 * 1024) {
+            apply_embedded_xmp(&mut result, &bytes);
         }
     }
     if result.width.is_none() || result.height.is_none() {
@@ -538,7 +511,7 @@ const GPS_HEADER_LIMIT: usize = 1024 * 1024;
 fn gps_from_exif(exif: &exif::Exif) -> Option<(f64, f64)> {
     let latitude = gps_coord(exif, Tag::GPSLatitude, Tag::GPSLatitudeRef)?;
     let longitude = gps_coord(exif, Tag::GPSLongitude, Tag::GPSLongitudeRef)?;
-    Some((latitude, longitude))
+    (latitude.abs() <= 90. && longitude.abs() <= 180.).then_some((latitude, longitude))
 }
 
 fn read_prefix(path: &Path, limit: usize) -> Option<Vec<u8>> {
@@ -559,12 +532,15 @@ fn parse_full_exif(path: &Path, bytes: Vec<u8>) -> Option<exif::Exif> {
     }
 }
 
-fn embedded_position(bytes: &[u8]) -> Option<(f64, f64)> {
-    let xml = extract_xmp_packet(bytes)?;
-    Some((
-        xmp_gps_coord(&xml, "GPSLatitude", "GPSLatitudeRef")?,
-        xmp_gps_coord(&xml, "GPSLongitude", "GPSLongitudeRef")?,
-    ))
+fn xmp_position(xml: &str) -> Option<Coordinates> {
+    if !xml.contains("GPSLatitude") {
+        return None;
+    }
+    parse_xmp(xml).ok()?.position()
+}
+
+fn embedded_position(bytes: &[u8]) -> Option<Coordinates> {
+    xmp_position(&extract_xmp_packet(bytes)?)
 }
 
 #[cfg(test)]
@@ -577,14 +553,7 @@ pub(crate) fn read_file_gps(path: &Path) -> std::io::Result<Option<Coordinates>>
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("xmp"))
     {
-        let xml = crate::photo_io::text(path)?;
-        return Ok(
-            xmp_gps_coord(&xml, "GPSLatitude", "GPSLatitudeRef").zip(xmp_gps_coord(
-                &xml,
-                "GPSLongitude",
-                "GPSLongitudeRef",
-            )),
-        );
+        return Ok(xmp_position(&crate::photo_io::text(path)?));
     }
     if crate::folders::is_jpeg_path(path) {
         let header =
@@ -643,14 +612,6 @@ fn shot_gps(
     )
 }
 
-fn standalone_gps(path: &Path) -> Option<Coordinates> {
-    preferred_position(
-        false,
-        || find_sidecar(path).and_then(|sidecar| crate::geo_cache::inspect(&sidecar)),
-        || crate::geo_cache::inspect(path),
-        || None,
-    )
-}
 
 #[test]
 fn raw_prioritizes_sidecar_and_standalone_prioritizes_embedded_gps() {
@@ -674,19 +635,16 @@ fn card_position(
     get: impl Fn(&Path) -> Option<Coordinates>,
 ) -> Option<Coordinates> {
     let path = &entry.native;
-    match directory.shot_for_member(path) {
-        Some(shot) if shot.is_companion(path) => get(path),
-        Some(shot) if !entry.is_rendering => shot_gps(shot, get),
-        _ => get(path).or_else(|| {
-            let index = directory.names.jpeg_sidecar(path)?;
-            let sidecar = &directory.entries[index];
-            if sidecar.is_dir {
-                None
-            } else {
-                get(&sidecar.native)
-            }
-        }),
+    let shot = directory.shot_for_member(path);
+    if let Some(raw) = shot.filter(|s| s.arw.is_some() && !entry.is_rendering) {
+        return shot_gps(raw, get);
     }
+    get(path).or_else(|| {
+        directory.names.jpeg_metadata_sidecars(path, shot).into_iter().flatten()
+            .map(|i| &directory.entries[i])
+            .filter(|entry| !entry.is_dir)
+            .find_map(|entry| get(&entry.native))
+    })
 }
 
 pub fn photo_geo_point(path: &Path, show_hidden: bool) -> Result<Option<GeoPoint>, String> {
@@ -833,12 +791,16 @@ mod tests {
     fn jpeg_with_exif(jpeg: &[u8], tiff: &[u8]) -> Vec<u8> {
         let mut app1 = Vec::from(*b"Exif\0\0");
         app1.extend_from_slice(tiff);
+        jpeg_with_app1(jpeg, &app1)
+    }
+
+    fn jpeg_with_app1(jpeg: &[u8], app1: &[u8]) -> Vec<u8> {
         let length = (app1.len() + 2) as u16;
         let mut out = Vec::new();
         out.extend_from_slice(&jpeg[..2]);
         out.extend_from_slice(&[0xFF, 0xE1]);
         out.extend_from_slice(&length.to_be_bytes());
-        out.extend_from_slice(&app1);
+        out.extend_from_slice(app1);
         out.extend_from_slice(&jpeg[2..]);
         out
     }
@@ -848,6 +810,93 @@ mod tests {
         let jpeg = fs::read(path).unwrap();
         let with_exif = jpeg_with_exif(&jpeg, &gps_exif_tiff(altitude_m, below_sea_level));
         fs::write(path, with_exif).unwrap();
+    }
+
+    fn embed_xmp(path: &Path, xml: &str) {
+        let app1 = format!("http://ns.adobe.com/xap/1.0/\0{xml}");
+        let bytes = jpeg_with_app1(&fs::read(path).unwrap(), app1.as_bytes());
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn default_jpegs_fill_missing_fields_from_the_root_only() {
+        let dir = temp_dir("jpeg-inheritance");
+        let camera = dir.join("DSC01527.JPG");
+        let processed = dir.join("DSC01527.ARW.jpg");
+        let edit = dir.join("DSC01527.small.jpg");
+        fs::write(dir.join("DSC01527.ARW"), b"raw").unwrap();
+        for path in [&camera, &processed, &edit] {
+            write_plain_jpeg(path);
+        }
+        let root = r#"<rdf:Description xmp:Rating="4" tiff:Make="SONY" tiff:Model="ILCE-6700"
+            exif:GPSLatitude="59,30N" exif:GPSLongitude="24,15W" exif:FNumber="56/10"
+            exif:ExposureTime="1/125" exif:FocalLength="750/10" aux:Lens="Zoom"
+            exif:DateTimeOriginal="2025-01-25T18:10:08">
+            <dc:title>Root title</dc:title>
+            <exif:ISOSpeedRatings><rdf:Seq><rdf:li>200</rdf:li></rdf:Seq></exif:ISOSpeedRatings>
+        </rdf:Description>"#;
+        fs::write(dir.join("DSC01527.xmp"), root).unwrap();
+        embed_xmp(&processed, r#"<x:xmpmeta><rdf:Description xmp:Rating='2'
+            exif:GPSLatitude='10S' exif:FNumber='4/1' tiff:Model='Local'/></x:xmpmeta>"#);
+        let bytes = fs::read(&processed).unwrap();
+        let data = read_metadata(&processed).unwrap();
+        assert_eq!(data.rating.as_deref(), Some("2"));
+        assert_eq!(data.camera_model.as_deref(), Some("Local"));
+        assert_eq!(data.f_number.as_deref(), Some("f/4"));
+        assert_eq!(data.camera_make.as_deref(), Some("SONY"));
+        assert_eq!(data.lens_model.as_deref(), Some("Zoom"));
+        assert_eq!(data.iso.as_deref(), Some("200"));
+        assert_eq!(data.exposure_time.as_deref(), Some("1/125 s"));
+        assert_eq!(data.focal_length.as_deref(), Some("75 mm"));
+        assert_eq!(data.date_time_original.as_deref(), Some("2025-01-25 18:10:08"));
+        assert_eq!(data.latitude.zip(data.longitude), Some((59.5, -24.25)));
+        assert!(data.title.is_none());
+        assert_eq!(fs::read(&processed).unwrap(), bytes);
+        let data = read_metadata(&camera).unwrap();
+        assert_eq!(data.rating.as_deref(), Some("4"));
+        assert_eq!(data.f_number.as_deref(), Some("f/5.6"));
+        assert_eq!(data.latitude.zip(data.longitude), Some((59.5, -24.25)));
+        let point = photo_geo_point(&camera, false).unwrap().unwrap();
+        assert_eq!((point.latitude, point.longitude), (59.5, -24.25));
+        let data = read_metadata(&edit).unwrap();
+        assert!(data.rating.is_none() && data.iso.is_none() && data.latitude.is_none());
+        assert!(photo_geo_point(&edit, false).unwrap().is_none());
+    }
+
+    #[test]
+    fn jpeg_ratings_and_coordinates_stay_independent() {
+        let dir = temp_dir("jpeg-independent");
+        let camera = dir.join("a.jpg");
+        let processed = dir.join("a.ARW.jpeg");
+        fs::write(dir.join("a.ARW"), b"raw").unwrap();
+        write_gps_jpeg(&camera, 12, false);
+        write_plain_jpeg(&processed);
+        embed_xmp(&camera, "<rdf:Description><xmp:Rating>0</xmp:Rating></rdf:Description>");
+        embed_xmp(&processed, r#"<rdf:Description xmp:Rating="5" exif:GPSLatitude="3S" exif:GPSLongitude="2E"/>"#);
+        fs::write(dir.join("a.xmp"), r#"<rdf:Description xmp:Rating="3" exif:GPSLatitude="30N" exif:GPSLongitude="40E"/>"#).unwrap();
+        let a = read_metadata(&camera).unwrap();
+        let b = read_metadata(&processed).unwrap();
+        assert_eq!(a.rating.as_deref(), Some("0"));
+        assert_eq!(b.rating.as_deref(), Some("5"));
+        assert_eq!(a.longitude, Some(65.0));
+        assert_eq!(b.latitude.zip(b.longitude), Some((-3., 2.)));
+        assert_eq!(read_metadata(&dir.join("a.ARW")).unwrap().rating.as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn jpeg_without_raw_uses_its_own_sidecar_then_root() {
+        let dir = temp_dir("jpeg-no-raw");
+        let path = dir.join("a.ARW.jpg");
+        write_plain_jpeg(&path);
+        fs::write(dir.join("a.ARW.jpg.xmp"), r#"<rdf:Description xmp:Rating="2"/>"#).unwrap();
+        let root = dir.join("a.xmp");
+        fs::write(&root, r#"<rdf:Description xmp:Rating="4" exif:GPSLatitude="1N" exif:GPSLongitude="2E"/>"#).unwrap();
+        let data = read_metadata(&path).unwrap();
+        assert_eq!(data.rating.as_deref(), Some("2"));
+        assert_eq!(data.latitude.zip(data.longitude), Some((1., 2.)));
+        assert_eq!(photo_geo_point(&path, false).unwrap().unwrap().latitude, 1.);
+        fs::write(root, r#"<rdf:Description exif:ISO="640"/>"#).unwrap();
+        assert_eq!(read_metadata(&path).unwrap().iso.as_deref(), Some("640"));
     }
 
     #[test]
@@ -1090,7 +1139,7 @@ mod tests {
               </rdf:RDF>
             </x:xmpmeta>
         "#;
-        let (title, description, rating, label, keywords) = parse_xmp(xml).unwrap();
+        let XmpSummary { title, description, rating, label, keywords, .. } = parse_xmp(xml).unwrap();
         assert_eq!(title.as_deref().map(str::trim), Some("Harbor"));
         assert_eq!(description.as_deref().map(str::trim), Some("Evening light"));
         assert_eq!(rating.as_deref(), Some("4"));
@@ -1121,7 +1170,7 @@ mod tests {
               </rdf:RDF>
             </x:xmpmeta>
         "#;
-        let (title, _, _, _, keywords) = parse_xmp(xml).unwrap();
+        let XmpSummary { title, keywords, .. } = parse_xmp(xml).unwrap();
         assert_eq!(title.as_deref().map(str::trim), Some("Tom & Jerry"));
         assert_eq!(
             keywords.iter().map(|value| value.trim().to_string()).collect::<Vec<_>>(),
@@ -1146,7 +1195,7 @@ mod tests {
               </rdf:RDF>
             </x:xmpmeta>
         "#;
-        let (_, _, _, _, keywords) = parse_xmp(xml).unwrap();
+        let keywords = parse_xmp(xml).unwrap().keywords;
         assert_eq!(
             keywords,
             vec![

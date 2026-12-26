@@ -308,6 +308,17 @@ describe("folder session", () => {
     fresh.entries[1].modifiedMs = 2;
     expect(previewRevision(fresh.shots[0], updated)).not.toBe(id);
   });
+  it("refreshes the camera JPEG summary on root XMP changes without changing file ownership", () => {
+    const fresh = fixture();
+    const camera = fresh.entries[1];
+    const root = fresh.entries[2];
+    fresh.shots.push({ ...camera, members: [camera.path], metadataSidecars: [root.path] });
+    const updated = indexFolder(fresh);
+    const before = metadataRevision(camera, updated);
+    root.modifiedMs = 2;
+    expect(metadataRevision(camera, updated)).not.toBe(before);
+    expect(updated.cards.get(camera.path)?.members).toEqual([camera.path]);
+  });
 });
 
 it("keeps tree file commands separate from grid and viewer commands across refresh", async () => {

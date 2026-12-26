@@ -82,6 +82,7 @@ fn describe(item: IShellItem, parent: Option<&str>) -> Option<Item> {
         is_hidden: flags.contains(SFGAO_HIDDEN),
         name, path, size, is_dir, is_arw: false, is_photoshot: false, is_rendering: false,
         created_ms: None, modified_ms: None, display_path: None, members: vec![], artifacts: vec![], native: Default::default(),
+        metadata_sidecars: vec![],
     };
     Some(Item { parsing_name, pidl: shell_id(&item).ok()?, entry })
 }
@@ -108,6 +109,7 @@ mod tests {
                 is_dir: false, is_jpeg: true, is_hidden: false, size: original.len() as u64,
                 is_arw: false, is_photoshot: false, is_rendering: false, created_ms: None,
                 modified_ms: None, display_path: None, members: vec![], artifacts: vec![], native: Default::default(),
+                metadata_sidecars: vec![],
             },
         };
         let file = preview(&item).unwrap();

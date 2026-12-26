@@ -31,6 +31,8 @@ pub struct FolderEntry {
     pub members: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub metadata_sidecars: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -313,6 +315,7 @@ fn entry_from_path(path: &Path) -> Result<FolderEntry, String> {
         display_path: None,
         members: Vec::new(),
         artifacts: Vec::new(),
+        metadata_sidecars: Vec::new(),
         native: path.to_owned(),
     })
 }
@@ -372,7 +375,8 @@ pub fn folder_result(local: &Path, show_hidden: bool) -> Result<OpenFolderResult
 
 /// Prefer `name.jpg.xmp` over `name.xmp`. Matching follows platform case rules and
 /// returns the actual on-disk path.
-pub fn find_sidecar(jpeg_path: &Path) -> Option<PathBuf> {
+#[cfg(test)]
+fn find_sidecar(jpeg_path: &Path) -> Option<PathBuf> {
     let directory = crate::folder_cache::snapshot(jpeg_path.parent()?, true).ok()?;
     let index = directory.names.jpeg_sidecar(jpeg_path)?;
     Some(directory.entries[index].native.clone())
@@ -406,6 +410,7 @@ mod tests {
             display_path: None,
             members: Vec::new(),
             artifacts: Vec::new(),
+            metadata_sidecars: Vec::new(),
             native: Default::default(),
         }
     }

@@ -1,7 +1,6 @@
 //! Full inspector data is separate from the lightweight summary used by the gallery.
 use crate::{folders, metadata_codec, photo_io, photoshot, thumbnails};
 use exif::{Context, Reader, Value};
-use quick_xml::{XmlVersion, events::Event};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path};
 
@@ -40,88 +39,10 @@ impl Group {
     fn packet(&mut self, bytes: &[u8]) {
         let xml = String::from_utf8_lossy(bytes);
         let xml = xml.trim_matches(['\0', '\u{feff}']).trim();
-        if let Err(error) = parse_packet(xml, self) {
+        if let Err(error) = metadata_codec::visit_packet(xml, |name, value| self.push(name, value))
+        {
             self.warnings.push(error);
             self.push("Raw XMP".into(), xml.into());
-        }
-    }
-}
-
-// Keep qualified names, nested property paths, array positions and qualifiers.
-// In particular, two languages or two history entries must not overwrite one another.
-fn parse_packet(xml: &str, group: &mut Group) -> Result<(), String> {
-    #[derive(Default)]
-    struct Node {
-        path: String,
-        text: String,
-        children: usize,
-        attributes: bool,
-    }
-    let mut reader = quick_xml::Reader::from_str(xml);
-    reader.config_mut().expand_empty_elements = true;
-    let mut stack = vec![Node::default()];
-    let version = XmlVersion::Implicit1_0;
-    loop {
-        let depth = stack.len();
-        let parent = stack.last_mut().unwrap();
-        match reader.read_event().map_err(|e| e.to_string())? {
-            Event::Start(tag) => {
-                parent.children += 1;
-                let mut path = parent.path.clone();
-                match tag.name().as_ref() {
-                    "x:xmpmeta" | "rdf:RDF" | "rdf:Description" | "rdf:Seq" | "rdf:Alt"
-                    | "rdf:Bag" => {}
-                    "rdf:li" => path.push_str(&format!("[{}]", parent.children)),
-                    name => {
-                        if !path.is_empty() {
-                            path.push('/');
-                        }
-                        path.push_str(name);
-                    }
-                }
-                let mut node = Node {
-                    path,
-                    ..Node::default()
-                };
-                for attr in tag.attributes() {
-                    let attr = attr.map_err(|e| e.to_string())?;
-                    let key = attr.key.as_ref();
-                    if key == "xmlns" || key.starts_with("xmlns:") {
-                        continue;
-                    }
-                    let value = attr.normalized_value(version).map_err(|e| e.to_string())?;
-                    let name = if node.path.is_empty() {
-                        key.to_owned()
-                    } else {
-                        format!("{}/{}", node.path, key)
-                    };
-                    group.push(name, value.into_owned());
-                    node.attributes = true;
-                }
-                stack.push(node);
-            }
-            Event::Text(text) => parent.text.push_str(&text.xml_content(version)),
-            Event::CData(text) => parent.text.push_str(&text.xml_content(version)),
-            Event::GeneralRef(reference) => {
-                parent
-                    .text
-                    .push_str(&metadata_codec::decode_xml_ref(reference.as_ref()));
-            }
-            Event::End(_) => {
-                if stack.len() == 1 {
-                    return Err("Unexpected closing tag in XMP".into());
-                }
-                let node = stack.pop().unwrap();
-                let text = node.text.trim();
-                if !node.path.is_empty()
-                    && (!text.is_empty() || (node.children == 0 && !node.attributes))
-                {
-                    group.push(node.path, text.to_owned());
-                }
-            }
-            Event::Eof if depth == 1 && parent.children > 0 => return Ok(()),
-            Event::Eof => return Err("Incomplete XMP document".into()),
-            _ => {}
         }
     }
 }
@@ -254,10 +175,24 @@ pub fn read(path: &Path) -> Vec<Group> {
         let result = if photoshot::is_arw_path(&image) {
             raw(&image, &mut tags, &mut xmp)
         } else {
-            if let Some(file) = folders::find_sidecar(&image)
-                && !sidecars.contains(&file)
+            if let Some(dir) = image
+                .parent()
+                .and_then(|p| crate::folder_cache::snapshot(p, true).ok())
             {
-                sidecars.push(file);
+                let shot = image
+                    .file_name()
+                    .and_then(|name| dir.shot_for_member(&dir.canonical.join(name)));
+                for i in dir
+                    .names
+                    .jpeg_metadata_sidecars(&image, shot)
+                    .into_iter()
+                    .flatten()
+                {
+                    let file = &dir.entries[i].native;
+                    if !sidecars.contains(file) {
+                        sidecars.push(file.clone());
+                    }
+                }
             }
             jpeg(&image, &mut tags, &mut xmp)
         };

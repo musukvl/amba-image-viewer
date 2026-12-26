@@ -30,7 +30,7 @@ Install the `.deb` from the [latest release](https://github.com/musukvl/amba-ima
 
 On Windows, right-click a folder, drive or the background of an open folder and choose **Open with Amba**. On Windows 11, look under **Show more options**. For JPEG, ARW and XMP files, choose **Open with → Amba**.
 
-Opening a file shows its parent folder in the address bar and selects the file in the tree. The corresponding photo stays selected in the grid, including when you choose a member of a RAW/JPEG pair. Double-click to enter the viewer.
+Opening a file shows its parent folder in the address bar and selects the file in the tree. Double-click a photo to enter the viewer. While viewing a photo, click another image in the file tree or a marker on the map to display that photo in the viewer. Press **Esc** to return to the gallery. In Tiles or Content view, the same clicks select the photo in place.
 
 Use the buttons at the right of the gallery header to switch from **Tiles** (the default) to **Content**. Each Content row shows a preview, filename, rating, capture date, GPS link and shot settings. **Filter** lets you combine part of a filename, GPS status and an exact rating. Choose **None** for unrated photos. Closing the filter bar keeps filters active. **Clear** or opening another folder resets them.
 
@@ -71,6 +71,8 @@ Amba groups a Sony RAW file and its companions in the same folder into one **pho
 | `DSC06315.xmp` | The shot's metadata sidecar. Amba creates it on the first edit if needed. |
 
 Extensions are case-insensitive. With neither JPEG present, Amba uses the preview embedded in the RAW. With both present, open the `DSC06315` card for the processed image or the `DSC06315.JPG` card for the camera image. The viewer header shows the displayed filename. Select either JPEG in the file tree to inspect its own embedded EXIF.
+
+Image Info and Content view use each JPEG’s own metadata first. For `DSC06315.JPG` and `DSC06315.ARW.jpg`, missing ratings, GPS coordinates, capture dates and camera settings fall back to `DSC06315.xmp`. Each JPEG can keep a different rating, including an explicit zero. GPS always comes from a single complete coordinate pair. Named edits such as `DSC06315.small.jpg` stay independent. Viewing inherited values leaves the files unchanged.
 
 In **Shots** view, files such as `DSC06315.md`, `DSC06315.small.jpg` and `DSC06315.edit.web.JPG` appear under `DSC06315` and follow a photoshot rename. Each edited JPEG keeps its own thumbnail and opens independently. These extra files never supply the RAW preview. Select them separately to copy, move, delete or geotag them.
 

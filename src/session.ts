@@ -194,10 +194,11 @@ export function previewRevision(card: FolderEntry, index: FolderIndex) {
 }
 
 export function metadataRevision(item: SelectionItem, index: FolderIndex) {
-  const members = index.cards.get(item.path)?.members ?? [];
-  const paths = members.length ? members : [item.path];
+  const card = index.cards.get(item.path);
+  const paths = new Set(card?.members?.length ? card.members : [item.path]);
+  for (const path of card?.metadataSidecars ?? []) paths.add(path);
   return JSON.stringify(
-    paths.map((path) => {
+    Array.from(paths, (path) => {
       const file = index.files.get(path);
       return [path, file?.modifiedMs, file?.size, index.location?.provider === "portable" ? index.location.revision : null];
     }),
