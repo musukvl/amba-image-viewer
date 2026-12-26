@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { desktopAvailable, errorMessage, listRoots, loadAppInfo, loadStartupState,
   openFolder, openPositionEditor, openWith } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
@@ -77,6 +77,7 @@ function App() {
     dispatch,
     navigateTo,
     refreshFolder,
+    captureDestination,
     addressValue,
     setAddressValue,
     goUp,
@@ -264,12 +265,12 @@ function App() {
 
   const { canSetPosition, canTransfer, canDelete, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
     renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete } = useFileActions(
-    { session, navigateTo, refreshFolder }, rootPaths, notify, setSelection,
+    { session, navigateTo, refreshFolder, captureDestination }, rootPaths, notify, setSelection,
   );
   const menuRename = menu ? menu.rename ?? defaultRename() : null;
   const menuFile = menu && openWithTarget(primary, menu.rename?.kind === "file" ? menu.rename.path : undefined, index);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
       const typingTarget =

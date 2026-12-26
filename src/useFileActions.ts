@@ -16,7 +16,7 @@ type ClipboardState = {
 
 
 export function useFileActions(
-  { session, navigateTo, refreshFolder }: Pick<ReturnType<typeof useFolderSession>, "session" | "navigateTo" | "refreshFolder">,
+  { session, navigateTo, refreshFolder, captureDestination }: Pick<ReturnType<typeof useFolderSession>, "session" | "navigateTo" | "refreshFolder" | "captureDestination">,
   rootPaths: Set<string>, notify: (message:string,error?:boolean)=>void,
   setSelection: (selection: SelectionState)=>void,
 ) {
@@ -35,7 +35,7 @@ export function useFileActions(
   const [conflict, setConflict] = useState<{name: string; targets: string[]; resolve: (value: Decision | null) => void} | null>(null);
   const [applyToRest, setApplyToRest] = useState(false);
 
-  async function startTransfer(sources: string[], destDir: string, mode: "copy" | "cut") {
+  async function startTransfer(sources: string[], destDir: string, mode: "copy" | "cut", isCurrent?: () => boolean) {
     if (!actions(destDir).create || sources.some(p => !actions(p).transfer)) {
       return notify("Transfer unavailable for this location", true);
     }
@@ -43,6 +43,7 @@ export function useFileActions(
     transferRef.current = true;
     try {
       const { outcomes, cancelled } = await transfer({ sources, destDir, mode }, {
+        isCurrent,
         plan: planTransfer,
         execute: executeTransfer,
         reviewAgain: () => window.confirm(
@@ -116,14 +117,17 @@ export function useFileActions(
   async function pasteInto(destDir: string) {
     if (!actions(destDir).create || transferRef.current) return;
     try {
+      const isCurrent = captureDestination(destDir);
+      if (!isCurrent()) return notify("Wait for the folder to open before pasting", true);
       await clipboardWrite.current;
       const local = clipboard.current;
       const paths = local?.paths ?? (await readClipboardFiles());
+      if (!isCurrent()) return notify("Paste cancelled because the folder changed");
       if (!paths.length) {
         notify("No files on the clipboard");
         return;
       }
-      await startTransfer(paths, destDir, local?.mode ?? "copy");
+      await startTransfer(paths, destDir, local?.mode ?? "copy", isCurrent);
     } catch (err) {
       notify(errorMessage(err), true);
     }

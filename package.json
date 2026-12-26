@@ -21,7 +21,8 @@
     "backend:test": "cargo test --manifest-path backend/Cargo.toml",
     "test": "vitest run",
     "smoke": "node scripts/smoke-release.mjs",
-    "perf": "node scripts/perf-backend.mjs"
+    "perf": "node scripts/perf-backend.mjs",
+    "test:gui": "node scripts/gui-regressions.mjs"
   },
   "build": {
     "appId": "com.amba.imageviewer",
@@ -103,6 +104,7 @@
     "@vitejs/plugin-react": "^6.0.2",
     "electron": "^39.2.7",
     "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1",
     "typescript": "~6.0.3",
     "vite": "^8.0.16",
     "vitest": "^5.1.2"

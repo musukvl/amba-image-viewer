@@ -3,6 +3,7 @@ import type { ConflictChoice, FileOpResult, TransferReview } from "./types";
 export type Decision = { choice: ConflictChoice; remaining: boolean };
 export type TransferRequest = { sources: string[]; destDir: string; mode: "copy" | "cut" };
 type Dependencies = {
+  isCurrent?: () => boolean;
   plan: (sources: string[], destDir: string) => Promise<TransferReview[]>;
   decide: (unit: TransferReview) => Promise<Decision | null>;
   reviewAgain?: () => boolean;
@@ -15,6 +16,7 @@ type Dependencies = {
 export async function transfer({ sources, destDir, mode }: TransferRequest, io: Dependencies) {
   for (;;) {
     const plan = await io.plan(sources, destDir);
+    if (io.isCurrent && !io.isCurrent()) return { outcomes: [], cancelled: true };
     const choices: ConflictChoice[] = [];
     let remaining: ConflictChoice | undefined;
     for (const unit of plan) {
@@ -29,6 +31,7 @@ export async function transfer({ sources, destDir, mode }: TransferRequest, io: 
         if (decision.remaining) remaining = decision.choice;
       }
     }
+    if (io.isCurrent && !io.isCurrent()) return { outcomes: [], cancelled: true };
     const result = await io.execute(mode, sources, destDir, plan, choices);
     if (!("reviewChanged" in result)) return { outcomes: result.outcomes, cancelled: false };
     // Only an explicit preflight rejection is safe to repeat. A transport

@@ -1,0 +1,59 @@
+// Run against a production build on a private display (xvfb-run -a npm run test:gui).
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { _electron } from "playwright-core";
+import electron from "electron";
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "amba-gui-"));
+function folder(...names) {
+  const dir = fs.mkdtempSync(path.join(root, "photos-"));
+  for (const name of names) {
+    const ext = name.toLowerCase().endsWith(".xmp") ? "xmp" : "jpg";
+    fs.copyFileSync(new URL(`./fixtures/alpha.${ext}`, import.meta.url), path.join(dir, name));
+  }
+  return dir;
+}
+const env = { ...process.env, HOME: root, XDG_CONFIG_HOME: root + "/config",
+  XDG_CACHE_HOME: root + "/cache", XDG_DATA_HOME: root + "/data" };
+delete env.VITE_DEV_SERVER_URL;
+delete env.WAYLAND_DISPLAY;
+const app = await _electron.launch({
+  executablePath: electron, args: ["--no-sandbox", "--ozone-platform=x11", "."], env,
+});
+try {
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10000);
+  const address = page.locator(".address-input");
+  const cards = page.locator(".thumb-card");
+  const key = shortcut => page.keyboard.press(shortcut);
+  async function navigate(dir, waitForInfo = true) {
+    await address.fill(dir);
+    await address.press("Enter");
+    await page.waitForFunction(dir => {
+      const input = document.querySelector(".address-input");
+      return input.value === dir && document.activeElement !== input;
+    }, dir);
+    if (waitForInfo) await page.waitForFunction(
+      dir => document.querySelector(".info-pane")?.innerText.includes(dir), dir);
+  }
+  await page.waitForFunction(() => document.querySelector(".address-input")?.value);
+  await navigate(folder("alpha.jpg", "alpha.xmp"));
+  await cards.first().click();
+  await key("Control+c");
+  await page.getByText(/ready to copy/).waitFor();
+  for (let i = 0; i < 12; i++) {
+    const from = folder(), to = folder();
+    await navigate(from);
+    await navigate(to, false);
+    await key("Control+v");
+    await page.getByText(/Copied 2 items/).waitFor();
+    assert.deepEqual(fs.readdirSync(from), []);
+    assert.deepEqual(fs.readdirSync(to).sort(), ["alpha.jpg", "alpha.xmp"]);
+  }
+  console.log("PASS #107 immediate paste after navigation (12 attempts)");
+} finally {
+  await app.close();
+  fs.rmSync(root, { recursive: true });
+}

@@ -63,3 +63,22 @@ it("plans and executes 1000 inputs in two calls", async () => {
   expect(review).toHaveBeenCalledTimes(1);
   expect(execute).toHaveBeenCalledTimes(1);
 });
+
+it.each(["plan", "decision"])("cancels a paste invalidated during %s", async stage => {
+  let current = true;
+  const execute = vi.fn(async () => empty);
+  const result = await transfer(request, {
+    isCurrent: () => current,
+    plan: async () => {
+      if (stage === "plan") current = false;
+      return units;
+    },
+    decide: async () => {
+      current = false;
+      return { choice: "replace", remaining: true };
+    },
+    execute,
+  });
+  expect(result.cancelled).toBe(true);
+  expect(execute).not.toHaveBeenCalled();
+});

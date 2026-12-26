@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import {
   desktopAvailable,
@@ -24,6 +25,7 @@ export function useFolderSession(
   } = session;
   const active = useRef("");
   const generation = useRef(0);
+  const navigationId = useRef(0);
   const navigating = useRef(false);
   const hidden = useRef(false);
   const pendingHidden = useRef(false);
@@ -40,6 +42,7 @@ export function useFolderSession(
       const navigation = mode === "navigate" || mode === "parent";
       if (!navigation && (navigating.current || active.current !== path)) return null;
       const id = ++generation.current;
+      if (navigation) navigationId.current++;
       navigating.current = navigation;
       pendingHidden.current = filter;
       setRequestedHidden(filter);
@@ -52,7 +55,7 @@ export function useFolderSession(
         if (id !== generation.current) return null;
         active.current = folder.path;
         hidden.current = filter;
-        dispatch({
+        const accept = () => dispatch({
           type: "accept",
           generation: id,
           folder,
@@ -61,9 +64,12 @@ export function useFolderSession(
           showHidden: filter,
         });
         if (navigation) {
+          // The address bar releases focus as soon as load resolves. Commit the
+          // matching folder and keyboard handlers before accepting shortcuts.
+          flushSync(accept);
           setAddressValue(folder.location?.displayPath ?? folder.path);
           notify("");
-        }
+        } else accept();
         return folder;
       } catch (err) {
         if (id === generation.current) {
@@ -129,6 +135,10 @@ export function useFolderSession(
   return {
     session,
     dispatch,
+    captureDestination: (folder: string) => {
+      const id = navigationId.current;
+      return () => !navigating.current && id === navigationId.current && active.current === folder;
+    },
     requestedHidden,
     addressValue,
     setAddressValue,
