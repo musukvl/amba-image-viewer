@@ -1,4 +1,4 @@
-import type { ConflictChoice, FileOpResult, TransferReview } from "./types";
+import type { ConflictChoice, FileOutcome, FileOpResult, TransferReview } from "./types";
 
 export type Decision = { choice: ConflictChoice; remaining: boolean };
 export type TransferRequest = { sources: string[]; destDir: string; mode: "copy" | "cut" };
@@ -38,4 +38,11 @@ export async function transfer({ sources, destDir, mode }: TransferRequest, io: 
     // error could mean the backend has already applied some changes.
     if (!io.reviewAgain?.()) return { outcomes: [], cancelled: true };
   }
+}
+
+// A subsequent Paste starts a fresh review. Never replay a completed move,
+// a cleanup error, or disposal of an obsolete destination companion.
+export function remainingCutPaths(outcomes: FileOutcome[]) {
+  return outcomes.filter(o => o.status === "failed" && o.destination != null &&
+    o.step !== "cleanup" && !o.recoveryPaths.length).map(o => o.path);
 }

@@ -7,7 +7,7 @@ import { actionableSelection as actionableSelectionItems, deleteSelectionPaths, 
 import type { ConflictChoice, RenameTarget } from "./types";
 import { isFolderAncestor, parentPath, rebasePath } from "./format";
 import { fileName, nextUntitledName, transferSummary } from "./transfer";
-import { transfer, type Decision } from "./transferController";
+import { remainingCutPaths, transfer, type Decision } from "./transferController";
 import type { useFolderSession } from "./useFolderSession";
 type ClipboardState = {
   mode: "copy" | "cut";
@@ -64,7 +64,10 @@ export function useFileActions(
       const summary = transferSummary(mode, done - copied, skipped) +
         (copied ? " · " + transferSummary("copy", copied, 0) : "");
       notify([cancelled && "Transfer cancelled", summary, ...errors].filter(Boolean).join(" · "), !!errors.length);
-      if (!cancelled && !errors.length && mode === "cut" && clipboard.current?.mode === "cut") clipboard.current = null;
+      if (!cancelled && mode === "cut" && clipboard.current?.paths === sources) {
+        const paths = remainingCutPaths(outcomes);
+        clipboard.current = paths.length ? { mode: "cut", paths } : null;
+      }
     } catch (err) {
       notify(errorMessage(err),true);
     } finally {

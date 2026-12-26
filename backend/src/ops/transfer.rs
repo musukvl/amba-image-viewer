@@ -194,6 +194,43 @@ fn execute(
     choices: &[ConflictChoice],
     move_items: bool,
 ) -> Result<FileOpResult, String> {
+    // Reject invalid decisions before the first write. Once execution starts,
+    // a failure must be returned alongside earlier physical outcomes.
+    for (planned, &choice) in batch.iter().zip(choices) {
+        if choice != ConflictChoice::Replace || !planned.review.conflict {
+            continue;
+        }
+        let unit = &planned.unit;
+        for (i, source) in std::iter::once(&unit.primary)
+            .chain(&unit.extras)
+            .enumerate()
+        {
+            let target = dest_dir.join(source.file_name().unwrap());
+            let observed = &planned.review.destinations[i].revision;
+            if observed == "NotFound" {
+                continue;
+            }
+            if observed == "tree:unavailable"
+                || planned.review.members[i].revision == "tree:unavailable"
+            {
+                return Err("Cannot verify replacement. Skip it or keep both.".into());
+            }
+            if same_path(source, &target) {
+                return Err("Cannot replace a file with itself".into());
+            }
+            if target.is_dir()
+                && batch
+                    .iter()
+                    .any(|other| source_inside_dest(&other.unit.primary, &target))
+            {
+                return Err("Cannot replace a folder with an item inside it".into());
+            }
+            if !crate::storage::can_replace(&target) {
+                return Err("Cannot replace a protected location".into());
+            }
+        }
+    }
+
     let mut count = 0usize;
     let mut skipped = 0usize;
     let mut outcomes = Vec::new();
@@ -204,7 +241,11 @@ fn execute(
             previous,
             review,
         } = planned;
-        let primary_name = unit.primary.file_name().ok_or("Path not found")?.to_owned();
+        let primary_name = unit
+            .primary
+            .file_name()
+            .expect("validated in prepare")
+            .to_owned();
         let extra_namer = |candidate: &OsStr| {
             unit.extras
                 .iter()
@@ -255,15 +296,6 @@ fn execute(
                     };
                 }
                 ConflictChoice::Replace => {
-                    if same_path(&unit.primary, &primary_dest) {
-                        return Err("Cannot replace a file with itself".into());
-                    }
-                    if primary_dest.exists()
-                        && primary_dest.is_dir()
-                        && source_inside_dest(&unit.primary, &primary_dest)
-                    {
-                        return Err("Cannot replace a folder with an item inside it".into());
-                    }
                     replacing = true;
                 }
             }
@@ -369,4 +401,45 @@ pub(super) fn transfer_paths(
     let batch = prepare(sources, &dest)?;
     let choices = vec![conflict; batch.len()];
     execute(batch, &dest, &choices, moving)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::folders::ui_path;
+
+    #[test]
+    fn invalid_last_choice_prevents_every_write() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("b.jpg");
+        fs::write(&first, "first").unwrap();
+        let dest = root.path().join("batch");
+        let nested = dest.join("set/set");
+        fs::create_dir_all(&nested).unwrap();
+        let paths = [ui_path(&first), ui_path(&nested)];
+        let plan = plan_transfer(&paths, &dest).unwrap();
+        let choices = [ConflictChoice::KeepBoth, ConflictChoice::Replace];
+        assert!(execute_transfer(&paths, &dest, &plan, &choices, true).is_err());
+        assert!(first.exists() && nested.exists());
+        assert!(!dest.join("b.jpg").exists());
+    }
+
+    #[test]
+    fn late_change_reports_the_previous_move_and_failed_path() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let paths = ["a.jpg", "b.jpg"].map(|name| {
+            let path = src.path().join(name);
+            fs::write(&path, "original").unwrap();
+            ui_path(&path)
+        });
+        let plan = prepare(&paths, dst.path()).unwrap();
+        fs::write(src.path().join("b.jpg"), "modified later").unwrap();
+        let result = execute(plan, dst.path(), &[ConflictChoice::KeepBoth; 2], true).unwrap();
+        assert_eq!(result.outcomes.len(), 2);
+        assert_eq!(result.outcomes[0].status, Status::Completed);
+        assert_eq!(result.outcomes[1].code, Some("changed"));
+        assert!(dst.path().join("a.jpg").exists());
+        assert!(src.path().join("b.jpg").exists());
+    }
 }

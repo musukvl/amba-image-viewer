@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { transfer } from "./transferController";
+import { remainingCutPaths, transfer } from "./transferController";
 import type { FileOutcome } from "./types";
 
 const request = { sources: ["a","b","c"], destDir: "/dest", mode: "cut" as const };
@@ -81,4 +81,16 @@ it.each(["plan", "decision"])("cancels a paste invalidated during %s", async sta
   });
   expect(result.cancelled).toBe(true);
   expect(execute).not.toHaveBeenCalled();
+});
+
+it("limits the next cut review to unsuccessful sources", () => {
+  const failed: FileOutcome = {
+    path: "b", destination: "/dest/b", status: "failed", step: "move",
+    code: "busy", error: "busy", recoveryPaths: [], affectedFolders: [],
+  };
+  expect(remainingCutPaths([
+    { ...failed, path: "a", status: "completed" }, failed,
+    { ...failed, path: "old.xmp", destination: null, step: "trash" },
+    { ...failed, path: "c", step: "cleanup", recoveryPaths: ["c"] },
+  ])).toEqual(["b"]);
 });
