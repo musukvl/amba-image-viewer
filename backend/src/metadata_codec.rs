@@ -91,7 +91,7 @@ fn read_xmp_attributes(
     }
 }
 
-fn decode_xml_ref(reference: &str) -> String {
+pub(crate) fn decode_xml_ref(reference: &str) -> String {
     match reference {
         "amp" => "&".into(),
         "lt" => "<".into(),

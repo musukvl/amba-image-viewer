@@ -1,7 +1,7 @@
 import type { FolderEntry, ThumbnailResult } from "./types";
 
 type Work = { path: string; revision: string; source: string };
-type Read = (source: string, revision: string) => Promise<ThumbnailResult>;
+type Read<T> = (source: string, revision: string) => Promise<T>;
 
 export function prioritize(entries: FolderEntry[], first: number, last: number) {
   return [...entries.slice(first, last), ...entries.slice(0, first), ...entries.slice(last)];
@@ -9,16 +9,16 @@ export function prioritize(entries: FolderEntry[], first: number, last: number) 
 
 // Each viewport replaces the waiting list. Already running reads retain their
 // slots, including across rapid scrolls and folder changes.
-export class ThumbnailQueue {
-  private active = new Map<string, Promise<ThumbnailResult>>();
+export class ViewportQueue<T> {
+  private active = new Map<string, Promise<T>>();
   private waiting = new Map<string, Work[]>();
   private wanted = new Map<string, Work[]>();
-  private deliver?: (item: Work, result: ThumbnailResult) => void;
+  private deliver?: (item: Work, result: T) => void;
   private done?: () => void;
 
-  constructor(private read: Read, private limit = 4) {}
+  constructor(private read: Read<T>, private failure: (item: Work, error: unknown) => T, private limit = 4) {}
 
-  update(items: Work[], deliver: (item: Work, result: ThumbnailResult) => void, done: () => void) {
+  update(items: Work[], deliver: (item: Work, result: T) => void, done: () => void) {
     this.deliver = deliver;
     this.done = done;
     this.wanted.clear();
@@ -45,9 +45,7 @@ export class ThumbnailQueue {
       this.waiting.delete(key);
       const read = this.read(item.source, item.revision);
       this.active.set(key, read);
-      void read.catch((err): ThumbnailResult => ({
-        path: item.path, url: null, source: "missing", error: String(err),
-      })).then(result => {
+      void read.catch(err => this.failure(item, err)).then(result => {
         this.active.delete(key);
         for (const work of this.wanted.get(key) ?? []) this.deliver?.(work, result);
         this.wanted.delete(key);
@@ -55,5 +53,13 @@ export class ThumbnailQueue {
       });
     }
     if (!this.wanted.size) this.done?.();
+  }
+}
+
+export class ThumbnailQueue extends ViewportQueue<ThumbnailResult> {
+  constructor(read: Read<ThumbnailResult>, limit = 4) {
+    super(read, (item, error) => ({
+      path: item.path, url: null, source: "missing", error: String(error),
+    }), limit);
   }
 }

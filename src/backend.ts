@@ -5,6 +5,7 @@ import type {
   FolderEntry, LocationInfo,
   GeoPoint,
   Histogram,
+  MetadataGroup,
   RenameTarget, ReviewedFile, PositionResult, TransferReview,
   StorageLocation,
   ThumbnailResult,
@@ -107,6 +108,10 @@ export async function listNetwork(mappedOnly = false): Promise<string[]> {
 
 export async function readMetadata(path: string): Promise<FileMetadata> {
   return invoke<FileMetadata>("read_metadata", { path });
+}
+
+export function readMetadataFields(path: string) {
+  return invoke<MetadataGroup[]>("read_metadata_fields", { path });
 }
 
 export async function folderGeoPoints(path: string, showHidden: boolean): Promise<GeoPoint[]> {

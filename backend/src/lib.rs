@@ -7,6 +7,7 @@ mod gps_write;
 mod histogram;
 mod metadata;
 mod metadata_codec;
+mod metadata_fields;
 mod network;
 mod open_with;
 mod operation_plan;
@@ -188,6 +189,7 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
         "parent_folder" => Ok(json!(
             storage::Address::parse(&arg_string(args, "path")?).parent()?
         )),
+        "read_metadata_fields" => Ok(json!(metadata_fields::read(&arg_path(args, "path")?))),
         "read_metadata" => {
             let metadata: FileMetadata =
                 metadata::read_metadata(arg_path(args, "path")?.as_path())?;

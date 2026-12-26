@@ -101,13 +101,23 @@ fn encode_jpeg(image: image::DynamicImage) -> Result<Vec<u8>, String> {
 const JPEG_HEADER_LIMIT: usize = 1024 * 1024;
 
 pub(crate) fn read_jpeg_header_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    jpeg_header(path, None)
+}
+
+pub(crate) fn jpeg_app1_segments(path: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let mut segments = Vec::new();
+    jpeg_header(path, Some(&mut segments))?;
+    Ok(segments)
+}
+
+fn jpeg_header(path: &Path, app1: Option<&mut Vec<Vec<u8>>>) -> Result<Vec<u8>, String> {
     crate::photo_io::read_with(path, |file| {
         // Avoid a separate SMB request for each marker and length field.
-        read_jpeg_header(std::io::BufReader::with_capacity(64 * 1024, file))
+        read_jpeg_header(std::io::BufReader::with_capacity(64 * 1024, file), app1)
     }).map_err(|err| io_error_message(err, path))
 }
 
-fn read_jpeg_header(mut file: impl Read) -> std::io::Result<Vec<u8>> {
+fn read_jpeg_header(mut file: impl Read, mut app1: Option<&mut Vec<Vec<u8>>>) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut start = [0u8; 2];
     if file.read_exact(&mut start).is_err() {
@@ -118,7 +128,8 @@ fn read_jpeg_header(mut file: impl Read) -> std::io::Result<Vec<u8>> {
         return Ok(bytes);
     }
 
-    while bytes.len() < JPEG_HEADER_LIMIT {
+    // The full inspector needs extended XMP beyond the preview header limit.
+    while app1.is_some() || bytes.len() < JPEG_HEADER_LIMIT {
         let mut marker = [0u8; 2];
         if file.read_exact(&mut marker).is_err() {
             break;
@@ -127,7 +138,11 @@ fn read_jpeg_header(mut file: impl Read) -> std::io::Result<Vec<u8>> {
         if marker[0] != 0xFF {
             break;
         }
-        let code = marker[1];
+        let mut code = marker[1];
+        while code == 0xff {
+            file.read_exact(std::slice::from_mut(&mut code))?;
+            bytes.push(code);
+        }
         if code == 0xDA || code == 0xD9 {
             break;
         }
@@ -147,7 +162,14 @@ fn read_jpeg_header(mut file: impl Read) -> std::io::Result<Vec<u8>> {
         if file.read_exact(&mut payload).is_err() {
             break;
         }
-        bytes.extend_from_slice(&payload);
+        if let Some(segments) = &mut app1 {
+            if code == 0xe1 {
+                segments.push(payload);
+            }
+            bytes.clear();
+        } else {
+            bytes.extend_from_slice(&payload);
+        }
     }
     Ok(bytes)
 }

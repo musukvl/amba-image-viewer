@@ -32,6 +32,10 @@ On Windows, right-click a folder, drive or the background of an open folder and 
 
 Opening a file shows its parent folder in the address bar and selects the file in the tree. The corresponding photo stays selected in the grid, including when you choose a member of a RAW/JPEG pair. Double-click to enter the viewer.
 
+Use the buttons at the right of the gallery header to switch from **Tiles** (the default) to **Content**. Each Content row shows a preview, filename, rating, capture date, GPS link and shot settings. **Filter** lets you combine part of a filename, GPS status and an exact rating. Choose **None** for unrated photos. Closing the filter bar keeps filters active. **Clear** or opening another folder resets them.
+
+Select one photo and scroll down in **Image Info** to search EXIF and XMP by field name, value or source filename. Embedded XMP and sidecar fields appear separately. Expand long values to see their contents. Unknown EXIF tags use numeric IDs, and proprietary maker notes appear as binary data.
+
 Right-click a single file, shot, thumbnail or the displayed image and choose **Open with…** to pick another app. The menu shows which file will open. A camera row targets the original RAW when available. A thumbnail or the viewer targets the displayed JPEG, or the original RAW for an embedded preview. To open a specific member, right-click its file row. This works with local files and accessible SMB shares. Copy files from a portable device to disk first. The Ubuntu chooser uses the system Python 3, `python3-gi` and `gir1.2-gtk-3.0`.
 
 The command line accepts one folder or file, including relative paths and local `file://` URLs. With no path, Amba restores the last folder. Use `--version` to print the app version and exit.

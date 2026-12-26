@@ -2,9 +2,14 @@ import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent }
 import { prioritize } from "../thumbnailQueue";
 import { AMBA_DRAG_TYPE } from "../format";
 import { FileName } from "./FileName";
+import { PhotoSummary } from "./MetadataPanel";
+import type { GalleryView, Summary } from "../gallery";
 import type { FolderEntry, ThumbnailResult } from "../types";
 
 type FolderGridProps = {
+  view: GalleryView;
+  summaries: ReadonlyMap<string, Summary | null>;
+  emptyMessage: string;
   entries: FolderEntry[];
   previewName: (entry: FolderEntry) => string;
   onVisible?: (entries: FolderEntry[]) => void;
@@ -40,6 +45,9 @@ function thumbnailBody(name: string, thumb: ThumbnailResult | undefined) {
 }
 
 export function FolderGrid({
+  view,
+  summaries,
+  emptyMessage,
   entries,
   previewName,
   onVisible,
@@ -77,13 +85,15 @@ export function FolderGrid({
     };
   }, [jpegs.length]);
 
-  const columns = Math.max(
+  const content = view === "content";
+  const columns = content ? 1 : Math.max(
     1,
     Math.floor(
       (Math.max(viewport.width, MIN_CARD_WIDTH) + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP),
     ),
   );
-  const rowHeight = CARD_HEIGHT + GRID_GAP;
+  const gap = content ? 2 : GRID_GAP;
+  const rowHeight = CARD_HEIGHT + gap;
   const rowCount = Math.ceil(jpegs.length / columns);
   const startRow = Math.max(0, Math.floor(viewport.scrollTop / rowHeight) - OVERSCAN_ROWS);
   const visibleRows =
@@ -120,19 +130,17 @@ export function FolderGrid({
   }, [columns, jpegs, rowHeight, selectedPaths]);
 
   if (jpegs.length === 0) {
-    return <p className="placeholder">This folder has no photoshots.</p>;
+    return <p className="placeholder">{emptyMessage}</p>;
   }
 
-  const cardWidth =
-    columns === 0
-      ? MIN_CARD_WIDTH
-      : (Math.max(viewport.width, MIN_CARD_WIDTH) - GRID_GAP * (columns - 1)) / columns;
+  const cardWidth = (Math.max(viewport.width, MIN_CARD_WIDTH) - gap * (columns - 1)) / columns;
+  const Card = content ? "div" : "button";
 
   return (
     <div className="folder-grid" ref={scrollerRef}>
       <div
         className="folder-grid-sizer"
-        style={{ height: Math.max(rowCount * rowHeight - GRID_GAP, 0) }}
+        style={{ height: Math.max(rowCount * rowHeight - gap, 0) }}
       >
         {visible.map((entry, offset) => {
           const index = startIndex + offset;
@@ -142,15 +150,16 @@ export function FolderGrid({
           const thumb = cached?.revision === previewKeys.get(entry.path) ? cached : undefined;
           const selected = selectedPaths.has(entry.path);
           const name = previewName(entry);
+          const summary = summaries.get(entry.path);
           return (
-            <button
+            <Card
               key={entry.path}
-              type="button"
-              className={`thumb-card${selected ? " selected" : ""}`}
+              type={content ? undefined : "button"}
+              className={`thumb-card${content ? " content-row" : ""}${selected ? " selected" : ""}`}
               style={{
                 position: "absolute",
                 top: row * rowHeight,
-                left: column * (cardWidth + GRID_GAP),
+                left: column * (cardWidth + gap),
                 width: cardWidth,
                 height: CARD_HEIGHT,
               }}
@@ -161,21 +170,41 @@ export function FolderGrid({
                 onDragStartItem?.(entry.path, event);
               }}
               onClick={(event) => {
-                if (event.button !== 0) {
+                if (event.button !== 0 || (event.target as Element).closest("a")) {
                   return;
                 }
                 onSelect(entry, event);
               }}
-              onDoubleClick={() => onOpen(entry)}
+              onDoubleClick={event => {
+                if (!(event.target as Element).closest("a")) onOpen(entry);
+              }}
               onContextMenu={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
                 onContextMenuItem?.(entry, event);
               }}
             >
-              <div className="thumb-frame">{thumbnailBody(name, thumb)}</div>
-              <FileName className="thumb-name" name={name} />
-            </button>
+              {content ? (
+                <>
+                  <button type="button" className="thumb-frame" aria-label={name} aria-pressed={selected}>
+                    {thumbnailBody(name, thumb)}
+                  </button>
+                  <div className="content-details">
+                    <FileName className="thumb-name" name={name} />
+                    {summary ? (
+                      <dl className="meta-list"><PhotoSummary metadata={summary} /></dl>
+                    ) : (
+                      <span className="placeholder">{summary === null ? "Metadata unavailable" : "Reading metadata…"}</span>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="thumb-frame">{thumbnailBody(name, thumb)}</div>
+                  <FileName className="thumb-name" name={name} />
+                </>
+              )}
+            </Card>
           );
         })}
       </div>

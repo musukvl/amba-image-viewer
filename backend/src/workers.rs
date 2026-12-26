@@ -88,7 +88,7 @@ impl Workers {
         }
         let (lane, cancel) = match cmd {
             "read_image_path" | "image_histogram" | "read_metadata" | "photo_geo_point" => (&self.foreground, true),
-            "load_thumbnail" | "try_embedded_thumbnail" => (&self.background, true),
+            "load_thumbnail" | "try_embedded_thumbnail" | "read_metadata_fields" => (&self.background, true),
             "folder_geo_points" => (&self.scans, true),
             "set_photo_positions"
             | "delete_paths"

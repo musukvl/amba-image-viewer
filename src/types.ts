@@ -104,6 +104,13 @@ export type FileMetadata = {
   xmpError: string | null;
 };
 
+export type MetadataGroup = {
+  kind: "EXIF" | "XMP";
+  source: string;
+  fields: { name: string; value: string }[];
+  warnings: string[];
+};
+
 export type GeoPoint = {
   path: string;
   name: string;

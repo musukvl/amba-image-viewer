@@ -1,10 +1,13 @@
 import { Children, type ReactNode } from "react";
 import { formatBytes, formatTime } from "../format";
+import { hasGps, type Summary } from "../gallery";
 import type { FileMetadata, Histogram } from "../types";
 import { HistogramView } from "./HistogramView";
+import { MetadataFields } from "./MetadataFields";
 
 type MetadataPanelProps = {
   metadata: FileMetadata | null;
+  fileName?: string;
   selectionCount: number;
   folderSummary: string | null;
   selectedGeoCount?: number;
@@ -46,19 +49,66 @@ function Section({ children }: { children: ReactNode }) {
 }
 
 function ratingStars(rating: string | null): string | null {
-  if (!rating) {
-    return null;
-  }
   const value = Number(rating);
   if (!Number.isFinite(value) || value < 0 || value > 5) {
     return rating;
   }
-  const filled = Math.round(value);
-  return `${"★".repeat(filled)}${"☆".repeat(5 - filled)}`;
+  return "★".repeat(Math.round(value)) || null;
+}
+
+function GpsRow({ latitude, longitude }: Pick<FileMetadata, "latitude" | "longitude">) {
+  if (latitude == null || longitude == null || !hasGps({ latitude, longitude })) {
+    return <Row label="GPS" value="No data" />;
+  }
+  const lat = `${Math.abs(latitude).toFixed(5)}° ${latitude < 0 ? "S" : "N"}`;
+  const lon = `${Math.abs(longitude).toFixed(5)}° ${longitude < 0 ? "W" : "E"}`;
+  const query = encodeURIComponent(`${latitude},${longitude}`);
+  return (
+    <div className="meta-row">
+      <dt>GPS</dt>
+      <dd className="wrap">
+        <a
+          href={`https://www.google.com/maps/search/?api=1&query=${query}`}
+          target="_blank"
+          rel="noreferrer"
+          title="Open in Google Maps"
+        >
+          {`${lat}, ${lon}`}
+        </a>
+      </dd>
+    </div>
+  );
+}
+
+export function PhotoSummary({ metadata, fileName }: { metadata: Summary; fileName?: string }) {
+  const stars = ratingStars(metadata.rating);
+  const shot = [
+    metadata.exposureTime,
+    metadata.fNumber,
+    metadata.iso && `ISO ${metadata.iso}`,
+  ].filter(Boolean).join(" · ");
+
+  return (
+    <Section>
+      {fileName && <Row label="Filename" value={fileName} wrap />}
+      {stars ? (
+        <div className="meta-row meta-rating">
+          <dt>Rate</dt>
+          <dd title={metadata.rating ?? undefined} aria-label={`Rating ${metadata.rating}`}>{stars}</dd>
+        </div>
+      ) : (
+        <Row label="Rate" value="none" />
+      )}
+      <Row label="Date Taken" value={metadata.dateTimeOriginal || "No data"} />
+      <GpsRow latitude={metadata.latitude} longitude={metadata.longitude} />
+      <Row label="Shot" value={shot || "No data"} />
+    </Section>
+  );
 }
 
 export function MetadataPanel({
   metadata,
+  fileName,
   selectionCount,
   folderSummary,
   selectedGeoCount,
@@ -85,28 +135,28 @@ export function MetadataPanel({
     return <p className="placeholder">{folderSummary ?? "No selection"}</p>;
   }
 
-  const stars = ratingStars(metadata.rating);
+  const make = metadata.cameraMake?.trim() ?? "";
+  const model = metadata.cameraModel?.trim() ?? "";
+  const camera = `${model} `.toLowerCase().startsWith(`${make} `.toLowerCase())
+    ? model
+    : [make, model].filter(Boolean).join(" ");
 
   return (
     <dl className="meta-list">
-      {metadata.isJpeg ? (
+      {metadata.isJpeg ? <PhotoSummary metadata={metadata} fileName={fileName ?? metadata.name} /> : null}
+      {metadata.isJpeg && (camera || metadata.lensModel || metadata.focalLength) ? (
         <Section>
-          <Row label="Make" value={metadata.cameraMake} />
-          <Row label="Model" value={metadata.cameraModel} />
+          <Row label="Camera" value={camera} />
           <Row label="Lens" value={metadata.lensModel} />
-          <Row label="Exposure" value={metadata.exposureTime} />
-          <Row label="F-number" value={metadata.fNumber} />
-          <Row label="ISO" value={metadata.iso} />
           <Row label="Focal" value={metadata.focalLength} />
         </Section>
       ) : null}
       <Section>
-        {metadata.isJpeg ? <Row label="Taken" value={metadata.dateTimeOriginal} /> : null}
         <Row label="Created" value={formatTime(metadata.createdMs)} />
         <Row label="Modified" value={formatTime(metadata.modifiedMs)} />
       </Section>
       <Section>
-        <Row label="Name" value={metadata.name} />
+        {!metadata.isJpeg ? <Row label="Name" value={metadata.name} /> : null}
         <Row label="Path" value={metadata.path} />
         <Row label="Size" value={formatBytes(metadata.size)} />
         {metadata.isDir ? (
@@ -140,14 +190,6 @@ export function MetadataPanel({
             <Row label="Orientation" value={metadata.orientation} />
             <Row label="Software" value={metadata.software} />
             <Row
-              label="Latitude"
-              value={metadata.latitude != null ? String(metadata.latitude) : null}
-            />
-            <Row
-              label="Longitude"
-              value={metadata.longitude != null ? String(metadata.longitude) : null}
-            />
-            <Row
               label="Altitude"
               value={metadata.altitude != null ? String(metadata.altitude) : null}
             />
@@ -168,28 +210,17 @@ export function MetadataPanel({
       ) : null}
       {metadata.isJpeg ? (
         <>
-          <Section>
-            <Row label="Description" value={metadata.description} wrap />
-          </Section>
-          <Section>
-            <Row
-              label="Keywords"
-              value={metadata.keywords.length ? metadata.keywords.join(", ") : null}
-              wrap
-            />
-          </Section>
-          {stars ? (
-            <Section>
-              <div className="meta-row meta-rating">
-                <dt>Rating</dt>
-                <dd title={metadata.rating ?? undefined} aria-label={`Rating ${metadata.rating}`}>
-                  {stars}
-                </dd>
-              </div>
-            </Section>
-          ) : null}
+          {metadata.description && (
+            <Section><Row label="Description" value={metadata.description} wrap /></Section>
+          )}
+          {metadata.keywords.length > 0 && (
+            <Section><Row label="Keywords" value={metadata.keywords.join(", ")} wrap /></Section>
+          )}
         </>
       ) : null}
+      {!metadata.isDir && (metadata.isJpeg || /\.(arw|xmp)$/i.test(metadata.name)) && (
+        <Section><MetadataFields key={metadata.path} metadata={metadata} /></Section>
+      )}
     </dl>
   );
 }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, ipcMain, nativeImage } from "electron";
+import { app, BrowserWindow, Menu, ipcMain, nativeImage, shell } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { shellSettings } from "./settings.js";
@@ -79,6 +79,14 @@ function createWindow(): BrowserWindow {
       sandbox: false,
       webgl: true,
     },
+  });
+
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (!url.startsWith("https://www.google.com/maps/search/?api=1&query=")) {
+      return { action: "allow" };
+    }
+    void shell.openExternal(url).catch((error) => console.error("Could not open Google Maps", error));
+    return { action: "deny" };
   });
 
   const devServer = process.env.VITE_DEV_SERVER_URL;

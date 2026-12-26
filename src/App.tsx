@@ -18,6 +18,9 @@ import { usePhotoResources } from "./usePhotoResources";
 import { FileTree } from "./components/FileTree";
 import { FileName } from "./components/FileName";
 import { FolderGrid } from "./components/FolderGrid";
+import { GalleryControls, GalleryFilters } from "./components/GalleryControls";
+import { useGallery } from "./useGallery";
+import { noFilter } from "./gallery";
 import { JpegViewer } from "./components/JpegViewer";
 import { MapPanel } from "./components/MapPanel";
 import { MetadataPanel } from "./components/MetadataPanel";
@@ -95,7 +98,6 @@ function App() {
   const selected = selectedItems(selection);
   const primary = selected.length === 1 ? selected[0] : null;
   const folderView = centerMode(selection) === "grid";
-  const jpegEntries = shots;
   const activeCard = primary && index.cards.get(primary.path);
   const preview = activeCard ? previewFile(activeCard, index) : null;
   const geoPoints = useMemo(
@@ -125,6 +127,20 @@ function App() {
     [index, shots],
   );
   const [visibleShots, setVisibleShots] = useState<FolderEntry[]>([]);
+  const gallery = useGallery(
+    currentFolder, shots, index, visibleShots, folderView, geoPoints,
+    points.snapshot === session.folder ? points.scan : "pending",
+  );
+  const jpegEntries = gallery.entries;
+  const matches = useMemo(() => new Set(jpegEntries.map(item => item.path)), [jpegEntries]);
+  // Hidden photos must not be included in subsequent file operations.
+  useEffect(() => {
+    if (!gallery.active || !folderView || !selected.length) return;
+    const remaining = selected.filter(item => !item.isJpeg || matches.has(item.path));
+    if (remaining.length !== selected.length) {
+      dispatch({ type: "select", selection: selectionFromItems(remaining, true) });
+    }
+  }, [dispatch, folderView, gallery.active, matches, selected]);
   const readOnly = !session.folder.location?.capabilities.create;
   const thumbnails = useThumbnails(
     visibleShots, previewKeys, folderView, setOperation,
@@ -229,6 +245,7 @@ function App() {
       return;
     }
     const card = resolveRow(item, index);
+    if (!matches.has(card.path)) gallery.setFilter(noFilter);
     setSelection(selectionFromItems([toSelection(card)]), item.path);
   }
 
@@ -312,6 +329,7 @@ function App() {
         event.preventDefault();
         editPosition();
       } else if (event.key === "Enter" && primary) {
+        if (target?.closest("a[href]")) return;
         if (target?.closest("button") && !target.closest(".tree-label, .thumb-card")) return;
         event.preventDefault();
         const focused =
@@ -373,6 +391,7 @@ function App() {
       if (!opened?.entries.some((entry) => entry.path === row.path)) return;
     } else {
       const item = resolveRow(row, index);
+      if (gallery.active && (!matches.has(item.path) || event.shiftKey)) gallery.setFilter(noFilter);
       if (context) {
         applyContextSelection(item, row.path);
       } else {
@@ -475,10 +494,16 @@ function App() {
               <FileName className="viewer-filename" name={preview?.name ?? primary.name} />
             )}
             {readOnly && <span>Read-only</span>}
+            {folderView && <GalleryControls gallery={gallery} total={shots.length} />}
           </div>
+          {folderView && gallery.expanded && <GalleryFilters gallery={gallery} />}
           <div className="pane-body center-body">
             {folderView ? (
               <FolderGrid
+                view={gallery.view}
+                summaries={gallery.summaries}
+                emptyMessage={gallery.loading ? "Filtering photos…" : gallery.active
+                  ? "No photos match these filters." : "This folder has no photoshots."}
                 entries={jpegEntries}
                 previewName={(entry) => previewFile(entry, index).name}
                 onVisible={setVisibleShots}
@@ -531,6 +556,7 @@ function App() {
             <div className="pane-body info-body">
               <MetadataPanel
                 metadata={metadata}
+                fileName={metadata ? index.files.get(metadata.path)?.name : undefined}
                 selectionCount={selected.length}
                 folderSummary={
                   details.error ?? (details.loading ? "Reading metadata…" : currentFolder)
@@ -549,8 +575,9 @@ function App() {
                 points={geoPoints}
                 selectedPath={primary?.path ?? selected[0]?.path ?? null}
                 onSelectPoint={(path) => {
-                  const entry = jpegEntries.find((item) => item.path === path);
+                  const entry = shots.find((item) => item.path === path);
                   if (entry) {
+                    if (!matches.has(path)) gallery.setFilter(noFilter);
                     const item = toSelection(entry);
                     setSelection(selectionFromItems([item], true));
                   }

@@ -211,6 +211,14 @@ pub fn invoke(cmd: &str, path: &str, hidden: bool) -> Result<Value, String> {
                 "itemCount": entries.len(), "shotCount": shots.len(), "jpegCount": shots.len() }))
         }
         "folder_geo_points" => Ok(json!([])),
+        "read_metadata_fields" => {
+            let file = preview(&item)?;
+            let mut groups = crate::metadata_fields::read(file.path());
+            for group in &mut groups {
+                group.source = entry.name.clone();
+            }
+            Ok(json!(groups))
+        }
         "read_metadata" if !entry.is_jpeg => Ok(json!(entry)),
         "read_metadata" => {
             let mut data = metadata::read_metadata(preview(&item)?.path())?;
