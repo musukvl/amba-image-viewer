@@ -23,3 +23,5 @@ Run `node_modules/.bin/electron scripts/perf-viewer.mjs --no-sandbox --ozone-pla
 The XWayland driver logged one-second refresh intervals during the slow SMB run. Cache warmth and compositor timing both affect these numbers. They do not measure uncached storage in isolation.
 
 The release backend alternated local and SMB opens 40 times, resolving the first viewer image and loading its thumbnail each time. Linux /proc reported 10 threads (reader plus nine workers) and resident sizes of 8,608, 8,780, 8,856 and 8,872 KiB at ten-open intervals. Watch services can add platform threads. The grid keeps four requests in flight, discards unstarted rows outside overscan and retains at most 512 thumbnail results.
+
+Two more SMB runs with only GPU vsync disabled measured 1,001 ms and 1,087 ms to the viewer frame. The latter used the updated XWayland startup code with no extra performance switches, showing its first thumbnail at 558 ms and all 30 at 1,331 ms. Chromium's frame limiter stays enabled.

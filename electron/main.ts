@@ -24,6 +24,12 @@ app.commandLine.appendSwitch("disable-gpu-sandbox");
 if (process.platform === "linux" && process.env.OZONE_PLATFORM) {
   app.commandLine.appendSwitch("ozone-platform", process.env.OZONE_PLATFORM);
 }
+// XWayland can report one-second GLX refresh intervals. Keep Chromium's
+// frame limiter but avoid blocking viewer frames on that driver estimate.
+if (process.platform === "linux" && process.env.WAYLAND_DISPLAY &&
+    app.commandLine.getSwitchValue("ozone-platform") === "x11") {
+  app.commandLine.appendSwitch("disable-gpu-vsync");
+}
 registerMediaScheme();
 if (process.platform === "linux") {
   process.env.CHROME_DESKTOP = "amba.desktop";
