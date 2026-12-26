@@ -1,4 +1,5 @@
 import type { FileMetadata, FolderEntry, SelectionItem } from "./types";
+import { formatPath } from "./format";
 import { isFolderView, selectedItems, type SelectionState } from "./selection";
 
 export function folderStatus(
@@ -9,7 +10,7 @@ export function folderStatus(
 }
 
 export function folderName(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, "");
+  const trimmed = formatPath(path).replace(/[\\/]+$/, "");
   if (!trimmed) {
     return path;
   }

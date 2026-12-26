@@ -1,4 +1,4 @@
-import { formatBytes, formatTime } from "../format";
+import { formatBytes, formatPath, formatTime } from "../format";
 import type { FileMetadata } from "../types";
 
 type FileInfoProps = {
@@ -29,7 +29,7 @@ export function FileInfo({ metadata, fallbackName, fallbackPath }: FileInfoProps
   return (
     <div className="placeholder-card">
       <h2>{metadata?.name ?? fallbackName}</h2>
-      <p>{metadata?.path ?? fallbackPath}</p>
+      <p>{formatPath(metadata?.path ?? fallbackPath)}</p>
       <p>Size: {metadata ? formatBytes(metadata.size) : "…"}</p>
       {created ? <p>Created: {created}</p> : null}
       <p>Modified: {metadata ? formatTime(metadata.modifiedMs) || "Unavailable" : "…"}</p>

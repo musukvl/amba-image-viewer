@@ -1,5 +1,36 @@
 import { describe, expect, it } from "vitest";
-import { isFolderAncestor, parentPath, rebasePath } from "./format";
+import { formatAddress, formatPath, isFolderAncestor, parentPath, rebasePath } from "./format";
+import { fileName } from "./transfer";
+
+describe("SMB path display", () => {
+  it("shows UTF-8 folder and file names without URL escapes", () => {
+    const path = "smb://musukbox/photo/%D0%93%D0%B0%D0%BB%D0%B5%D1%80%D0%B5%D1%8F%20%D0%BA%D0%B0%D0%BC%D0%B5%D1%80%D1%8B%20SkyDrive";
+    const readable = "smb://musukbox/photo/Галерея камеры SkyDrive";
+    expect(formatAddress(path)).toBe(readable);
+    expect(formatAddress(readable)).toBe(readable);
+    expect(formatPath(path + "/A%2BB%20%231.jpg")).toBe(readable + "/A+B #1.jpg");
+    expect(formatPath("SMB://nas/My%20Share/東京/%F0%9F%93%B7")).toBe("SMB://nas/My Share/東京/📷");
+  });
+
+  it("decodes once and keeps literal escapes and trailing spaces editable", () => {
+    const path = "smb://nas/photo/100%25%20done/literal%2520%20";
+    expect(formatPath(path)).toBe("smb://nas/photo/100% done/literal%20 ");
+    expect(fileName(path)).toBe("literal%20 ");
+    expect(formatAddress(path)).toBe("smb://nas/photo/100% done/literal%2520%20");
+  });
+
+  it("keeps malformed and unsafe components intact", () => {
+    const path = "smb://nas/Photos%20here/%FE/%2F/%5C/line%0Abreak/100%";
+    expect(formatAddress(path)).toBe("smb://nas/Photos here/%FE/%2F/%5C/line%0Abreak/100%");
+  });
+
+  it.each(["C:\\My%20Photos", "/home/%20", "\\\\nas\\My%20Share", "device://id/a%20b"])(
+    "leaves other paths unchanged: %s", path => {
+      expect(formatPath(path)).toBe(path);
+      expect(formatAddress(path)).toBe(path);
+    },
+  );
+});
 
 describe("rebasePath", () => {
   it.each([

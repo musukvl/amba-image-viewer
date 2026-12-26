@@ -1,5 +1,5 @@
 import { Children, type ReactNode } from "react";
-import { formatBytes, formatTime } from "../format";
+import { formatBytes, formatPath, formatTime } from "../format";
 import { hasGps, type Summary } from "../gallery";
 import type { FileMetadata, Histogram } from "../types";
 import { HistogramView } from "./HistogramView";
@@ -157,7 +157,7 @@ export function MetadataPanel({
       </Section>
       <Section>
         {!metadata.isJpeg ? <Row label="Name" value={metadata.name} /> : null}
-        <Row label="Path" value={metadata.path} />
+        <Row label="Path" value={formatPath(metadata.path)} />
         <Row label="Size" value={formatBytes(metadata.size)} />
         {metadata.isDir ? (
           <>
@@ -171,7 +171,7 @@ export function MetadataPanel({
             />
           </>
         ) : null}
-        <Row label="Sidecar" value={metadata.sidecarPath} />
+        <Row label="Sidecar" value={metadata.sidecarPath && formatPath(metadata.sidecarPath)} />
         {metadata.isJpeg ? (
           <>
             <Row

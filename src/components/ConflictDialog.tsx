@@ -1,4 +1,5 @@
 import type { ConflictChoice } from "../types";
+import { formatPath } from "../format";
 
 type ConflictDialogProps = {
   name: string;
@@ -25,7 +26,7 @@ export function ConflictDialog({
         <p>
           {isDir ? "Folder" : "File"} conflict for {name}. Replace affects the following paths.
         </p>
-        <ul>{targets.map(path => <li key={path}>{path}</li>)}</ul>
+        <ul>{targets.map(path => <li key={path}>{formatPath(path)}</li>)}</ul>
         <label>
           <input
             type="checkbox"

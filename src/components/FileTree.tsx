@@ -1,6 +1,6 @@
 import { MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { OpenFolderResult } from "../backend";
-import { AMBA_DRAG_TYPE, parentPath, locationKey, pathsEqual, isFolderAncestor as isUnderOrEqual, rebasePath } from "../format";
+import { AMBA_DRAG_TYPE, formatPath, parentPath, locationKey, pathsEqual, isFolderAncestor as isUnderOrEqual, rebasePath } from "../format";
 import { groupTreeEntries, visibleTreeRows, type TreeEntry } from "../session";
 import type { FolderEntry, RenameTarget, SelectionItem, TreeLocation } from "../types";
 import { FileName } from "./FileName";
@@ -443,7 +443,7 @@ export function FileTree({
               type="button"
               className="tree-label"
               onKeyDown={renameKey}
-              title={depth === 0 ? entry.path : entry.name}
+              title={depth === 0 ? formatPath(entry.path) : entry.name}
               draggable
               onDragStart={(event) => {
                 event.dataTransfer.setData(AMBA_DRAG_TYPE, entry.path);

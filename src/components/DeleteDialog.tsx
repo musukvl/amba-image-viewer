@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { DeleteTarget } from "../backend";
+import { formatPath } from "../format";
 
 type DeleteDialogProps = {
   targets: DeleteTarget[];
@@ -29,7 +30,7 @@ export function DeleteDialog({ targets, onConfirm, onCancel }: DeleteDialogProps
         "Deleting a folder also deletes everything inside it."}</p>
       <ul className="dialog-list">
         {targets.map(({ path, isDir }) => (
-          <li key={path}>{path}{isDir && <strong> (folder)</strong>}</li>
+          <li key={path}>{formatPath(path)}{isDir && <strong> (folder)</strong>}</li>
         ))}
       </ul>
       <div className="dialog-actions">

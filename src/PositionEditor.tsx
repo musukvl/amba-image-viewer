@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { formatPath } from "./format";
 import {
   errorMessage,
   observeNearbyPositions, rememberPositionPick, photoGeoPoint,
@@ -152,8 +153,8 @@ export function PositionEditor() {
       <details className="position-editor-status" open={!!results.length || targets.length <= 4}>
         <summary>{checking ? "Checking files…" : `Files affected by Save (${results.length || targets.length})`}</summary>
         {results.length ? results.map(r => <div key={r.path}>
-          {r.status} · {r.path} {r.error && `(${r.step}) ${r.error}`} {r.recoveryPaths.join(", ")}
-        </div>) : targets.map(({path}) => <div key={path}>{path}</div>)}
+          {r.status} · {formatPath(r.path)} {r.error && `(${r.step}) ${r.error}`} {r.recoveryPaths.map(formatPath).join(", ")}
+        </div>) : targets.map(({path}) => <div key={path}>{formatPath(path)}</div>)}
       </details>
       <div className="position-editor-map">
         <OsmMap

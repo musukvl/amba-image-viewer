@@ -27,7 +27,7 @@ import { MetadataPanel } from "./components/MetadataPanel";
 import { RenameDialog } from "./components/RenameDialog";
 import { StatusBar } from "./components/StatusBar";
 import { DeleteDialog } from "./components/DeleteDialog";
-import { AMBA_DRAG_TYPE, parentPath } from "./format";
+import { AMBA_DRAG_TYPE, formatPath, parentPath } from "./format";
 import { fileShortcut } from "./shortcuts";
 import {
   actionableSelection as actionableSelectionItems,
@@ -80,6 +80,7 @@ function App() {
     captureDestination,
     addressValue,
     setAddressValue,
+    submitAddress,
     goUp,
     setShowHidden,
     requestedHidden,
@@ -432,8 +433,8 @@ function App() {
       <AddressBar
         value={addressValue}
         onChange={setAddressValue}
-        onSubmit={async (value) => Boolean(await navigateTo(value))}
-        onReset={() => setAddressValue(currentFolder)}
+        onSubmit={submitAddress}
+        onReset={() => setAddressValue(null)}
       />
 
       <div
@@ -569,7 +570,7 @@ function App() {
                 fileName={metadata ? index.files.get(metadata.path)?.name : undefined}
                 selectionCount={selected.length}
                 folderSummary={
-                  details.error ?? (details.loading ? "Reading metadata…" : currentFolder)
+                  details.error ?? (details.loading ? "Reading metadata…" : formatPath(currentFolder))
                 }
                 selectedGeoCount={selectedGeoCount}
                 folderItemCount={entries.length}

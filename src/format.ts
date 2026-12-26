@@ -15,6 +15,32 @@ export function formatTime(ms: number | null): string {
   return new Date(ms).toLocaleString();
 }
 
+// SMB paths are encoded identifiers. Decode only the path components for display.
+function readablePath(path: string, editable: boolean): string {
+  if (!/^smb:\/\//i.test(path) || !path.includes("%")) return path;
+  return path.split("/").map((part, index) => {
+    if (index < 3 || !part.includes("%")) return part;
+    try {
+      const decoded = decodeURIComponent(part);
+      // An escaped separator or control character must not change the visible path.
+      if (/[\/\\\x00-\x1f\x7f]/.test(decoded)) return part;
+      // Enter parses escapes again, so a literal "%20" must remain "%2520".
+      return editable ? decoded.replace(/%(?=[\da-f]{2})/gi, "%25") : decoded;
+    } catch {
+      return part;
+    }
+  }).join("/");
+}
+
+export function formatPath(path: string): string {
+  return readablePath(path, false);
+}
+
+export function formatAddress(path: string): string {
+  if (!/^smb:\/\//i.test(path)) return path;
+  return readablePath(path, true).replace(/\s+$/, encodeURIComponent);
+}
+
 const NON_UTF8_PREFIX = "amba-bytes:";
 
 function decodeUiBytes(path: string): Uint8Array | null {

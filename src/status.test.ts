@@ -9,6 +9,7 @@ import {
 describe("gpsScanStatus", () => {
   it("names the folder being scanned", () => {
     expect(folderName("/home/musuk/Pictures")).toBe("Pictures");
+    expect(folderName("smb://nas/photo/%D0%AF%20here/")).toBe("Я here");
     expect(folderName("smb://musukbox.local/photo/raw/2026-09-14-sail")).toBe(
       "2026-09-14-sail",
     );

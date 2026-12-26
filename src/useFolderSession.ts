@@ -13,6 +13,7 @@ import {
 } from "./backend";
 import { initialSession, sessionReducer, type NavigationTarget } from "./session";
 import { openingFolderStatus } from "./status";
+import { formatAddress } from "./format";
 
 const SHOW_HIDDEN_KEY = "amba.showHidden";
 
@@ -32,7 +33,8 @@ export function useFolderSession(
   const [requestedHidden, setRequestedHidden] = useState(() => localStorage.getItem(SHOW_HIDDEN_KEY) === "true");
   const hidden = useRef(requestedHidden);
   const pendingHidden = useRef(requestedHidden);
-  const [addressValue, setAddressValue] = useState("");
+  const [addressDraft, setAddressDraft] = useState<string | null>(null);
+  const address = formatAddress(session.folder.location?.displayPath ?? currentFolder);
 
   const load = useCallback(
     async (
@@ -69,7 +71,7 @@ export function useFolderSession(
           // The address bar releases focus as soon as load resolves. Commit the
           // matching folder and keyboard handlers before accepting shortcuts.
           flushSync(accept);
-          setAddressValue(folder.location?.displayPath ?? folder.path);
+          setAddressDraft(null);
           notify("");
         } else accept();
         return folder;
@@ -77,7 +79,7 @@ export function useFolderSession(
         if (id === generation.current) {
           pendingHidden.current = hidden.current;
           setRequestedHidden(hidden.current);
-          if (mode === "navigate") setAddressValue(path);
+          if (mode === "navigate") setAddressDraft(formatAddress(path));
           notify(errorMessage(err), true);
         }
         return null;
@@ -142,8 +144,9 @@ export function useFolderSession(
       return () => !navigating.current && id === navigationId.current && active.current === folder;
     },
     requestedHidden,
-    addressValue,
-    setAddressValue,
+    addressValue: addressDraft ?? address,
+    setAddressValue: setAddressDraft,
+    submitAddress: async (value: string) => Boolean(await navigateTo(value === address ? currentFolder : value)),
     navigateTo,
     refreshFolder,
     goUp: () => session.folder.location ? navigateTo(session.folder.location.parent) : load(currentFolder, "parent"),

@@ -5,7 +5,7 @@ import { type DeleteTarget, executeTransfer, createFolder, errorMessage, listDir
 import { commandTarget, navigationAfterRename, renameSelection, toSelection } from "./session";
 import { actionableSelection as actionableSelectionItems, deleteSelectionPaths, selectionFromItems, selectedItems, type SelectionState } from "./selection";
 import type { ConflictChoice, RenameTarget } from "./types";
-import { isFolderAncestor, parentPath, rebasePath } from "./format";
+import { formatPath, isFolderAncestor, parentPath, rebasePath } from "./format";
 import { fileName, nextUntitledName, transferSummary } from "./transfer";
 import { remainingCutPaths, transfer, type Decision } from "./transferController";
 import type { useFolderSession } from "./useFolderSession";
@@ -60,7 +60,7 @@ export function useFileActions(
       const done = outcomes.filter(o => o.status === "completed" && o.step !== "trash").length;
       const skipped = outcomes.filter(o => o.status === "skipped").length;
       const errors = outcomes.filter(o => o.status === "failed").map(o =>
-        [o.path, o.step, o.error, ...o.recoveryPaths].join(" · "));
+        [formatPath(o.path), o.step, o.error, ...o.recoveryPaths.map(formatPath)].join(" · "));
       const copied = mode === "cut" ? outcomes.filter(o => o.status === "completed" && o.step === "copy").length : 0;
       const summary = transferSummary(mode, done - copied, skipped) +
         (copied ? " · " + transferSummary("copy", copied, 0) : "");
@@ -178,11 +178,7 @@ export function useFileActions(
   function defaultRename(): RenameTarget | null {
     if (primary) return renameSelection(primary, index);
     if (selected.length || !currentFolder) return null;
-    const name = fileName(currentFolder);
-    return {
-      kind: "folder", path: currentFolder,
-      name: currentFolder.startsWith("smb://") ? decodeURIComponent(name) : name,
-    };
+    return { kind: "folder", path: currentFolder, name: fileName(currentFolder) };
   }
 
   function canRename(target: RenameTarget | null) {
