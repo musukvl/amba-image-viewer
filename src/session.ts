@@ -1,4 +1,4 @@
-import { locationKey, pathsEqual } from "./format";
+import { isFolderAncestor, locationKey, pathsEqual, rebasePath } from "./format";
 import { actionsFor, devicePath } from "./storage";
 import type { OpenFolderResult } from "./backend";
 import {
@@ -221,6 +221,26 @@ export const initialSession = {
 
 type Session = typeof initialSession;
 export type NavigationTarget = { path: string; mode: "inspect" | "open"; scope?: "row" | "card" };
+
+export function navigationAfterRename(
+  { selection, focus, folder }: Session,
+  target: RenameTarget,
+  changes: [string, string][],
+): NavigationTarget | undefined {
+  const [from, to] = changes[0];
+  const mode = isFolderView(selection) ? "inspect" : "open";
+  if (target.kind === "folder" && isFolderAncestor(from, folder.path)) {
+    const path = target.viewerPath ?? focus;
+    if (!path || pathsEqual(path, folder.path)) return undefined;
+    return { path: rebasePath(path, from, to), mode: target.viewerPath ? "open" : mode };
+  }
+  return {
+    path: changes.find(([old]) => old === focus)?.[1] ?? to,
+    mode,
+    scope: target.kind === "shot" ? "card" : "row",
+  };
+}
+
 export type SessionAction =
   | { type: "request"; generation: number }
   | {

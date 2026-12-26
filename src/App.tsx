@@ -398,7 +398,12 @@ function App() {
         else applySelection(item, event, [], row.path);
       }
     }
-    if (context) setMenu({ x: event.clientX, y: event.clientY, rename: context });
+    if (context) {
+      const rename = context.kind === "folder" && !folderView && preview
+        ? { ...context, viewerPath: preview.path }
+        : context;
+      setMenu({ x: event.clientX, y: event.clientY, rename });
+    }
   }
 
   function drop(source: string, destination: string, copy: boolean) {

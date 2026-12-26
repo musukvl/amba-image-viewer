@@ -2,7 +2,7 @@ import { actionsFor } from "./storage";
 import { useState, useRef, useEffect } from "react";
 import { type DeleteTarget, copyPaths, createFolder, errorMessage, listDir, movePaths,
   readClipboardFiles, transferSources, renamePath, previewDelete, deletePaths, watchFolder, writeClipboardFiles } from "./backend";
-import { commandTarget, renameSelection, toSelection, centerMode } from "./session";
+import { commandTarget, navigationAfterRename, renameSelection, toSelection } from "./session";
 import { actionableSelection as actionableSelectionItems, deleteSelectionPaths, selectionFromItems, selectedItems, type SelectionState } from "./selection";
 import type { ConflictChoice, RenameTarget } from "./types";
 import { isFolderAncestor, parentPath, rebasePath } from "./format";
@@ -23,7 +23,6 @@ export function useFileActions(
   const { index, folder: { path: currentFolder, entries }, selection } = session;
   const selected = selectedItems(selection);
   const primary = selected.length === 1 ? selected[0] : null;
-  const folderView = centerMode(selection);
   const clipboard = useRef<ClipboardState>(null);
   const clipboardWrite = useRef(Promise.resolve());
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
@@ -190,25 +189,18 @@ export function useFileActions(
       const changes = await renamePath(renameTarget, nextName);
       setRenameTarget(null);
       const [from, to] = changes[0];
+      const target = navigationAfterRename(session, renameTarget, changes);
       if (kind === "folder") {
         setFolderMove([from, to]);
         const folder = rebasePath(currentFolder, from, to);
         if (folder !== currentFolder) {
-          const focus = session.focus && rebasePath(session.focus, from, to);
-          const opened = await navigateTo(folder, focus && focus !== folder
-            ? { path: focus, mode: folderView ? "inspect" : "open" }
-            : undefined);
+          const opened = await navigateTo(folder, target);
           resumeWatch = !opened;
           return;
         }
       }
       if (parentPath(to) === currentFolder) {
-        const focus = changes.find(([old]) => old === session.focus)?.[1] ?? to;
-        await navigateTo(currentFolder, {
-          path: focus,
-          mode: folderView ? "inspect" : "open",
-          scope: kind === "shot" ? "card" : "row",
-        });
+        await navigateTo(currentFolder, target);
       } else {
         await refreshFolder(currentFolder);
       }

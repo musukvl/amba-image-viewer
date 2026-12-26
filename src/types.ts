@@ -65,6 +65,8 @@ export type RenameTarget = {
   path: string;
   name: string;
   kind: "file" | "folder" | "shot";
+  /** Preview open before the folder context menu changed the selection. */
+  viewerPath?: string;
 };
 
 export type FileMetadata = {
