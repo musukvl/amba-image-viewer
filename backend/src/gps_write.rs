@@ -272,9 +272,12 @@ fn replace_file(path: &Path, bytes: &[u8], original: Option<&[u8]>) -> Result<()
             return Err("Cannot update a read-only file or link".into());
         }
         #[cfg(unix)]
-        tmp.as_file()
-            .set_permissions(metadata.permissions())
-            .map_err(|err| format!("Could not preserve file permissions: {err}"))?;
+        // GVfs SMB reports a fixed mode and rejects even a no-op chmod.
+        if tmp.as_file().metadata().map_err(|e| e.to_string())?.permissions() != metadata.permissions() {
+            tmp.as_file()
+                .set_permissions(metadata.permissions())
+                .map_err(|err| format!("Could not preserve file permissions: {err}"))?;
+        }
     }
     // Close the write handle before asking the server to rename the staged file.
     // A failed persist returns ownership of the same temporary path for retry.
@@ -463,11 +466,30 @@ pub fn set_photo_positions(
     let _guard = SAVING.lock().map_err(|_| "Could not lock GPS writer")?;
     let mut errors = Vec::new();
     let mut targets = std::collections::BTreeMap::new();
+    // A share's directory timestamp can lag behind newly added photos and companions.
+    // Revalidate once per folder, even when several selected files belong to one shot.
+    let mut directories = std::collections::HashMap::new();
     for raw in paths {
         let path = folders::decode_ui_path(raw);
-        match photoshot::shot_for_path(&path) {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+            errors.push(format!("{raw}: Select a photo to set its position"));
+            continue;
+        };
+        let directory = directories
+            .entry(parent.to_path_buf())
+            .or_insert_with(|| crate::folder_cache::open_directory(parent, true));
+        let directory = match directory {
+            Ok(directory) => directory,
+            Err(err) => {
+                errors.push(format!("{raw}: {err}"));
+                continue;
+            }
+        };
+        match directory.shot_for_member(&directory.canonical.join(name)) {
             Some(shot) if shot.arw.is_some() && !shot.is_rendering(&path) => {
-                targets.insert(shot.path.clone(), Some(shot));
+                targets
+                    .entry(shot.path.clone())
+                    .or_insert_with(|| Some(shot.clone()));
             }
             _ if is_jpeg_path(&path) => {
                 targets.insert(path, None);
@@ -592,6 +614,37 @@ mod tests {
         assert_eq!(fs::read(&photo).unwrap(), before);
         assert_eq!(fs::read(&raw).unwrap(), b"raw");
         assert_eq!(fs::read_dir(dir).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn replace_preserves_permissions_and_rejects_read_only_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.xmp");
+        fs::write(&path, b"old").unwrap();
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        replace_file(&path, b"updated", Some(b"old")).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().permissions(), permissions);
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions).unwrap();
+        assert!(replace_file(&path, b"rejected", Some(b"updated")).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"updated");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn position_save_finds_new_companions_even_with_unchanged_folder_timestamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("photo.ARW");
+        let camera = dir.path().join("photo.JPG");
+        fs::write(&raw, b"original").unwrap();
+        let folder = fs::File::open(dir.path()).unwrap();
+        let stamp = folder.metadata().unwrap().modified().unwrap();
+        crate::folder_cache::snapshot(dir.path(), true).unwrap();
+        jpeg(&camera);
+        folder.set_modified(stamp).unwrap();
+        set_photo_positions(&[folders::ui_path(&raw)], 10.5, 20.25).unwrap();
+        assert_gps(&camera, 10.5, 20.25);
+        assert_eq!(fs::read(&raw).unwrap(), b"original");
     }
 
     #[test]
