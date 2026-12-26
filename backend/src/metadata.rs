@@ -126,7 +126,7 @@ fn gps_altitude(exif: &exif::Exif) -> Option<f64> {
 
 
 fn read_jpeg_header(path: &Path) -> Result<Vec<u8>, String> {
-    crate::thumbnails::read_jpeg_header_bytes(path).map_err(|_| jpeg_open_error(
+    crate::thumbnails::jpeg_metadata_header(path).map_err(|_| jpeg_open_error(
         std::io::Error::new(std::io::ErrorKind::Other, "JPEG header could not be read"),
         path,
     ))
@@ -143,9 +143,6 @@ fn apply_jpeg_header(result: &mut FileMetadata, path: &Path, fill_missing: bool)
         }
     }
     apply_exif(result, &header, fill_missing);
-    if result.camera_make.is_none() {
-        apply_exif_path(result, path, true);
-    }
     if result.bit_depth.is_none() {
         result.bit_depth = jpeg_sof_bit_depth(&header).or_else(|| decoder_bit_depth(&header));
     }
@@ -291,16 +288,6 @@ fn apply_exif(result: &mut FileMetadata, bytes: &[u8], fill_missing: bool) {
 }
 
 fn apply_exif_path(result: &mut FileMetadata, path: &Path, fill_missing: bool) {
-    if crate::folders::is_jpeg_path(path) {
-        if let Ok(header) = crate::thumbnails::read_jpeg_header_bytes(path) {
-            if let Ok(exif) =
-                Reader::new().read_from_container(&mut BufReader::new(Cursor::new(header.as_slice())))
-            {
-                apply_exif_fields(result, &exif, fill_missing);
-                return;
-            }
-        }
-    }
     // Sony ARW uses a TIFF container. The generic reader otherwise buffers the entire RAW.
     // read_raw validates TIFF offsets. Retry against the full file on a truncated IFD.
     if crate::photoshot::is_arw_path(path) {
@@ -489,7 +476,7 @@ fn shot_metadata(mut result: FileMetadata, shot: &crate::photoshot::Photoshot) -
     }
     if result.width.is_none() || result.height.is_none() {
         if let Ok(viewable) = crate::photoshot::resolve_viewable_path(&shot.path) {
-            if let Ok(header) = crate::thumbnails::read_jpeg_header_bytes(&viewable) {
+            if let Ok(header) = crate::thumbnails::jpeg_metadata_header(&viewable) {
                 if let Some((width, height)) = jpeg_sof_dimensions(&header) {
                     result.width = result.width.or(Some(width));
                     result.height = result.height.or(Some(height));
@@ -567,7 +554,7 @@ pub(crate) fn read_file_gps(path: &Path) -> std::io::Result<Option<Coordinates>>
     }
     if crate::folders::is_jpeg_path(path) {
         let header =
-            crate::thumbnails::read_jpeg_header_bytes(path).map_err(std::io::Error::other)?;
+            crate::thumbnails::jpeg_metadata_header(path).map_err(std::io::Error::other)?;
         let coords = Reader::new()
             .read_from_container(&mut Cursor::new(&header))
             .ok()
@@ -839,6 +826,45 @@ mod tests {
         let app1 = format!("http://ns.adobe.com/xap/1.0/\0{xml}");
         let bytes = jpeg_with_app1(&fs::read(path).unwrap(), app1.as_bytes());
         fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn map_and_summary_find_exif_and_xmp_after_large_app_segments() {
+        let dir = tempfile::tempdir().unwrap();
+        let exif = dir.path().join("exif.jpg");
+        let xmp = dir.path().join("xmp.jpg");
+        write_gps_jpeg(&exif, 12, false);
+        write_plain_jpeg(&xmp);
+        embed_xmp(&xmp, r#"<rdf:Description exif:GPSLatitude="3S" exif:GPSLongitude="2E"/>"#);
+        for (path, longitude) in [(&exif, 65.), (&xmp, 2.)] {
+            let jpeg = fs::read(path).unwrap();
+            let mut large = jpeg[..2].to_vec();
+            for _ in 0..17 {
+                large.extend_from_slice(&[0xff, 0xe2]);
+                large.extend_from_slice(&65002u16.to_be_bytes());
+                large.resize(large.len() + 65000, 0);
+            }
+            large.extend_from_slice(&jpeg[2..]);
+            fs::write(path, large).unwrap();
+            let data = read_metadata(path).unwrap();
+            assert_eq!(data.longitude, Some(longitude));
+            assert_eq!((data.width, data.height), (Some(12), Some(8)));
+            assert!(read_jpeg_header(path).unwrap().len() < 1024);
+        }
+        let points = folder_geo_points(dir.path(), false).unwrap();
+        assert_eq!(points.len(), 2);
+        assert!(points.iter().any(|p| p.longitude == 65.));
+        assert!(points.iter().any(|p| p.longitude == 2. && p.latitude == -3.));
+    }
+
+    #[test]
+    fn incomplete_jpeg_scan_does_not_cache_missing_coordinates() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("test.jpg");
+        fs::write(&image, [0xff, 0xd8, 0xff, 0xe2, 0, 10, 0]).unwrap();
+        let listing = crate::folder_cache::open_directory(dir.path(), false).unwrap();
+        assert!(folder_locations(&listing, true).unwrap().points.is_empty());
+        assert!(folder_locations(&listing, false).unwrap().needs_scan);
     }
 
     #[test]

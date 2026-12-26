@@ -100,76 +100,129 @@ fn encode_jpeg(image: image::DynamicImage) -> Result<Vec<u8>, String> {
 
 const JPEG_HEADER_LIMIT: usize = 1024 * 1024;
 
+enum HeaderMode<'a> {
+    Preview,
+    Metadata,
+    App1(&'a mut Vec<Vec<u8>>),
+}
+
 pub(crate) fn read_jpeg_header_bytes(path: &Path) -> Result<Vec<u8>, String> {
-    jpeg_header(path, None)
+    jpeg_header(path, HeaderMode::Preview)
+}
+
+pub(crate) fn jpeg_metadata_header(path: &Path) -> Result<Vec<u8>, String> {
+    jpeg_header(path, HeaderMode::Metadata)
 }
 
 pub(crate) fn jpeg_app1_segments(path: &Path) -> Result<Vec<Vec<u8>>, String> {
     let mut segments = Vec::new();
-    jpeg_header(path, Some(&mut segments))?;
+    jpeg_header(path, HeaderMode::App1(&mut segments))?;
     Ok(segments)
 }
 
-fn jpeg_header(path: &Path, app1: Option<&mut Vec<Vec<u8>>>) -> Result<Vec<u8>, String> {
+fn jpeg_header(path: &Path, mode: HeaderMode<'_>) -> Result<Vec<u8>, String> {
     crate::photo_io::read_with(path, |file| {
         // Avoid a separate SMB request for each marker and length field.
-        read_jpeg_header(std::io::BufReader::with_capacity(64 * 1024, file), app1)
+        read_jpeg_header(std::io::BufReader::with_capacity(64 * 1024, file), mode)
     }).map_err(|err| io_error_message(err, path))
 }
 
-fn read_jpeg_header(mut file: impl Read, mut app1: Option<&mut Vec<Vec<u8>>>) -> std::io::Result<Vec<u8>> {
+fn read_jpeg_header(mut file: impl Read, mut mode: HeaderMode<'_>) -> std::io::Result<Vec<u8>> {
+    use std::io::{Error, ErrorKind};
     let mut bytes = Vec::new();
     let mut start = [0u8; 2];
-    if file.read_exact(&mut start).is_err() {
+    let preview = matches!(mode, HeaderMode::Preview);
+    let summary = matches!(mode, HeaderMode::Metadata);
+    // Previews tolerate partial headers. A failed metadata scan must remain
+    // retryable, otherwise the map would cache it as a photo without GPS.
+    let read = |result: std::io::Result<()>| match result {
+        Ok(()) => Ok(true),
+        Err(e) if !summary && e.kind() == ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e),
+    };
+    if !read(file.read_exact(&mut start))? || start != [0xFF, 0xD8] {
         return Ok(start.to_vec());
     }
     bytes.extend_from_slice(&start);
-    if start != [0xFF, 0xD8] {
-        return Ok(bytes);
-    }
 
-    // The full inspector needs extended XMP beyond the preview header limit.
-    while app1.is_some() || bytes.len() < JPEG_HEADER_LIMIT {
+    // Keep at most one frame, EXIF packet and standard XMP packet for the
+    // summary. The full inspector also needs all the extended XMP segments.
+    let (mut frame, mut exif, mut xmp, mut wrapped) = (false, false, false, false);
+    let mut payload = Vec::new();
+    while !preview || bytes.len() < JPEG_HEADER_LIMIT {
         let mut marker = [0u8; 2];
-        if file.read_exact(&mut marker).is_err() {
-            break;
-        }
-        bytes.extend_from_slice(&marker);
-        if marker[0] != 0xFF {
+        if !read(file.read_exact(&mut marker))? {
             break;
         }
         let mut code = marker[1];
         while code == 0xff {
             file.read_exact(std::slice::from_mut(&mut code))?;
-            bytes.push(code);
+        }
+        if marker[0] != 0xff || code == 0 {
+            if summary {
+                return Err(Error::new(ErrorKind::InvalidData, "Invalid JPEG marker"));
+            }
+            break;
         }
         if code == 0xDA || code == 0xD9 {
+            bytes.extend_from_slice(&[0xff, code]);
             break;
         }
         if code == 0x01 || (0xD0..=0xD8).contains(&code) {
+            if preview {
+                bytes.extend_from_slice(&[0xff, code]);
+            }
             continue;
         }
         let mut length_bytes = [0u8; 2];
-        if file.read_exact(&mut length_bytes).is_err() {
+        if !read(file.read_exact(&mut length_bytes))? {
             break;
         }
         let length = u16::from_be_bytes(length_bytes) as usize;
-        bytes.extend_from_slice(&length_bytes);
         if length < 2 {
-            break;
-        }
-        let mut payload = vec![0u8; length - 2];
-        if file.read_exact(&mut payload).is_err() {
-            break;
-        }
-        if let Some(segments) = &mut app1 {
-            if code == 0xe1 {
-                segments.push(payload);
+            if summary {
+                return Err(Error::new(ErrorKind::InvalidData, "Invalid JPEG segment length"));
             }
-            bytes.clear();
-        } else {
-            bytes.extend_from_slice(&payload);
+            break;
         }
+        let sof = matches!(code, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf);
+        if !preview && code != 0xe1 && !(summary && sof && !frame) {
+            let size = (length - 2) as u64;
+            if std::io::copy(&mut file.by_ref().take(size), &mut std::io::sink())? != size {
+                if summary {
+                    return Err(Error::new(ErrorKind::UnexpectedEof, "Truncated JPEG segment"));
+                }
+                break;
+            }
+            continue;
+        }
+        payload.resize(length - 2, 0);
+        if !read(file.read_exact(&mut payload))? {
+            break;
+        }
+        if let HeaderMode::App1(segments) = &mut mode {
+            segments.push(std::mem::take(&mut payload));
+            continue;
+        }
+        if summary {
+            let seen = if sof {
+                &mut frame
+            } else if payload.starts_with(b"Exif\0\0") {
+                &mut exif
+            } else if payload.starts_with(b"http://ns.adobe.com/xap/1.0/\0") {
+                &mut xmp
+            } else if memchr::memmem::find(&payload, b"<x:xmpmeta").is_some() {
+                &mut wrapped
+            } else {
+                continue;
+            };
+            if std::mem::replace(seen, true) {
+                continue;
+            }
+        }
+        bytes.extend_from_slice(&[0xff, code]);
+        bytes.extend_from_slice(&length_bytes);
+        bytes.extend_from_slice(&payload);
     }
     Ok(bytes)
 }
