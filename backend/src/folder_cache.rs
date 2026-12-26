@@ -256,15 +256,17 @@ pub fn store_metadata(shot: &Photoshot, stamp: String, metadata: &FileMetadata) 
 }
 
 pub fn invalidate(path: &Path) {
-    crate::geo_cache::changed(path);
     let folder = if path.is_dir() {
-        path.to_path_buf()
+        path
     } else {
-        path.parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| path.to_path_buf())
+        path.parent().unwrap_or(path)
     };
-    let canonical = canonical_folder(&folder).unwrap_or(folder);
+    let canonical = canonical_folder(folder).unwrap_or_else(|_| folder.to_owned());
+    // GPS entries are keyed by the canonical directory, even when a write
+    // used an alias. The file itself may already have been moved or deleted.
+    if folder != path && let Some(name) = path.file_name() {
+        crate::geo_cache::changed(&canonical.join(name));
+    }
     if let Ok(mut guard) = cache().lock() {
         if let Some(token) = listings()
             .lock()
@@ -363,6 +365,20 @@ mod tests {
                 assert_eq!(folders::decode_ui_path(&folders::ui_path(&m.path)), m.path);
             }
         }
+    }
+
+    #[test]
+    fn gps_invalidation_resolves_parent_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let child = dir.path().join("child");
+        fs::create_dir(&child).unwrap();
+        fs::write(dir.path().join("photo.jpg"), b"plain").unwrap();
+        let listing = open_directory(dir.path(), false).unwrap();
+        let photo = listing.canonical.join("photo.jpg");
+        listing.gps.read(&photo);
+        assert_eq!(listing.gps.peek(&photo), Some(None));
+        invalidate(&child.join("..").join("photo.jpg"));
+        assert_eq!(listing.gps.peek(&photo), None);
     }
 
     #[test]
