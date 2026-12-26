@@ -2,7 +2,7 @@ import type {
   ConflictChoice,
   FileMetadata,
   FileOpResult,
-  FolderEntry,
+  FolderEntry, LocationInfo,
   GeoPoint,
   Histogram,
   RenameTarget, ReviewedFile, PositionResult,
@@ -32,6 +32,7 @@ export type StartupState = {
 };
 
 export type OpenFolderResult = {
+  location?: LocationInfo;
   path: string;
   entries: FolderEntry[];
   shots: FolderEntry[];

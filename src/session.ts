@@ -1,3 +1,5 @@
+import { locationKey, pathsEqual } from "./format";
+import { actionsFor, devicePath } from "./storage";
 import type { OpenFolderResult } from "./backend";
 import {
   emptySelection,
@@ -35,7 +37,7 @@ export function indexFolder(folder: OpenFolderResult) {
     const card = cards.get(owner.primary.path);
     if (card && !cards.has(path)) cards.set(path, card);
   }
-  return { files, cards, shots };
+  return { files, cards, shots, location: folder.location };
 }
 
 export type FolderIndex = ReturnType<typeof indexFolder>;
@@ -52,7 +54,7 @@ export function openWithTarget(
   const card = index.cards.get(primary.path);
   const path = treePath ?? card?.displayPath ?? primary.path;
   const file = index.files.get(path);
-  return file && !file.isDir && !path.startsWith("device://") ? file : null;
+  return file && !file.isDir && actionsFor(path,index.location,index).openWith ? file : null;
 }
 
 export type TreeEntry = FolderEntry | {
@@ -121,7 +123,7 @@ export function fileTreeRoots(
 ) {
   const roots = new Map<string, TreeLocation>();
   const add = (root: TreeLocation) => {
-    const key = /^(smb:\/\/|[a-z]:)/i.test(root.path) ? root.path.toLowerCase() : root.path;
+    const key = locationKey(root.path);
     if (!roots.has(key)) roots.set(key, root);
   };
   if (home) add({ name: "Home", path: home, kind: "home" });
@@ -129,7 +131,7 @@ export function fileTreeRoots(
     add({ name: path === "/" ? "File System" : path, path, kind: "drive" });
   }
   for (const item of storage) {
-    const phone = item.path.startsWith("device://") || item.path.includes("/gvfs/mtp:");
+    const phone = devicePath(item.path);
     add({ ...item, kind: phone ? "phone" : "storage" });
   }
   const active = current.match(/^smb:\/\/[^/]+/i)?.[0];
@@ -178,7 +180,8 @@ export function treeRange(
 
 export function previewRevision(card: FolderEntry, index: FolderIndex) {
   const source = previewFile(card, index);
-  return JSON.stringify([source.path, source.modifiedMs, source.size]);
+  const deviceRevision = index.location?.provider === "portable" ? index.location.revision : null;
+  return JSON.stringify([source.path, source.modifiedMs, source.size, deviceRevision]);
 }
 
 export function metadataRevision(item: SelectionItem, index: FolderIndex) {
@@ -187,7 +190,7 @@ export function metadataRevision(item: SelectionItem, index: FolderIndex) {
   return JSON.stringify(
     paths.map((path) => {
       const file = index.files.get(path);
-      return [path, file?.modifiedMs, file?.size];
+      return [path, file?.modifiedMs, file?.size, index.location?.provider === "portable" ? index.location.revision : null];
     }),
   );
 }
@@ -245,7 +248,7 @@ export function sessionReducer(state: Session, action: SessionAction): Session {
   if (action.generation !== state.generation) return state;
   const { folder, showHidden } = action;
   const index = indexFolder(folder);
-  const keep = action.keep && state.folder.path === folder.path;
+  const keep = action.keep && pathsEqual(state.folder.path, folder.path);
   const lookup = (path: string | null) =>
     path && (index.cards.has(path) || index.files.has(path)) ? path : null;
   const remaining = new Map<string, SelectionItem>();

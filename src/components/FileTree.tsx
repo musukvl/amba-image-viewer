@@ -1,6 +1,6 @@
 import { MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { OpenFolderResult } from "../backend";
-import { AMBA_DRAG_TYPE, parentPath as parentPathFromFormat, rebasePath } from "../format";
+import { AMBA_DRAG_TYPE, parentPath, locationKey, pathsEqual, isFolderAncestor as isUnderOrEqual, rebasePath } from "../format";
 import { groupTreeEntries, visibleTreeRows, type TreeEntry } from "../session";
 import type { FolderEntry, RenameTarget, SelectionItem, TreeLocation } from "../types";
 import { FileName } from "./FileName";
@@ -37,85 +37,15 @@ function revealRow(row: HTMLDivElement | null) {
   row?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-function stripTrailingSeparators(path: string): string {
-  if (!path) {
-    return path;
-  }
-  if (path === "/" || /^[A-Za-z]:[\\/]?$/.test(path)) {
-    return path.endsWith("\\") || path.endsWith("/") ? path : path;
-  }
-  const stripped = path.replace(/[\\/]+$/, "");
-  return stripped || path;
-}
-
-function normalizeComparable(path: string): string {
-  const stripped = stripTrailingSeparators(path);
-  if (/^smb:\/\//i.test(stripped)) {
-    return stripped.toLowerCase();
-  }
-  if (/^[A-Za-z]:/.test(stripped)) {
-    return stripped.replace(/\//g, "\\").toLowerCase();
-  }
-  return stripped;
-}
-
-function pathsEqual(left: string, right: string): boolean {
-  return normalizeComparable(left) === normalizeComparable(right);
-}
-
-function parentPath(path: string): string | null {
-  if (path.startsWith("amba-bytes:") || /^(smb|device):\/\//i.test(path.trim())) {
-    const parent = parentPathFromFormat(path);
-    return parent === path ? null : parent;
-  }
-  const trimmed = stripTrailingSeparators(path);
-  if (!trimmed || trimmed === "/") {
-    return null;
-  }
-  if (/^[A-Za-z]:$/.test(trimmed) || /^[A-Za-z]:[\\/]$/.test(path)) {
-    return null;
-  }
-  const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
-  if (index < 0) {
-    return null;
-  }
-  if (index === 0) {
-    return "/";
-  }
-  const parent = trimmed.slice(0, index);
-  if (/^[A-Za-z]:$/.test(parent)) {
-    return `${parent}\\`;
-  }
-  return parent;
-}
-
-function isUnderOrEqual(root: string, path: string): boolean {
-  const normalizedRoot = normalizeComparable(root);
-  const normalizedPath = normalizeComparable(path);
-  if (normalizedRoot === normalizedPath) {
-    return true;
-  }
-  if (normalizedRoot === "/") {
-    return normalizedPath.startsWith("/");
-  }
-  if (/^[a-z]:$/.test(normalizedRoot) || /^[a-z]:\\$/.test(normalizedRoot)) {
-    return normalizedPath.startsWith(normalizedRoot.slice(0, 2));
-  }
-  return (
-    normalizedPath.startsWith(`${normalizedRoot}/`) ||
-    normalizedPath.startsWith(`${normalizedRoot}\\`)
-  );
-}
-
 function ancestorChain(treeRoot: string, current: string): string[] {
   if (!treeRoot || !current || !isUnderOrEqual(treeRoot, current)) {
     return treeRoot ? [treeRoot] : [];
   }
   const chain: string[] = [];
-  let cursor: string | null = current;
+  let cursor = current;
   const seen = new Set<string>();
-  while (cursor && !seen.has(stripTrailingSeparators(cursor))) {
-    seen.add(stripTrailingSeparators(cursor));
+  while (cursor && !seen.has(locationKey(cursor))) {
+    seen.add(locationKey(cursor));
     chain.push(cursor);
     if (pathsEqual(cursor, treeRoot)) {
       break;
@@ -309,7 +239,7 @@ export function FileTree({
             [path]: {
               expanded: expanded || prev[path]?.expanded || false,
               loading: false,
-              children: prev[path]?.children ?? null,
+              children: null,
             },
           }));
         }

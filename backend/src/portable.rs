@@ -128,6 +128,8 @@ fn enumerate(parent: Option<&Item>) -> Result<Vec<folders::FolderEntry>, String>
 }
 
 pub fn locations() -> Result<Vec<Location>, String> {
+    // Device identities can be reused after a disconnect.
+    PREVIEWS.lock().map_err(|_| "Device preview unavailable")?.clear();
     Ok(enumerate(None)?.into_iter().map(|item| Location {
         name: item.name, path: item.path,
     }).collect())
@@ -187,8 +189,6 @@ pub fn invoke(cmd: &str, path: &str, hidden: bool) -> Result<Value, String> {
             Ok(json!({ "path": path, "entries": entries, "shots": shots,
                 "itemCount": entries.len(), "shotCount": shots.len(), "jpegCount": shots.len() }))
         }
-        "parent_folder" => Ok(json!(path.rsplit_once('/').filter(|(p, _)| p.len() > "device://".len())
-            .map_or(path, |(parent, _)| parent))),
         "folder_geo_points" => Ok(json!([])),
         "read_metadata" if !entry.is_jpeg => Ok(json!(entry)),
         "read_metadata" => {

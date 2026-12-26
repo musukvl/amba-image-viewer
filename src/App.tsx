@@ -90,7 +90,7 @@ function App() {
     revision: treeRefreshKey,
   } = session;
   useMapScan(currentFolder, treeRefreshKey, showHidden, setPoints, setOperation, notify);
-  const { treeRoots, rootPaths, setFilesystemRoots, refreshTree } =
+  const { treeRoots, rootPaths, discoveryRevision, setFilesystemRoots, refreshTree } =
     useLocations(ready, currentFolder, homeFolder, refreshFolder, notify);
   const { paneSizes, setPaneSizes, onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp } =
     usePaneLayout(ready, currentFolder, notify);
@@ -127,7 +127,7 @@ function App() {
     [index, shots],
   );
   const [visibleShots, setVisibleShots] = useState<FolderEntry[]>([]);
-  const portable = currentFolder.startsWith("device://");
+  const readOnly = !session.folder.location?.capabilities.create;
   const thumbnails = useThumbnails(
     visibleShots, previewKeys, folderView, setOperation,
   );
@@ -250,7 +250,7 @@ function App() {
   }
 
   function editPosition() {
-    if (portable) return notify("Portable devices are read-only");
+    if (!canSetPosition) return;
     const paths = selected.filter((item) => item.isJpeg).map((item) => item.path);
     if (!paths.length) return;
     const point =
@@ -262,9 +262,9 @@ function App() {
     );
   }
 
-  const { copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
+  const { canSetPosition, canTransfer, canDelete, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
     renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete } = useFileActions(
-    { session, navigateTo, refreshFolder }, rootPaths, portable, notify, setSelection,
+    { session, navigateTo, refreshFolder }, rootPaths, notify, setSelection,
   );
   const menuRename = menu ? menu.rename ?? defaultRename() : null;
   const menuFile = menu && openWithTarget(primary, menu.rename?.path, index);
@@ -404,7 +404,7 @@ function App() {
   function drop(source: string, destination: string, copy: boolean) {
     const path = index.cards.get(source)?.path ?? source;
     const sources = actionableSelectionItems<{ path: string }>(
-      selectedPaths.has(path) ? selected : [{ path }],
+      selectedPaths.has(path) ? selected.map(item => ({ path: item.rowPath ?? item.path })) : [{ path: source }],
       currentFolder,
     ).map((item) => item.path);
     if (sources.length) void startTransfer(sources, destination, copy ? "copy" : "cut");
@@ -439,7 +439,7 @@ function App() {
             onRefresh={refreshTree}
             roots={treeRoots}
             currentFolder={currentFolder}
-            refreshKey={treeRefreshKey}
+            refreshKey={treeRefreshKey + discoveryRevision}
             showHidden={showHidden}
             selectedPaths={treePaths}
             loadChildren={loadChildren}
@@ -486,7 +486,7 @@ function App() {
             {!folderView && primary && (
               <FileName className="viewer-filename" name={preview?.name ?? primary.name} />
             )}
-            {portable && <span>Read-only</span>}
+            {readOnly && <span>Read-only</span>}
           </div>
           <div className="pane-body center-body">
             {folderView ? (
@@ -589,7 +589,7 @@ function App() {
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          readOnly={portable}
+          readOnly={readOnly}
           openWithName={menuFile?.name}
           onOpenWith={() => {
             setMenu(null);
@@ -597,7 +597,8 @@ function App() {
           }}
           canRename={canRename(menuRename)}
           renameKind={menuRename?.kind}
-          protectedSelection={selected.some((item) => rootPaths.has(item.path) || item.path.startsWith("device://"))}
+          canTransfer={canTransfer}
+          canDelete={canDelete}
           onCopy={() => {
             copySelection("copy");
             setMenu(null);
@@ -622,7 +623,7 @@ function App() {
             void runDelete();
             setMenu(null);
           }}
-          canSetPosition={!portable && selected.some((item) => item.isJpeg)}
+          canSetPosition={canSetPosition}
           onSetPosition={() => {
             setMenu(null);
             editPosition();

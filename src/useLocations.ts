@@ -1,4 +1,5 @@
-import { useState, useCallback, useEffect } from "react";
+import { locationKey } from "./format";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { desktopAvailable, listNetwork, listStorage, listRoots, errorMessage } from "./backend";
 import { fileTreeRoots } from "./session";
 import type { StorageLocation } from "./types";
@@ -10,9 +11,16 @@ export function useLocations(ready: boolean, currentFolder: string, homeFolder: 
   const [networkRoots, setNetworkRoots] = useState<string[]>([]);
   const [networkLoading, setNetworkLoading] = useState(false);
   const treeRoots = fileTreeRoots(filesystemRoots, networkRoots, currentFolder, homeFolder, storage);
-  const rootPaths = new Set(treeRoots.map((root) => root.path));
+  const rootPaths = new Set(treeRoots.map((root) => locationKey(root.path)));
+  const [discoveryRevision, refresh] = useState(0);
+  const storageGeneration = useRef(0);
   const refreshStorage = useCallback(() => {
-    void listStorage().then(setStorage).catch((err) => notify(errorMessage(err), true));
+    const id = ++storageGeneration.current;
+    void listStorage().then(next => {
+      if (id === storageGeneration.current) setStorage(next);
+    }).catch(err => {
+      if (id === storageGeneration.current) notify(errorMessage(err), true);
+    });
   }, [notify]);
 
   const refreshNetwork = useCallback(async () => {
@@ -37,7 +45,8 @@ export function useLocations(ready: boolean, currentFolder: string, homeFolder: 
   }, [ready, refreshNetwork, refreshStorage]);
 
   function refreshTree() {
-    // A folder refresh also reloads the expanded branches through treeRefreshKey.
+    // Refresh expanded branches even when the active device disconnected.
+    refresh(n => n + 1);
     if (currentFolder) void refreshFolder(currentFolder);
     refreshStorage();
     void listRoots().then(setFilesystemRoots).catch((err) => notify(errorMessage(err), true));
@@ -45,5 +54,5 @@ export function useLocations(ready: boolean, currentFolder: string, homeFolder: 
   }
 
 
-  return { treeRoots, rootPaths, setFilesystemRoots, refreshTree };
+  return { treeRoots, rootPaths, discoveryRevision, setFilesystemRoots, refreshTree };
 }

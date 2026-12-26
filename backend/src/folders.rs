@@ -6,7 +6,7 @@ use std::{
 
 use serde::Serialize;
 
-use crate::state::home_dir;
+
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -94,7 +94,7 @@ pub fn decode_ui_path(raw: &str) -> PathBuf {
         return PathBuf::from(raw.trim());
     }
     if let Some(hex) = raw.strip_prefix(NON_UTF8_PREFIX) {
-        if hex.len() % 2 == 0 {
+        if hex.is_ascii() && hex.len() % 2 == 0 {
             let mut bytes = Vec::with_capacity(hex.len() / 2);
             let mut valid = true;
             for index in (0..hex.len()).step_by(2) {
@@ -220,7 +220,7 @@ fn looks_like_windows_path(text: &str) -> bool {
         || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
 }
 
-fn is_windows_drive_root_text(text: &str) -> bool {
+pub fn is_windows_drive_root_text(text: &str) -> bool {
     let bytes = text.as_bytes();
     (bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
         || (bytes.len() == 3
@@ -267,14 +267,23 @@ pub fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
     if !metadata.is_dir() {
         return Err("Path is not a directory".to_string());
     }
-    fs::canonicalize(path)
-        .map(simplify_path)
-        .or_else(|_| Ok(path.to_path_buf()))
+    Ok(canonical_location(path))
+}
+
+fn canonical_location(path:&Path) -> PathBuf {
+    let resolved = simplify_path(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
+    #[cfg(windows)]
+    if path.to_str().is_some_and(|p| p.as_bytes().get(1) == Some(&b':')) &&
+        resolved.to_str().is_some_and(crate::network::is_unc_path) {
+        // Keep navigation and selection in the mapped drive's namespace.
+        return std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    }
+    resolved
 }
 
 pub fn parent_directory(path: &Path) -> Result<PathBuf, String> {
     fs::metadata(path).map_err(|err| io_error_message(err, path))?;
-    let canonical = simplify_path(fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+    let canonical = canonical_location(path);
     if is_windows_drive_root(&canonical) {
         return Ok(canonical);
     }
@@ -342,40 +351,6 @@ pub fn list_directory(path: &Path, show_hidden: bool) -> Result<Vec<FolderEntry>
     }
     sort_entries(&mut entries);
     Ok(entries)
-}
-
-pub fn list_ui_folder(raw_path: &str, show_hidden: bool) -> Result<Vec<FolderEntry>, String> {
-    if raw_path.trim().is_empty() {
-        return Err("Path not found".to_string());
-    }
-    if let Some(entries) = crate::network::list_network_folder(raw_path, show_hidden)? {
-        return Ok(entries);
-    }
-    let home = home_dir()?;
-    let decoded = decode_ui_path(raw_path);
-    let expanded = if let Some(text) = decoded.to_str() {
-        expand_user_path(text, &home)
-    } else {
-        decoded
-    };
-    list_directory(&expanded, show_hidden)
-}
-
-pub fn open_folder_path(raw_path: &str, show_hidden: bool) -> Result<OpenFolderResult, String> {
-    if raw_path.trim().is_empty() {
-        return Err("Path not found".to_string());
-    }
-    if let Some(result) = crate::network::open_network_folder(raw_path, show_hidden)? {
-        return Ok(result);
-    }
-    let home = home_dir()?;
-    let decoded = decode_ui_path(raw_path);
-    let expanded = if decoded.to_str().is_some() {
-        expand_user_path(decoded.to_str().unwrap_or(raw_path), &home)
-    } else {
-        decoded
-    };
-    folder_result(&expanded, show_hidden)
 }
 
 pub fn folder_result(local: &Path, show_hidden: bool) -> Result<OpenFolderResult, String> {

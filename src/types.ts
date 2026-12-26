@@ -1,9 +1,28 @@
+export type Capabilities = {
+  rename: boolean;
+  remove: boolean;
+  transfer: boolean;
+  create: boolean;
+  position: boolean;
+  openWith: boolean;
+};
+export type LocationInfo = {
+  identity: string;
+  displayPath: string;
+  parent: string;
+  provider: "native" | "mounted" | "smb" | "portable";
+  revision: string;
+  capabilities: Capabilities;
+  children: Capabilities;
+};
+
 export type StorageLocation = { name: string; path: string };
 export type TreeLocation = StorageLocation & {
   kind: "home" | "drive" | "storage" | "phone" | "server";
 };
 
 export type FolderEntry = {
+  capabilities?: Capabilities;
   name: string;
   path: string;
   isDir: boolean;
@@ -27,7 +46,7 @@ export type Histogram = {
 };
 
 // These references are built once when accepting a Rust folder snapshot.
-export type PhysicalEntry = Pick<FolderEntry, "path" | "name" | "isDir" | "isJpeg" | "isArw" | "size" | "modifiedMs" | "createdMs" | "isHidden">;
+export type PhysicalEntry = Pick<FolderEntry, "capabilities" | "path" | "name" | "isDir" | "isJpeg" | "isArw" | "size" | "modifiedMs" | "createdMs" | "isHidden">;
 export type Photoshot = { primary: PhysicalEntry; members: PhysicalEntry[] };
 export type PreviewCard = FolderEntry & {
   source: PhysicalEntry;

@@ -1,9 +1,10 @@
+import { actionsFor } from "./storage";
 import { useState, useRef, useEffect } from "react";
 import { type DeleteTarget, copyPaths, createFolder, errorMessage, listDir, movePaths,
   readClipboardFiles, renamePath, previewDelete, deletePaths, watchFolder, writeClipboardFiles } from "./backend";
 import { commandTarget, renameSelection, toSelection, centerMode } from "./session";
 import { actionableSelection as actionableSelectionItems, deleteSelectionPaths, selectionFromItems, selectedItems, type SelectionState } from "./selection";
-import type { ConflictChoice, RenameTarget, SelectionItem } from "./types";
+import type { ConflictChoice, RenameTarget } from "./types";
 import { isFolderAncestor, parentPath, rebasePath } from "./format";
 import { detectConflicts, fileName, nextUntitledName, transferSummary } from "./transfer";
 import { transfer, type Decision } from "./transferController";
@@ -16,7 +17,7 @@ type ClipboardState = {
 
 export function useFileActions(
   { session, navigateTo, refreshFolder }: Pick<ReturnType<typeof useFolderSession>, "session" | "navigateTo" | "refreshFolder">,
-  rootPaths: Set<string>, portable: boolean, notify: (message:string,error?:boolean)=>void,
+  rootPaths: Set<string>, notify: (message:string,error?:boolean)=>void,
   setSelection: (selection: SelectionState)=>void,
 ) {
   const { index, folder: { path: currentFolder, entries }, selection } = session;
@@ -36,10 +37,10 @@ export function useFileActions(
   const [applyToRest, setApplyToRest] = useState(false);
 
   async function startTransfer(sources: string[], destDir: string, mode: "copy" | "cut") {
-    if (destDir.startsWith("device://") || sources.some(p => p.startsWith("device://"))) {
-      return notify("Portable devices are read-only");
+    if (!actions(destDir).create || sources.some(p => !actions(p).transfer)) {
+      return notify("Transfer unavailable for this location", true);
     }
-    if (sources.some(p => rootPaths.has(p)) || !sources.length || transferRef.current) return;
+    if (!sources.length || transferRef.current) return;
     transferRef.current = true;
     try {
       const { outcomes, cancelled } = await transfer({sources, destDir, mode}, {
@@ -77,13 +78,22 @@ export function useFileActions(
     onCancel: () => { conflict.resolve(null); setConflict(null); },
   };
 
+  const actions = (path: string) => actionsFor(path, session.folder.location, index, rootPaths);
+  const items = actionableSelectionItems(selected.map(item => commandTarget(item, index)), currentFolder);
+  const complete = items.length > 0 && items.length === selected.length;
+  const canTransfer = complete && items.every(item => actions(item.path).transfer);
+  const canDelete = complete && items.every(item => actions(item.path).remove);
+  const photos = selected.filter(item => item.isJpeg);
+  const canSetPosition = photos.length > 0 && photos.every(item => actions(item.path).position);
+
   function copySelection(mode: "copy" | "cut") {
-    const paths = actionableSelection().map((item) => item.path);
+    if (!canTransfer) return;
+    const paths = items.map((item) => item.path);
     if (!paths.length) return;
     const selection = { mode, paths };
     clipboard.current = selection;
-    const items = paths.length === 1 ? "1 item" : `${paths.length} items`;
-    notify(`${items} ready to ${mode === "copy" ? "copy" : "move"}`);
+    const count = paths.length === 1 ? "1 item" : `${paths.length} items`;
+    notify(`${count} ready to ${mode === "copy" ? "copy" : "move"}`);
     if (mode === "cut") return;
 
     // Serialize writes so a quick second copy or paste cannot race the first one.
@@ -93,13 +103,13 @@ export function useFileActions(
         await writeClipboardFiles(paths);
         if (clipboard.current === selection) clipboard.current = null;
       } catch {
-        if (clipboard.current === selection) notify(`${items} ready to copy within Amba only`);
+        if (clipboard.current === selection) notify(`${count} ready to copy within Amba only`);
       }
     });
   }
 
   async function pasteInto(destDir: string) {
-    if (!destDir || transferRef.current) return;
+    if (!actions(destDir).create || transferRef.current) return;
     try {
       await clipboardWrite.current;
       const local = clipboard.current;
@@ -114,12 +124,6 @@ export function useFileActions(
     }
   }
 
-  function actionableSelection(items: SelectionItem[] = selected): SelectionItem[] {
-    return actionableSelectionItems(items.map(item => commandTarget(item, index)), currentFolder).filter(
-      (item) => !rootPaths.has(item.path) && !item.path.startsWith("device://"),
-    );
-  }
-
   const deleteRequest = useRef(0);
   const selectionKey = JSON.stringify(selected.map((item) => item.rowPath ?? item.path));
   useEffect(() => {
@@ -129,7 +133,8 @@ export function useFileActions(
 
   async function runDelete() {
     const id = ++deleteRequest.current;
-    const paths = deleteSelectionPaths(actionableSelection(), currentFolder);
+    if (!canDelete) return;
+    const paths = deleteSelectionPaths(items, currentFolder);
     if (!paths.length) return;
     try {
       const confirmed = await previewDelete(paths);
@@ -166,8 +171,7 @@ export function useFileActions(
   }
 
   function canRename(target: RenameTarget | null) {
-    return !!target && !rootPaths.has(target.path) && !target.path.startsWith("device://")
-      && !/^smb:\/\/[^/]+(?:\/[^/]+)?\/?$/i.test(target.path);
+    return !!target && actions(target.path).rename;
   }
 
   function beginRename(target = defaultRename()) {
@@ -209,7 +213,7 @@ export function useFileActions(
   }
 
   async function beginNewFolder() {
-    if (portable) return notify("Portable devices are read-only");
+    if (!actions(currentFolder).create) return;
     try {
       const listing = await listDir(currentFolder, true);
       const name = nextUntitledName(listing.map((entry) => entry.name));
@@ -228,6 +232,6 @@ export function useFileActions(
   }
 
 
-  return { copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
+  return { canSetPosition, canDelete, canTransfer, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
     renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete };
 }

@@ -25,3 +25,15 @@ The XWayland driver logged one-second refresh intervals during the slow SMB run.
 The release backend alternated local and SMB opens 40 times, resolving the first viewer image and loading its thumbnail each time. Linux /proc reported 10 threads (reader plus nine workers) and resident sizes of 8,608, 8,780, 8,856 and 8,872 KiB at ten-open intervals. Watch services can add platform threads. The grid keeps four requests in flight, discards unstarted rows outside overscan and retains at most 512 thumbnail results.
 
 Two more SMB runs with only GPU vsync disabled measured 1,001 ms and 1,087 ms to the viewer frame. The latter used the updated XWayland startup code with no extra performance switches, showing its first thumbnail at 558 ms and all 30 at 1,331 ms. Chromium's frame limiter stays enabled.
+
+## Adapter checks
+
+CI runs `npm run backend:test` and `npm test` on Ubuntu, macOS and Windows. Run `cargo test --manifest-path backend/Cargo.toml storage::tests` for the Rust adapter contracts in isolation. Cross-compiling the tests only verifies compilation.
+
+For manual checks, use a disposable SMB test directory and a portable device with sample photos. Keep originals elsewhere.
+
+1. Mount the share and connect the unlocked device. Refresh Files in Folders and Shots. Check that Home appears first, followed by drives and devices, then network hosts. Expand both trees and switch views. The same branches should remain available.
+2. On Windows, visit a local drive, a mapped drive and a UNC share. Check the drive letter remains a drive letter. Navigate up through a share to its server. Check that rename, move and delete are unavailable on root entries. On Unix, repeat with a mounted volume and with two case-distinct subfolders on a case-sensitive share.
+3. In the SMB test directory, use sample RAW, processed JPEG, camera JPEG and XMP files. Open both JPEGs, rename the parent, refresh and check focus. Compare the Delete and Set position file lists before cancelling. Hold an exclusive lock on the camera JPEG from another process, save GPS, release the lock and retry. Check the first JPEG and XMP are not rewritten on retry. Inspect the map with watching disabled.
+4. While a photo remains displayed, open it exclusively in a second process after the read completes. Replace the disposable photo, refresh and check the new preview. Try a conflicting transfer with Trash unavailable. Verify both originals remain available and inspect any reported recovery paths.
+5. On the device, open a JPEG and confirm that write controls, keyboard shortcuts and drag-and-drop cannot change device files. Disconnect while loading, refresh, reconnect and refresh again. Check that a stale device listing does not override the new one. Repeat for the share, including refreshing from Home while the share is disconnected.

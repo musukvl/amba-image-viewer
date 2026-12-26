@@ -1,14 +1,14 @@
 mod clipboard;
 mod folder_cache;
 mod folders;
-mod gps_write;
 mod gps_codec;
-mod metadata_codec;
-mod operation_plan;
+mod gps_write;
 mod histogram;
 mod metadata;
+mod metadata_codec;
 mod network;
 mod open_with;
+mod operation_plan;
 mod ops;
 mod outcome;
 mod photo_io;
@@ -17,8 +17,8 @@ mod photoshot;
 mod portable;
 #[cfg(windows)]
 mod shell;
-mod storage;
 mod state;
+mod storage;
 mod thumbnails;
 mod watch;
 mod workers;
@@ -32,7 +32,6 @@ use std::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use folders::{FolderEntry, OpenFolderResult};
 use metadata::{FileMetadata, GeoPoint};
 use operation_plan::ConflictChoice;
 use thumbnails::ThumbnailResult;
@@ -83,7 +82,7 @@ fn arg_string(args: &Value, key: &str) -> Result<String, String> {
 }
 
 fn arg_path(args: &Value, key: &str) -> Result<PathBuf, String> {
-    Ok(folders::decode_ui_path(&arg_string(args, key)?))
+    storage::Address::parse(&arg_string(args, key)?).native()
 }
 
 fn arg_bool(args: &Value, key: &str) -> bool {
@@ -147,16 +146,19 @@ fn parse_conflict(args: &Value) -> Result<ConflictChoice, String> {
 }
 
 fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, String> {
-    #[cfg(windows)]
-    if let Some(path) = args.get("path").and_then(Value::as_str).filter(|p| p.starts_with("device://")) {
-        return portable::invoke(cmd, path, arg_bool(args, "showHidden"));
-    }
-    if ["parent", "destDir", "paths", "sources", "confirmed"].iter().any(|key| {
-        let value = &args[*key];
-        let device = |v: &Value| v.as_str().is_some_and(|p| p.starts_with("device://"));
-        device(value) || value.as_array().is_some_and(|paths| paths.iter().any(device))
-    }) {
-        return Err("Portable devices are read-only".into());
+    storage::authorize(cmd, args)?;
+    if let Some(raw) = args.get("path").and_then(Value::as_str) {
+        let address = storage::Address::parse(raw);
+        if address.is_server() {
+            match cmd {
+                "folder_geo_points" => return Ok(json!([])),
+                "read_metadata" => return Ok(Value::Null),
+                _ => {}
+            }
+        }
+        if address.shell() && !matches!(cmd, "open_folder" | "list_dir" | "parent_folder") {
+            return address.device_command(cmd, arg_bool(args, "showHidden"));
+        }
     }
     match cmd {
         "app_info" => Ok(serde_json::to_value(AppInfo {
@@ -171,21 +173,10 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             let launch = args.get("launchPath").and_then(Value::as_str);
             state::startup_folder(last, launch)
         }
-        "open_folder" => {
-            let result: OpenFolderResult =
-                folders::open_folder_path(&arg_string(args, "path")?, arg_bool(args, "showHidden"))?;
-            Ok(serde_json::to_value(result).unwrap())
-        }
-        "list_dir" => {
-            let entries: Vec<FolderEntry> =
-                folders::list_ui_folder(&arg_string(args, "path")?, arg_bool(args, "showHidden"))?;
-            Ok(serde_json::to_value(entries).unwrap())
-        }
-        "list_roots" => Ok(serde_json::to_value(folders::list_filesystem_roots()).unwrap()),
-        "list_storage" => Ok(json!(storage::locations()?)),
-        "list_network" => {
-            let roots = network::list_network_locations(arg_bool(args, "mappedOnly"))?;
-            Ok(serde_json::to_value(roots).unwrap())
+        "open_folder" | "list_dir" => storage::Address::parse(&arg_string(args, "path")?)
+            .enumerate(arg_bool(args, "showHidden"), cmd == "list_dir"),
+        "list_roots" | "list_storage" | "list_network" => {
+            storage::discover(cmd, arg_bool(args, "mappedOnly"))
         }
         "local_path" => {
             let path = arg_path(args, "path")?;
@@ -197,14 +188,9 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             open_with::show(&path, owner)?;
             Ok(Value::Null)
         }
-        "parent_folder" => {
-            let raw = arg_string(args, "path")?;
-            if let Some(parent) = network::parent_network_url(&raw) {
-                return Ok(Value::String(parent));
-            }
-            let parent = folders::parent_directory(folders::decode_ui_path(&raw).as_path())?;
-            Ok(Value::String(folders::ui_path(&parent)))
-        }
+        "parent_folder" => Ok(json!(
+            storage::Address::parse(&arg_string(args, "path")?).parent()?
+        )),
         "read_metadata" => {
             let metadata: FileMetadata =
                 metadata::read_metadata(arg_path(args, "path")?.as_path())?;
@@ -218,9 +204,7 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             Ok(serde_json::to_value(points).unwrap())
         }
         "try_embedded_thumbnail" => {
-            let thumb = thumbnails::try_embedded_thumbnail(
-                arg_path(args, "path")?.as_path(),
-            )?;
+            let thumb = thumbnails::try_embedded_thumbnail(arg_path(args, "path")?.as_path())?;
             Ok(serde_json::to_value(thumb).unwrap())
         }
         "load_thumbnail" => {
@@ -229,15 +213,16 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             Ok(serde_json::to_value(thumb).unwrap())
         }
         "read_image_path" => {
-            let image_path =
-                thumbnails::read_image_path(arg_path(args, "path")?.as_path())?;
+            let image_path = thumbnails::read_image_path(arg_path(args, "path")?.as_path())?;
             Ok(Value::String(image_path))
         }
         "image_histogram" => {
             let histogram = histogram::image_histogram(arg_path(args, "path")?.as_path())?;
             Ok(serde_json::to_value(histogram).unwrap())
         }
-        "preview_positions" => Ok(json!(gps_write::preview_positions(&arg_strings(args, "paths")?)?)),
+        "preview_positions" => Ok(json!(gps_write::preview_positions(&arg_strings(
+            args, "paths"
+        )?)?)),
         "set_photo_positions" => {
             let latitude = args
                 .get("latitude")
@@ -249,8 +234,17 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
                 .ok_or_else(|| "Missing argument: longitude".to_string())?;
             let reviewed: Vec<outcome::Review> = serde_json::from_value(args["reviewed"].clone())
                 .map_err(|_| "Missing position review")?;
-            let retry = args.get("retry").map(|_| arg_strings(args,"retry")).transpose()?;
-            Ok(json!(gps_write::save_positions(&arg_strings(args,"paths")?, latitude, longitude, &reviewed, retry.as_deref())?))
+            let retry = args
+                .get("retry")
+                .map(|_| arg_strings(args, "retry"))
+                .transpose()?;
+            Ok(json!(gps_write::save_positions(
+                &arg_strings(args, "paths")?,
+                latitude,
+                longitude,
+                &reviewed,
+                retry.as_deref()
+            )?))
         }
         "rename_path" => {
             let result = ops::rename_target(
@@ -297,8 +291,9 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
         }
         "preview_delete" => Ok(json!(ops::preview_delete(&arg_strings(args, "paths")?)?)),
         "delete_paths" => {
-            let confirmed: Vec<ops::DeleteTarget> = serde_json::from_value(args["confirmed"].clone())
-                .map_err(|_| "Missing or invalid deletion confirmation".to_string())?;
+            let confirmed: Vec<ops::DeleteTarget> =
+                serde_json::from_value(args["confirmed"].clone())
+                    .map_err(|_| "Missing or invalid deletion confirmation".to_string())?;
             let result = ops::delete_paths(&arg_strings(args, "paths")?, &confirmed)?;
             Ok(serde_json::to_value(result).unwrap())
         }
@@ -318,11 +313,15 @@ pub fn run_backend() -> Result<(), String> {
     let workers = workers::Workers::new();
     for line in io::stdin().lock().lines() {
         let line = line.map_err(|err| format!("Could not read backend request: {err}"))?;
-        if line.trim().is_empty() { continue; }
+        if line.trim().is_empty() {
+            continue;
+        }
         let parsed: Value = match serde_json::from_str(&line) {
             Ok(value) => value,
             Err(err) => {
-                backend.write_json(&json!({"ok":false,"error":format!("Invalid backend request: {err}")}))?;
+                backend.write_json(
+                    &json!({"ok":false,"error":format!("Invalid backend request: {err}")}),
+                )?;
                 continue;
             }
         };
@@ -330,8 +329,8 @@ pub fn run_backend() -> Result<(), String> {
         let id = parsed["id"].clone();
         let command = parsed["cmd"].as_str().unwrap_or("").to_owned();
         let args = parsed["args"].clone();
-        let navigation = command == "open_folder" && arg_bool(&args,"navigation");
-        workers.submit(&command.clone(),navigation,move |accepted| {
+        let navigation = command == "open_folder" && arg_bool(&args, "navigation");
+        workers.submit(&command.clone(), navigation, move |accepted| {
             if let Err(error) = accepted {
                 let _ = backend.write_json(&json!({"id":id,"ok":false,"error":error}));
                 return;
@@ -340,7 +339,7 @@ pub fn run_backend() -> Result<(), String> {
             let result = if cmd == "watch_folder" {
                 match arg_string(&args, "path") {
                     Ok(path) => {
-                        if path.is_empty() || path.starts_with("device://") || network::is_smb_server_url(&path) {
+                        if !storage::Address::parse(&path).watchable() {
                             watch::stop_watch(&backend.watch).map(|_| Value::Null)
                         } else {
                             let local = folders::decode_ui_path(&path);

@@ -29,13 +29,17 @@ pub fn locations() -> Result<Vec<Location>, String> {
         }
     }
     for root in volumes {
-        let Ok(entries) = fs::read_dir(root) else { continue };
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') || name.starts_with("smb-share:") || !entry.path().is_dir() {
                 continue;
             }
-            let Ok(path) = entry.path().canonicalize() else { continue };
+            let Ok(path) = entry.path().canonicalize() else {
+                continue;
+            };
             if path.parent().is_none() || crate::network::is_network_local_path(&path) {
                 continue;
             }
@@ -51,4 +55,372 @@ pub fn locations() -> Result<Vec<Location>, String> {
     }
     locations.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(locations)
+}
+
+use crate::{folders, network, state};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Copy, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum Provider {
+    Native,
+    Mounted,
+    Smb,
+    Portable,
+}
+
+#[derive(Debug, Copy, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Capabilities {
+    rename: bool,
+    remove: bool,
+    transfer: bool,
+    create: bool,
+    position: bool,
+    open_with: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Descriptor {
+    provider: Provider,
+    identity: String,
+    display_path: String,
+    parent: String,
+    revision: String,
+    capabilities: Capabilities,
+    children: Capabilities,
+}
+
+// A device URI uses the Shell catalog. GVfs devices use native enumeration
+// but share the same read-only action contract.
+pub struct Address {
+    path: String,
+    provider: Provider,
+    root: bool,
+    server: bool,
+}
+
+fn volume_root(path: &Path) -> bool {
+    if path.parent().is_none() {
+        return path.is_absolute();
+    }
+    let parent = path.parent().unwrap();
+    if parent == Path::new("/Volumes") {
+        return true;
+    }
+    if let Some(user) = std::env::var_os("USER") {
+        if ["/media", "/run/media"]
+            .iter()
+            .any(|base| parent == Path::new(base).join(&user))
+        {
+            return true;
+        }
+    }
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+        if parent == Path::new(&runtime).join("gvfs") {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn discover(command: &str, mounted_only: bool) -> Result<Value, String> {
+    match command {
+        "list_roots" => Ok(json!(folders::list_filesystem_roots())),
+        "list_storage" => Ok(json!(locations()?)),
+        "list_network" => Ok(json!(network::list_network_locations(mounted_only)?)),
+        _ => Err("Unknown discovery command".into()),
+    }
+}
+
+impl Address {
+    pub fn is_server(&self) -> bool {
+        self.server
+    }
+    pub fn watchable(&self) -> bool {
+        !self.server && self.provider != Provider::Portable && !self.path.is_empty()
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        if let Some(url) = network::parse_network_url(raw) {
+            return Self {
+                path: network::smb_url(&url.host, url.share.as_deref(), &url.rest),
+                provider: Provider::Smb,
+                server: url.share.is_none(),
+                root: url.rest.is_empty(),
+            };
+        }
+        let decoded = if raw.starts_with("amba-bytes:") {
+            folders::decode_ui_path(raw)
+        } else {
+            PathBuf::from(raw)
+        };
+        let local = decoded.to_string_lossy();
+        let device = raw.starts_with("device://")
+            || local.contains("/gvfs/mtp:")
+            || local.contains("/gvfs/gphoto2:");
+        let path = decoded.as_path();
+        let mounted = path
+            .ancestors()
+            .any(|p| p.parent().is_some() && volume_root(p));
+        let root = raw == "/"
+            || folders::is_windows_drive_root_text(raw)
+            || volume_root(path)
+            || state::home_dir().is_ok_and(|home| home == path);
+        Self {
+            path: raw.to_owned(),
+            provider: if device {
+                Provider::Portable
+            } else if mounted {
+                Provider::Mounted
+            } else {
+                Provider::Native
+            },
+            root,
+            server: false,
+        }
+    }
+
+    pub fn shell(&self) -> bool {
+        self.path.starts_with("device://")
+    }
+    fn actions(&self) -> Capabilities {
+        self.capabilities(self.root, self.server)
+    }
+    fn capabilities(&self, root: bool, server: bool) -> Capabilities {
+        let accessible = self.provider != Provider::Portable && !server;
+        let item = accessible && !root;
+        Capabilities {
+            rename: item,
+            remove: item,
+            transfer: item,
+            create: accessible,
+            position: item,
+            open_with: item,
+        }
+    }
+    pub fn native(&self) -> Result<PathBuf, String> {
+        if self.shell() {
+            return Err("Portable devices are read-only".into());
+        }
+        if self.provider == Provider::Smb {
+            return network::resolve_local_path(&self.path);
+        }
+        if self.path.trim().is_empty() {
+            return Err("Path not found".into());
+        }
+        if self.path == "~" || self.path.starts_with("~/") {
+            return Ok(folders::expand_user_path(&self.path, &state::home_dir()?));
+        }
+        Ok(folders::decode_ui_path(&self.path))
+    }
+    pub fn parent(&self) -> Result<String, String> {
+        if self.shell() {
+            return Ok(self
+                .path
+                .rsplit_once('/')
+                .filter(|(parent, _)| parent.len() > "device://".len())
+                .map_or_else(|| self.path.clone(), |(parent, _)| parent.into()));
+        }
+        if let Some(parent) = network::parent_network_url(&self.path) {
+            return Ok(parent);
+        }
+        Ok(folders::ui_path(&folders::parent_directory(
+            &self.native()?,
+        )?))
+    }
+    fn describe(&self) -> Result<Descriptor, String> {
+        let identity = if let Some(url) = network::parse_network_url(&self.path) {
+            network::smb_url(
+                &url.host.to_ascii_lowercase(),
+                url.share.as_deref(),
+                &url.rest,
+            )
+        } else {
+            self.path.clone()
+        };
+        let revision = if self.provider == Provider::Portable || self.server {
+            // Shell and MTP streams may expose neither timestamps nor stable file IDs.
+            static ENUMERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            ENUMERATION
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .to_string()
+        } else {
+            crate::outcome::revision(&self.native()?)
+        };
+        Ok(Descriptor {
+            provider: self.provider,
+            identity,
+            display_path: self.path.clone(),
+            parent: self.parent()?,
+            revision,
+            capabilities: self.actions(),
+            children: self.capabilities(self.server, false),
+        })
+    }
+
+    pub fn enumerate(&self, hidden: bool, listing_only: bool) -> Result<Value, String> {
+        let folder = if self.shell() {
+            return self.device_command(
+                if listing_only {
+                    "list_dir"
+                } else {
+                    "open_folder"
+                },
+                hidden,
+            );
+        } else if self.server {
+            network::list_smb_server(&self.path)?
+        } else {
+            folders::folder_result(&self.native()?, hidden)?
+        };
+        if listing_only {
+            return Ok(json!(folder.entries));
+        }
+        let location = Address::parse(&folder.path);
+        let mut value = json!(&folder);
+        value["location"] = json!(location.describe()?);
+        // Share roots and mounted devices may differ from their parent.
+        for (row, entry) in value["entries"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .zip(&folder.entries)
+        {
+            if entry.is_dir {
+                row["capabilities"] = json!(Address::parse(&entry.path).actions());
+            }
+        }
+        Ok(value)
+    }
+
+    #[cfg(windows)]
+    pub fn device_command(&self, cmd: &str, hidden: bool) -> Result<Value, String> {
+        let mut value = crate::portable::invoke(cmd, &self.path, hidden)?;
+        if cmd == "open_folder" {
+            value["location"] = json!(self.describe()?);
+        }
+        Ok(value)
+    }
+    #[cfg(not(windows))]
+    pub fn device_command(&self, _: &str, _: bool) -> Result<Value, String> {
+        Err("Device unavailable. Refresh Files and try again.".into())
+    }
+}
+
+// Check both the submitted identity and its resolved mount. This covers aliases,
+// encoded Unix paths and mounted SMB roots even outside the renderer.
+pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
+    let check = |raw: &str, destination: bool| -> Result<(), String> {
+        let address = Address::parse(raw);
+        let allowed = |a: &Address| {
+            let actions = a.actions();
+            if destination {
+                actions.create
+            } else {
+                match cmd {
+                    "rename_path" => actions.rename,
+                    "delete_paths" | "preview_delete" => actions.remove,
+                    "preview_positions" | "set_photo_positions" => actions.position,
+                    "open_with" => actions.open_with,
+                    _ => actions.transfer,
+                }
+            }
+        };
+        let denied =
+            || format!("Action unavailable on a read-only device or protected root: {raw}");
+        if !allowed(&address) {
+            return Err(denied());
+        }
+        let native = address.native()?;
+        if !native.is_absolute() {
+            return Err(denied());
+        }
+        let resolved = std::fs::canonicalize(&native)
+            .map(folders::simplify_path)
+            .unwrap_or(native);
+        let local = Address::parse(&folders::local_fs_ui_path(&resolved));
+        if !allowed(&local) || !allowed(&Address::parse(&folders::ui_path(&resolved))) {
+            return Err(denied());
+        }
+        Ok(())
+    };
+    match cmd {
+        "rename_path" | "open_with" => check(&crate::arg_string(args, "path")?, false)?,
+        "create_folder" => check(&crate::arg_string(args, "parent")?, true)?,
+        "preview_conflicts" | "move_paths" | "copy_paths" => {
+            check(&crate::arg_string(args, "destDir")?, true)?;
+            for item in crate::arg_strings(args, "sources")? {
+                check(&item, false)?;
+            }
+        }
+        "preview_delete"
+        | "delete_paths"
+        | "preview_positions"
+        | "set_photo_positions"
+        | "write_clipboard_files" => {
+            for item in crate::arg_strings(args, "paths")? {
+                check(&item, false)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn drives_mounts_hosts_and_devices() {
+        for root in [
+            r"C:\",
+            r"Z:\",
+            "/",
+            "/Volumes/Camera",
+            r"\\NAS\share",
+            "smb://nas",
+            "smb://nas/Share/",
+        ] {
+            let location = Address::parse(root);
+            assert!(!location.actions().remove, "{root}");
+            assert!(authorize("rename_path", &json!({"path":root})).is_err());
+        }
+        assert_eq!(Address::parse(r"X:\Mapped\a").provider, Provider::Native);
+        assert_eq!(Address::parse(r"\\NAS\Share\a").path, "smb://NAS/Share/a");
+        assert_eq!(
+            Address::parse("smb://NAS/Share/Album").parent().unwrap(),
+            "smb://NAS/Share"
+        );
+        assert!(!Address::parse("smb://NAS").actions().create);
+        assert!(Address::parse("smb://NAS/Share").actions().create);
+        for p in ["device://123/DCIM", "/run/user/5/gvfs/mtp:host=Test/DCIM"] {
+            assert!(authorize("create_folder", &json!({"parent":p})).is_err());
+            assert!(authorize("delete_paths", &json!({"paths":[p]})).is_err());
+            assert!(authorize("set_photo_positions", &json!({"paths":[p]})).is_err());
+        }
+        assert_eq!(
+            Address::parse("device://123/DCIM").parent().unwrap(),
+            "device://123"
+        );
+    }
+
+    #[test]
+    fn native_contract() {
+        let d = tempfile::tempdir().unwrap();
+        let path = folders::canonical_directory(d.path()).unwrap();
+        std::fs::write(path.join("A.jpg"), []).unwrap();
+        let address = Address::parse(&folders::ui_path(&path));
+        let listing = address.enumerate(false, false).unwrap();
+        assert_eq!(listing["location"]["displayPath"], listing["path"]);
+        assert_eq!(
+            listing["location"]["parent"],
+            folders::ui_path(path.parent().unwrap())
+        );
+        assert_eq!(listing["location"]["capabilities"]["create"], true);
+        assert_eq!(listing["shots"][0]["name"], "A.jpg");
+        assert_eq!(address.enumerate(false, true).unwrap()[0]["name"], "A.jpg");
+    }
 }
