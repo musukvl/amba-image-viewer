@@ -6,7 +6,7 @@ import {
   selectionFromItems,
   type SelectionState,
 } from "./selection";
-import type { FolderEntry, RenameTarget, SelectionItem, StorageLocation, TreeLocation } from "./types";
+import type { PhysicalEntry, PreviewCard, Photoshot, FolderEntry, RenameTarget, SelectionItem, StorageLocation, TreeLocation } from "./types";
 
 export function toSelection({ path, name, isDir, isJpeg }: SelectionItem): SelectionItem {
   return { path, name, isDir, isJpeg };
@@ -14,21 +14,34 @@ export function toSelection({ path, name, isDir, isJpeg }: SelectionItem): Selec
 
 // Rust decides membership. Keep physical identities for focus and logical identities for commands.
 export function indexFolder(folder: OpenFolderResult) {
-  const files = new Map(folder.entries.map((e) => [e.path, e]));
-  const cards = new Map<string, FolderEntry>();
+  const files = new Map<string, PhysicalEntry>(folder.entries.map((e) => [e.path, e]));
+  const shots = new Map<string, Photoshot>();
+  const owners = new Map<string, Photoshot>();
   for (const card of folder.shots) {
-    for (const member of card.members ?? []) cards.set(member, card);
-    if (card.displayPath) cards.set(card.displayPath, card);
+    const primary = files.get(card.path);
+    if (!card.isPhotoshot || !primary) continue;
+    const members = (card.members ?? []).flatMap(path => files.get(path) ?? []);
+    const shot = { primary, members };
+    shots.set(card.path, shot);
+    for (const member of members) owners.set(member.path, shot);
   }
-  // A camera JPEG can belong to the RAW shot and have its own grid card.
-  for (const card of folder.shots) cards.set(card.path, card);
-  return { files, cards };
+  const cards = new Map<string, PreviewCard>();
+  for (const card of folder.shots) {
+    const source = files.get(card.displayPath ?? card.path) ?? files.get(card.path);
+    if (source) cards.set(card.path, { ...card, source, shot: owners.get(card.path) ?? null });
+  }
+  // An independent card always wins over a membership link, in either listing order.
+  for (const [path, owner] of owners) {
+    const card = cards.get(owner.primary.path);
+    if (card && !cards.has(path)) cards.set(path, card);
+  }
+  return { files, cards, shots };
 }
 
 export type FolderIndex = ReturnType<typeof indexFolder>;
 
 export function previewFile(card: FolderEntry, index: FolderIndex) {
-  return (card.displayPath && index.files.get(card.displayPath)) || index.files.get(card.path) || card;
+  return index.cards.get(card.path)?.source ?? index.files.get(card.path) ?? card;
 }
 
 // A tree row identifies the original file. Grid and viewer actions follow the preview.
@@ -54,6 +67,8 @@ function shotName(shot: FolderEntry) {
 }
 
 export function renameSelection(item: SelectionItem, index: FolderIndex): RenameTarget {
+  const row = item.rowPath && index.files.get(item.rowPath);
+  if (row) return { kind: row.isDir ? "folder" : "file", name: row.name, path: row.path };
   const card = index.cards.get(item.path);
   if (card?.isPhotoshot && (card.isArw || (card.members?.length ?? 0) > 1)) {
     return { kind: "shot", name: shotName(card), path: card.path };
@@ -83,7 +98,12 @@ export function groupTreeEntries(entries: FolderEntry[], shots: FolderEntry[]): 
 }
 
 export function resolveRow(row: SelectionItem, index: FolderIndex) {
-  return toSelection(index.cards.get(row.path) ?? index.files.get(row.path) ?? row);
+  return { ...toSelection(index.cards.get(row.path) ?? index.files.get(row.path) ?? row), rowPath: row.path };
+}
+
+export function commandTarget(item: SelectionItem, index: FolderIndex): SelectionItem {
+  const file = item.rowPath && index.files.get(item.rowPath);
+  return file ? toSelection(file) : item;
 }
 
 export function inspectorTarget(item: SelectionItem, focus: string | null, index: FolderIndex) {
@@ -231,15 +251,20 @@ export function sessionReducer(state: Session, action: SessionAction): Session {
   const remaining = new Map<string, SelectionItem>();
   if (keep) {
     for (const old of selectedItems(state.selection)) {
-      const fresh = index.cards.get(old.path) ?? index.files.get(old.path);
-      if (fresh) remaining.set(fresh.path, toSelection(fresh));
+      const fresh = old.rowPath
+        ? index.files.get(old.rowPath)
+        : index.cards.get(old.path) ?? index.files.get(old.path);
+      if (fresh) {
+        const item = old.rowPath ? resolveRow(fresh, index) : toSelection(fresh);
+        remaining.set(item.path, item);
+      }
     }
   }
   // A file in a different tree branch is resolved only against its newly opened parent.
   const target = action.target;
   const row = target && index.files.get(target.path);
   const selection = row
-    ? selectionFromItems([resolveRow(row, index)], target.mode === "inspect")
+    ? selectionFromItems([target.mode === "inspect" ? resolveRow(row, index) : toSelection(resolveRow(row, index))], target.mode === "inspect")
     : selectionFromItems([...remaining.values()], isFolderView(state.selection));
   return {
     ...state,

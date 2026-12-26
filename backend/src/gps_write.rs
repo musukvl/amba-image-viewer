@@ -392,23 +392,20 @@ fn updated_xmp(xml: &str, latitude: f64, longitude: f64) -> Result<Vec<u8>, Stri
     Ok(writer.into_inner())
 }
 
+fn xmp_targets(shot: &photoshot::Photoshot) -> (std::path::PathBuf, Option<&photoshot::ShotMember>, Option<&photoshot::ShotMember>) {
+    let name = photoshot::xmp_name(shot.path.file_stem().unwrap());
+    let canonical = shot.sidecars.iter().find(|m| m.path.file_name().unwrap().eq_ignore_ascii_case(&name));
+    let legacy = shot.sidecars.iter().find(|m| !m.path.file_name().unwrap().eq_ignore_ascii_case(&name));
+    let path = canonical.map(|m| m.path.clone()).unwrap_or_else(|| shot.path.with_file_name(name));
+    (path, canonical, legacy)
+}
+
 fn write_shot_gps(
     shot: &photoshot::Photoshot,
     latitude: f64,
     longitude: f64,
 ) -> Result<(), String> {
-    let name = format!("{}.xmp", shot.name);
-    let canonical = shot
-        .sidecars
-        .iter()
-        .find(|m| m.name.eq_ignore_ascii_case(&name));
-    let legacy = shot
-        .sidecars
-        .iter()
-        .find(|m| !m.name.eq_ignore_ascii_case(&name));
-    let path = canonical
-        .map(|m| m.path.clone())
-        .unwrap_or_else(|| shot.path.with_file_name(name));
+    let (path, canonical, legacy) = xmp_targets(shot);
     let xml = match canonical.or(legacy) {
         Some(file) => {
             retry_io(|_| crate::photo_io::text(&file.path))
@@ -446,24 +443,9 @@ fn write_shot_gps(
     Ok(())
 }
 
-pub fn set_photo_positions(
-    paths: &[String],
-    latitude: f64,
-    longitude: f64,
-) -> Result<String, String> {
-    if !latitude.is_finite()
-        || !longitude.is_finite()
-        || !(-90.0..=90.0).contains(&latitude)
-        || !(-180.0..=180.0).contains(&longitude)
-    {
-        return Err("Position is invalid".into());
-    }
-    if paths.is_empty() {
-        return Err("Select a photo to set its position".into());
-    }
-    // Resolve the whole selection before writes change directory timestamps.
-    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = SAVING.lock().map_err(|_| "Could not lock GPS writer")?;
+type Targets = std::collections::BTreeMap<std::path::PathBuf, Option<photoshot::Photoshot>>;
+
+fn position_targets(paths: &[String]) -> Result<Targets, String> {
     let mut errors = Vec::new();
     let mut targets = std::collections::BTreeMap::new();
     // A share's directory timestamp can lag behind newly added photos and companions.
@@ -497,6 +479,44 @@ pub fn set_photo_positions(
             _ => errors.push(format!("{raw}: Select a photo to set its position")),
         }
     }
+    if errors.is_empty() { Ok(targets) } else { Err(errors.join("; ")) }
+}
+
+pub fn preview_positions(paths: &[String]) -> Result<Vec<String>, String> {
+    let mut files = vec![];
+    for (path, shot) in position_targets(paths)? {
+        if let Some(shot) = shot {
+            let (xmp, _, legacy) = xmp_targets(&shot);
+            files.push(folders::ui_path(&xmp));
+            if let Some(old) = legacy { files.push(folders::ui_path(&old.path)); }
+            files.extend(shot.jpegs.iter().map(|m| folders::ui_path(&m.path)));
+        } else {
+            files.push(folders::ui_path(&path));
+        }
+    }
+    Ok(files)
+}
+
+pub fn set_photo_positions(
+    paths: &[String],
+    latitude: f64,
+    longitude: f64,
+) -> Result<String, String> {
+    if !latitude.is_finite()
+        || !longitude.is_finite()
+        || !(-90.0..=90.0).contains(&latitude)
+        || !(-180.0..=180.0).contains(&longitude)
+    {
+        return Err("Position is invalid".into());
+    }
+    if paths.is_empty() {
+        return Err("Select a photo to set its position".into());
+    }
+    // Resolve the whole selection before writes change directory timestamps.
+    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SAVING.lock().map_err(|_| "Could not lock GPS writer")?;
+    let targets = position_targets(paths)?;
+    let mut errors = Vec::new();
     let written = targets.len();
     for (path, shot) in targets {
         let jpegs = if let Some(shot) = shot {
@@ -645,6 +665,21 @@ mod tests {
         set_photo_positions(&[folders::ui_path(&raw)], 10.5, 20.25).unwrap();
         assert_gps(&camera, 10.5, 20.25);
         assert_eq!(fs::read(&raw).unwrap(), b"original");
+    }
+
+    #[test]
+    fn alternate_and_xmp_have_distinct_delete_and_gps_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["DSC01505.ARW", "DSC01505.ARW.jpg", "DSC01505.jpg", "DSC01505.xmp"].map(|name| {
+            let file = dir.path().join(name);
+            fs::write(&file, []).unwrap();
+            folders::ui_path(&folders::simplify_path(file.canonicalize().unwrap()))
+        });
+        for i in [2,3] {
+            let input = std::slice::from_ref(&paths[i]);
+            assert_eq!(crate::ops::selection_paths(input).unwrap(), input);
+            assert_eq!(preview_positions(input).unwrap(), [paths[3].clone(),paths[1].clone(),paths[2].clone()]);
+        }
     }
 
     #[test]

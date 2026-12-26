@@ -248,3 +248,19 @@ describe("folder session", () => {
     expect(previewRevision(fresh.shots[0], updated)).not.toBe(id);
   });
 });
+
+it("keeps tree file commands separate from grid and viewer commands across refresh", async () => {
+  const { commandTarget, renameSelection, toSelection } = await import("./session");
+  const raw = folder.entries[0];
+  const row = resolveRow(sidecar, index);
+  expect(commandTarget(row, index).path).toBe(sidecar.path);
+  expect(renameSelection(row, index).kind).toBe("file");
+  expect(renameSelection(toSelection(row), index).kind).toBe("shot");
+  expect(openWithTarget(row, row.rowPath, index)).toBe(sidecar);
+  const refreshed = sessionReducer(selected, { ...accept, keep: true });
+  expect(selectedItems(refreshed.selection)[0].rowPath).toBe(sidecar.path);
+  const embedded = { ...folder.shots[0], displayPath: null, isArw: true };
+  const rawOnly = indexFolder({ ...folder, entries: [raw], shots: [embedded] });
+  expect(previewFile(embedded, rawOnly).name).toBe(raw.name);
+  expect(openWithTarget(embedded, undefined, rawOnly)).toBe(raw);
+});

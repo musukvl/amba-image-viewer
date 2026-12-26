@@ -39,7 +39,7 @@ import { AddressBar } from "./components/AddressBar";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { ContextMenu } from "./components/ContextMenu";
 import {
-  centerMode, fileTreeRoots, openWithTarget, previewFile, previewRevision, renameSelection,
+  centerMode, commandTarget, fileTreeRoots, openWithTarget, previewFile, previewRevision, renameSelection,
   resolveRow, toSelection, treeRange,
 } from "./session";
 import { useFolderSession } from "./useFolderSession";
@@ -434,7 +434,9 @@ function App() {
 
   function applyContextSelection(item: SelectionItem, focus = item.path) {
     const next = selectionAfterContextMenu({ item, current: selection, stayInFolder: true });
-    if (next !== selection || session.focus !== focus) setSelection(next, focus);
+    if (selectedItems(next).length === 1) {
+      setSelection(selectionFromItems([item], folderView), focus);
+    } else if (next !== selection || session.focus !== focus) setSelection(next, focus);
   }
 
   async function openItem(item: SelectionItem) {
@@ -448,7 +450,7 @@ function App() {
       return;
     }
     const card = resolveRow(item, index);
-    setSelection(selectionFromItems([card]), item.path);
+    setSelection(selectionFromItems([toSelection(card)]), item.path);
   }
 
   function editPosition() {
@@ -626,13 +628,13 @@ function App() {
   }
 
   function actionableSelection(items: SelectionItem[] = selected): SelectionItem[] {
-    return actionableSelectionItems(items, currentFolder).filter(
+    return actionableSelectionItems(items.map(item => commandTarget(item, index)), currentFolder).filter(
       (item) => !rootPaths.has(item.path) && !item.path.startsWith("device://"),
     );
   }
 
   const deleteRequest = useRef(0);
-  const selectionKey = JSON.stringify(selected.map((item) => item.path));
+  const selectionKey = JSON.stringify(selected.map((item) => item.rowPath ?? item.path));
   useEffect(() => {
     deleteRequest.current++;
     setDeleteTargets(null);

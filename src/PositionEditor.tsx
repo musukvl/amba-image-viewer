@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   errorMessage,
   folderGeoPoints,
+  previewPositions,
   savePhotoPositions,
   finishPositionEditor,
 } from "./backend";
@@ -52,6 +53,10 @@ export function PositionEditor() {
       ? "Click the map to choose a position."
       : `Click the map to place ${paths.length} photos.`,
   );
+  const [targets, setTargets] = useState<string[]>([]);
+  useEffect(() => {
+    void previewPositions(paths).then(setTargets, err => setStatus(errorMessage(err)));
+  }, [paths]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -137,13 +142,17 @@ export function PositionEditor() {
             ? `${picked.latitude.toFixed(6)}, ${picked.longitude.toFixed(6)}`
             : "No position chosen"}
         </span>
-        <button type="button" onClick={() => void save()} disabled={saving || !picked}>
+        <button type="button" onClick={() => void save()} disabled={saving || !picked || !targets.length}>
           Save
         </button>
         <button type="button" onClick={() => void cancel()} disabled={saving}>
           Cancel
         </button>
       </header>
+      <details className="position-editor-status" open={targets.length <= 4}>
+        <summary>Files affected by Save ({targets.length})</summary>
+        {targets.map(path => <div key={path}>{path}</div>)}
+      </details>
       <div className="position-editor-map">
         {mapReady ? (
           <OsmMap

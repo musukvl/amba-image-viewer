@@ -26,7 +26,16 @@ export type Histogram = {
   luminance: number[];
 };
 
+// These references are built once when accepting a Rust folder snapshot.
+export type PhysicalEntry = Pick<FolderEntry, "path" | "name" | "isDir" | "isJpeg" | "isArw" | "size" | "modifiedMs" | "createdMs" | "isHidden">;
+export type Photoshot = { primary: PhysicalEntry; members: PhysicalEntry[] };
+export type PreviewCard = FolderEntry & {
+  source: PhysicalEntry;
+  shot: Photoshot | null;
+};
+
 export type SelectionItem = {
+  rowPath?: string;
   path: string;
   name: string;
   isDir: boolean;

@@ -233,6 +233,7 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             let histogram = histogram::image_histogram(arg_path(args, "path")?.as_path())?;
             Ok(serde_json::to_value(histogram).unwrap())
         }
+        "preview_positions" => Ok(json!(gps_write::preview_positions(&arg_strings(args, "paths")?)?)),
         "set_photo_positions" => {
             let latitude = args
                 .get("latitude")

@@ -206,6 +206,10 @@ export type PositionSaved = {
   longitude: number | null;
 };
 
+export function previewPositions(paths: string[]) {
+  return invoke<string[]>("preview_positions", { paths });
+}
+
 export function savePhotoPositions(paths: string[], latitude: number, longitude: number) {
   return invoke<string>("set_photo_positions", { paths, latitude, longitude });
 }
