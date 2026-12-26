@@ -335,7 +335,8 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    // APFS rejects invalid byte sequences in filenames.
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn native_stems_never_alias_lossy_labels_or_case_collisions() {
         use std::os::unix::ffi::OsStrExt;
