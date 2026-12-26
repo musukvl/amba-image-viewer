@@ -91,3 +91,10 @@ mod tests {
         });
     }
 }
+
+pub fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+    tmp.write_all(bytes)?;
+    tmp.into_temp_path().persist(path).map_err(|e| e.error)
+}

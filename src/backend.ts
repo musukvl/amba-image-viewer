@@ -78,8 +78,9 @@ export async function saveShellState(
 export async function openFolder(
   path: string,
   showHidden: boolean,
+  navigation = false,
 ): Promise<OpenFolderResult> {
-  return invoke<OpenFolderResult>("open_folder", { path, showHidden });
+  return invoke<OpenFolderResult>("open_folder", { path, showHidden, navigation });
 }
 
 export async function listDir(path: string, showHidden: boolean): Promise<FolderEntry[]> {

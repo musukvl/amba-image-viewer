@@ -371,17 +371,23 @@ pub fn largest_embedded_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
 
 pub fn render_arw_preview(path: &Path) -> Result<PathBuf, String> {
     let metadata = fs::metadata(path).map_err(|err| folders::io_error_message(err, path))?;
-    let modified_ms = metadata
+    let modified_ns = metadata
         .modified()
         .ok()
         .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_millis() as i64)
+        .map(|duration| duration.as_nanos() as i64)
         .unwrap_or(0);
     let cache_dir = crate::state::runtime_dir().join("previews");
     let cache_path = cache_dir.join(format!(
         "{}.jpg",
-        crate::thumbnails::cache_key_for(path, modified_ms, metadata.len())
+        crate::thumbnails::cache_key_for(path, modified_ns, metadata.len())
     ));
+    // Bounded lock stripes coalesce readers of the same native identity and revision.
+    static LOCKS: [std::sync::Mutex<()>; 64] = [const { std::sync::Mutex::new(()) }; 64];
+    let key = cache_path.file_name().unwrap().as_encoded_bytes();
+    let _guard = LOCKS[(key[0] as usize ^ (key[1] as usize * 17)) % LOCKS.len()]
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     if cache_path.is_file() {
         return Ok(cache_path);
     }
@@ -389,7 +395,8 @@ pub fn render_arw_preview(path: &Path) -> Result<PathBuf, String> {
     let jpeg = largest_embedded_jpeg(&bytes).ok_or_else(|| "ARW cannot be rendered".to_string())?;
     image::load_from_memory(&jpeg).map_err(|err| format!("ARW cannot be rendered: {err}"))?;
     fs::create_dir_all(&cache_dir).map_err(|err| folders::io_error_message(err, &cache_dir))?;
-    fs::write(&cache_path, jpeg).map_err(|err| folders::io_error_message(err, &cache_path))?;
+    crate::photo_io::publish(&cache_path, &jpeg)
+        .map_err(|err| folders::io_error_message(err, &cache_path))?;
     Ok(cache_path)
 }
 
@@ -566,6 +573,25 @@ mod tests {
             found,
             vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xD9]
         );
+    }
+
+    #[test]
+    fn concurrent_raw_consumers_see_a_complete_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("embedded.ARW");
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(16, 12)
+            .write_to(&mut bytes, image::ImageFormat::Jpeg)
+            .unwrap();
+        fs::write(&raw, bytes.get_ref()).unwrap();
+        std::thread::scope(|s| {
+            let thumb = s.spawn(|| crate::thumbnails::load_thumbnail(&raw).unwrap());
+            let chart = s.spawn(|| crate::histogram::image_histogram(&raw).unwrap());
+            let path = render_arw_preview(&raw).unwrap();
+            assert_eq!(fs::read(path).unwrap(), *bytes.get_ref());
+            assert!(thumb.join().unwrap().file_path.is_some());
+            assert_eq!(chart.join().unwrap().red.iter().sum::<u32>(), 192);
+        });
     }
 
     #[test]

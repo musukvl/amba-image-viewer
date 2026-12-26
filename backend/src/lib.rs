@@ -18,12 +18,12 @@ mod storage;
 mod state;
 mod thumbnails;
 mod watch;
+mod workers;
 
 use std::{
     io::{self, BufRead, Write},
     path::PathBuf,
     sync::{Arc, Mutex},
-    thread,
 };
 
 use serde::Serialize;
@@ -312,27 +312,28 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
 
 pub fn run_backend() -> Result<(), String> {
     let backend = Arc::new(Backend::new());
-    let stdin = io::stdin();
-    for line in stdin.lock().lines() {
+    let workers = workers::Workers::new();
+    for line in io::stdin().lock().lines() {
         let line = line.map_err(|err| format!("Could not read backend request: {err}"))?;
-        if line.trim().is_empty() {
-            continue;
-        }
+        if line.trim().is_empty() { continue; }
+        let parsed: Value = match serde_json::from_str(&line) {
+            Ok(value) => value,
+            Err(err) => {
+                backend.write_json(&json!({"ok":false,"error":format!("Invalid backend request: {err}")}))?;
+                continue;
+            }
+        };
         let backend = backend.clone();
-        thread::spawn(move || {
-            let parsed: Value = match serde_json::from_str(&line) {
-                Ok(value) => value,
-                Err(err) => {
-                    let _ = backend.write_json(&json!({
-                        "ok": false,
-                        "error": format!("Invalid backend request: {err}"),
-                    }));
-                    return;
-                }
-            };
-            let id = parsed.get("id").cloned().unwrap_or(Value::Null);
-            let cmd = parsed.get("cmd").and_then(Value::as_str).unwrap_or("");
-            let args = parsed.get("args").cloned().unwrap_or_else(|| json!({}));
+        let id = parsed["id"].clone();
+        let command = parsed["cmd"].as_str().unwrap_or("").to_owned();
+        let args = parsed["args"].clone();
+        let navigation = command == "open_folder" && arg_bool(&args,"navigation");
+        workers.submit(&command.clone(),navigation,move |accepted| {
+            if let Err(error) = accepted {
+                let _ = backend.write_json(&json!({"id":id,"ok":false,"error":error}));
+                return;
+            }
+            let cmd = command.as_str();
             let result = if cmd == "watch_folder" {
                 match arg_string(&args, "path") {
                     Ok(path) => {

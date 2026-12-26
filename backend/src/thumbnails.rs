@@ -488,7 +488,7 @@ fn write_embedded_thumbnail(path: &Path, bytes: &[u8]) -> Result<PathBuf, String
         cache_key(path, modified_ms, metadata.len())
     ));
     fs::create_dir_all(thumbnail_dir()).map_err(|err| io_error_message(err, &thumbnail_dir()))?;
-    fs::write(&cache_path, bytes).map_err(|err| io_error_message(err, &cache_path))?;
+    crate::photo_io::publish(&cache_path, bytes).map_err(|err| io_error_message(err, &cache_path))?;
     Ok(cache_path)
 }
 
@@ -588,7 +588,7 @@ fn generated_thumbnail(
         Ok(image) => {
             let encoded = encode_jpeg(apply_orientation(image, jpeg_orientation(bytes)))?;
             fs::create_dir_all(thumbnail_dir()).map_err(|err| io_error_message(err, &thumbnail_dir()))?;
-            fs::write(cache_path, &encoded).map_err(|err| io_error_message(err, cache_path))?;
+            crate::photo_io::publish(cache_path, &encoded).map_err(|err| io_error_message(err, cache_path))?;
             Ok(thumbnail_file_result(path, cache_path, "image/jpeg", "generated"))
         }
         Err(err) => Ok(missing_thumbnail(

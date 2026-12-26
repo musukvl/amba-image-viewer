@@ -48,7 +48,7 @@ export function useFolderSession(
       try {
         const folderPath = mode === "parent" ? await parentFolder(path) : path;
         if (id !== generation.current) return null;
-        const folder = await openFolder(folderPath, filter);
+        const folder = await openFolder(folderPath, filter, navigation && folderPath !== active.current);
         if (id !== generation.current) return null;
         active.current = folder.path;
         hidden.current = filter;

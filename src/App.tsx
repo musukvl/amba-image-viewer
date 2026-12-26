@@ -235,7 +235,7 @@ function App() {
   const [visibleShots, setVisibleShots] = useState<FolderEntry[]>([]);
   const portable = currentFolder.startsWith("device://");
   const thumbnails = useThumbnails(
-    portable ? visibleShots : jpegEntries, previewKeys, folderView, setOperation,
+    visibleShots, previewKeys, folderView, setOperation,
   );
   paneSizesRef.current = paneSizes;
 
@@ -966,7 +966,7 @@ function App() {
               <FolderGrid
                 entries={jpegEntries}
                 previewName={(entry) => previewFile(entry, index).name}
-                onVisible={portable ? setVisibleShots : undefined}
+                onVisible={setVisibleShots}
                 selectedPaths={selectedPaths}
                 thumbnails={thumbnails}
                 previewKeys={previewKeys}

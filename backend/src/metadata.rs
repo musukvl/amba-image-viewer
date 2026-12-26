@@ -949,14 +949,15 @@ fn standalone_gps(path: &Path) -> Option<(f64, f64)> {
 pub fn folder_geo_points(folder: &Path, show_hidden: bool) -> Result<Vec<GeoPoint>, String> {
     let directory = crate::folder_cache::snapshot(folder, show_hidden)?;
     let canonical = &directory.canonical;
-    let stamp = crate::folder_cache::folder_stamp(&directory);
+    let stamp = crate::folder_cache::folder_stamp(&directory)?;
     if let Some(points) = crate::folder_cache::cached_geo_points(canonical, show_hidden, &stamp) {
         return Ok(points);
     }
     let items = &directory.cards;
     let mut points = Vec::new();
     for entry in items {
-        let shot_path = crate::folders::decode_ui_path(&entry.path);
+        crate::workers::checkpoint()?;
+        let shot_path = entry.native.clone();
         let coords = match directory.shot_for_member(&shot_path) {
             Some(shot) if shot.is_companion(&shot_path) => image_gps(&shot_path),
             Some(shot) if !entry.is_rendering => shot_gps(shot),

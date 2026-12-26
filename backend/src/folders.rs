@@ -328,6 +328,7 @@ pub fn list_directory(path: &Path, show_hidden: bool) -> Result<Vec<FolderEntry>
     LISTINGS.with(|n| n.set(n.get()+1));
     let reader = fs::read_dir(&canonical).map_err(|err| io_error_message(err, &canonical))?;
     for item in reader {
+        crate::workers::checkpoint()?;
         let item = item.map_err(|err| io_error_message(err, &canonical))?;
         let entry_path = item.path();
         let entry = match entry_from_path(&entry_path) {

@@ -227,14 +227,13 @@ pub fn store_gps(path: &Path, stamp: &str, value: Option<(f64, f64)>) {
     }
 }
 
-pub fn folder_stamp(directory: &Directory) -> String {
-    directory
-        .cards
-        .iter()
-        .flat_map(|entry| &entry.members)
-        .map(|path| file_stamp(&folders::decode_ui_path(path)))
-        .collect::<Vec<_>>()
-        .join("|")
+pub fn folder_stamp(directory: &Directory) -> Result<String,String> {
+    let mut stamps = vec![];
+    for member in directory.cards.iter().flat_map(|card| &card.members) {
+        crate::workers::checkpoint()?;
+        stamps.push(file_stamp(&folders::decode_ui_path(member)));
+    }
+    Ok(stamps.join("|"))
 }
 
 pub fn cached_geo_points(folder: &Path, show_hidden: bool, stamp: &str) -> Option<Vec<GeoPoint>> {

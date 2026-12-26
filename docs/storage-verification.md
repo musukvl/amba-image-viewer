@@ -8,3 +8,18 @@ Ubuntu 26.04, debug Rust tests. Cold means the first open in a new backend proce
 | Mounted GVfs SMB photo folder, read only during test | 196 | 62.1 ms | 20.3 ms | 1 each |
 
 Run `npm run backend:test -- one_enumeration_per_open -- --nocapture` for the generated fixture. For an existing folder run `AMBA_BENCH_FOLDER=/path/to/folder npm run backend:test -- measure_opens -- --ignored --nocapture`. Both calls deliberately revalidate the listing. The projection and member lookups use the native names retained during that enumeration.
+
+## Preview measurements
+
+Run `node_modules/.bin/electron scripts/perf-viewer.mjs --no-sandbox --ozone-platform=x11 /path/to/album` after building, substituting an SMB URL for the remote run. The harness waits for decoded images in the viewport, opens the first card, then waits for the viewer to enable zoom and for another animation frame. Thumbnail times start at renderer navigation. Viewer times start at the double click. Use a folder of viewable photos.
+
+| Ubuntu release run | First thumbnail | 30 visible thumbnails | Viewer frame |
+| --- | ---: | ---: | ---: |
+| Local | 303 ms | 344 ms | 272 ms |
+| Mounted SMB | 583 ms | 6,221 ms | 14,242 ms |
+| Local, repeat with GPU vsync and frame limit disabled | 372 ms | 385 ms | 269 ms |
+| SMB, same repeat | 431 ms | 1,227 ms | 1,172 ms |
+
+The XWayland driver logged one-second refresh intervals during the slow SMB run. Cache warmth and compositor timing both affect these numbers. They do not measure uncached storage in isolation.
+
+The release backend alternated local and SMB opens 40 times, resolving the first viewer image and loading its thumbnail each time. Linux /proc reported 10 threads (reader plus nine workers) and resident sizes of 8,608, 8,780, 8,856 and 8,872 KiB at ten-open intervals. Watch services can add platform threads. The grid keeps four requests in flight, discards unstarted rows outside overscan and retains at most 512 thumbnail results.
