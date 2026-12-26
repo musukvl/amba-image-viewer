@@ -1,6 +1,3 @@
-import { previewConflicts } from "./backend";
-import type { ConflictChoice } from "./types";
-
 export function fileName(path: string): string {
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] || path;
@@ -20,8 +17,6 @@ export function nextUntitledName(existing: string[]): string {
   return `Untitled Folder ${Date.now()}`;
 }
 
-export const detectConflicts = previewConflicts;
-
 export function transferSummary(
   mode: "copy" | "cut",
   moved: number,
@@ -34,5 +29,3 @@ export function transferSummary(
   }
   return message;
 }
-
-export type { ConflictChoice };

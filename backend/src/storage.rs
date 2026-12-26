@@ -360,14 +360,13 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
     match cmd {
         "rename_path" | "open_with" => check(&crate::arg_string(args, "path")?, false)?,
         "create_folder" => check(&crate::arg_string(args, "parent")?, true)?,
-        "preview_conflicts" | "move_paths" | "copy_paths" => {
+        "plan_transfer" | "move_paths" | "copy_paths" => {
             check(&crate::arg_string(args, "destDir")?, true)?;
             for item in crate::arg_strings(args, "sources")? {
                 check(&item, false)?;
             }
         }
-        "transfer_sources"
-        | "preview_delete"
+        "preview_delete"
         | "delete_paths"
         | "preview_positions"
         | "set_photo_positions"

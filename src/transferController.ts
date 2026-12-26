@@ -1,41 +1,38 @@
-import { errorMessage } from "./backend";
-import type { ConflictChoice, FileOpResult, FileOutcome } from "./types";
+import type { ConflictChoice, FileOpResult, TransferReview } from "./types";
 
 export type Decision = { choice: ConflictChoice; remaining: boolean };
 export type TransferRequest = { sources: string[]; destDir: string; mode: "copy" | "cut" };
 type Dependencies = {
-  conflicts: (sources: string[], destDir: string) => Promise<string[]>;
-  decide: (source: string) => Promise<Decision | null>;
-  execute: (sources: string[], destDir: string, choice: ConflictChoice) => Promise<FileOpResult>;
+  plan: (sources: string[], destDir: string) => Promise<TransferReview[]>;
+  decide: (unit: TransferReview) => Promise<Decision | null>;
+  reviewAgain?: () => boolean;
+  execute: (mode: TransferRequest["mode"], sources: string[], destDir: string,
+    plan: TransferReview[], choices: ConflictChoice[]) => Promise<FileOpResult | { reviewChanged: true }>;
 };
 
-export async function transfer(request: TransferRequest, io: Dependencies) {
-  const outcomes: FileOutcome[] = [];
-  let remaining: ConflictChoice | undefined;
-  const { sources, destDir } = request;
-  for (const source of sources) {
-    let step = "preview";
-    try {
-      let choice: ConflictChoice = "keepBoth";
-      if ((await io.conflicts([source], destDir)).length) {
-        const decision = remaining ? { choice: remaining, remaining: true } : await io.decide(source);
-        if (!decision) return { outcomes, cancelled: true };
-        choice = decision.choice;
-        if (decision.remaining) remaining = choice;
+// Collect decisions before the first write. The backend checks the entire
+// review again, including companions and originally absent destinations.
+export async function transfer({ sources, destDir, mode }: TransferRequest, io: Dependencies) {
+  for (;;) {
+    const plan = await io.plan(sources, destDir);
+    const choices: ConflictChoice[] = [];
+    let remaining: ConflictChoice | undefined;
+    for (const unit of plan) {
+      if (!unit.conflict) {
+        choices.push("keepBoth");
+      } else if (remaining) {
+        choices.push(remaining);
+      } else {
+        const decision = await io.decide(unit);
+        if (!decision) return { outcomes: [], cancelled: true };
+        choices.push(decision.choice);
+        if (decision.remaining) remaining = decision.choice;
       }
-      step = request.mode === "cut" ? "move" : "copy";
-      const result = await io.execute([source], destDir, choice);
-      outcomes.push(...result.outcomes);
-    } catch (error) {
-      // A disconnected share or bridge error may reject the command before
-      // any per-file results arrive. Keep all earlier results in the summary.
-      outcomes.push({
-        path: source, destination: null, status: "failed", step,
-        code: "commandFailed", error: errorMessage(error),
-        recoveryPaths: [], affectedFolders: [],
-      });
-      break;
     }
+    const result = await io.execute(mode, sources, destDir, plan, choices);
+    if (!("reviewChanged" in result)) return { outcomes: result.outcomes, cancelled: false };
+    // Only an explicit preflight rejection is safe to repeat. A transport
+    // error could mean the backend has already applied some changes.
+    if (!io.reviewAgain?.()) return { outcomes: [], cancelled: true };
   }
-  return { outcomes, cancelled: false };
 }

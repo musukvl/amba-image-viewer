@@ -1,0 +1,305 @@
+use super::*;
+use crate::outcome::Review;
+
+// The client returns these observations, never executable paths. Rebuild the
+// native plan from the authorized inputs before applying any decisions.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferReview {
+    pub(super) source: String,
+    pub(super) conflict: bool,
+    members: Vec<Review>,
+    destinations: Vec<Review>,
+    obsolete: Vec<Review>,
+}
+
+struct Planned {
+    unit: TransferUnit,
+    previous: Vec<PathBuf>,
+    review: TransferReview,
+}
+
+fn source_units(sources: &[String]) -> Result<Vec<(String, TransferUnit)>, String> {
+    use std::collections::HashMap;
+    let mut parents = HashMap::new();
+    let mut units = Vec::new();
+    for raw in sources {
+        let path = crate::folders::decode_ui_path(raw);
+        let parent = path.parent().ok_or("Cannot transfer a root")?;
+        if !parents.contains_key(parent) {
+            parents.insert(
+                parent.to_owned(),
+                crate::folder_cache::open_directory(parent, true)?,
+            );
+        }
+        let dir = &parents[parent];
+        units.push((raw.clone(), indexed_unit(&path, dir)));
+    }
+    Ok(independent(units))
+}
+
+#[cfg(test)]
+pub(super) fn source_paths(sources: &[String]) -> Result<Vec<String>, String> {
+    Ok(source_units(sources)?
+        .into_iter()
+        .map(|(raw, _)| raw)
+        .collect())
+}
+
+fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
+    let sources = source_units(sources)?;
+    let directory = crate::folder_cache::open_directory(dest, true)?;
+    sources
+        .into_iter()
+        .map(|(source, unit)| {
+            let path = &unit.primary;
+            fs::symlink_metadata(path).map_err(|e| io_error_message(e, path))?;
+            if folder_into_itself(path, dest) {
+                return Err("Cannot move or copy a folder into itself".into());
+            }
+            let name = unit.primary.file_name().ok_or("Path not found")?;
+            let primary_dest = dest.join(name);
+            let mut members = vec![];
+            let mut destinations = vec![];
+            let mut conflict = false;
+            for member in std::iter::once(&unit.primary).chain(&unit.extras) {
+                let target = dest.join(member.file_name().ok_or("Missing source name")?);
+                let observed = Review::new(&target);
+                if observed.revision != "NotFound" && !same_path(member, &target) {
+                    conflict = true;
+                }
+                members.push(Review::new(member));
+                destinations.push(observed);
+            }
+            let previous = conflict
+                .then(|| indexed_unit(&primary_dest, &directory))
+                .filter(|old| same_path(&old.primary, &primary_dest))
+                .map(|old| old.extras)
+                .unwrap_or_default();
+            let obsolete = previous.iter().map(|p| Review::new(p)).collect();
+            let review = TransferReview {
+                source,
+                conflict,
+                members,
+                destinations,
+                obsolete,
+            };
+            Ok(Planned {
+                unit,
+                previous,
+                review,
+            })
+        })
+        .collect()
+}
+
+pub fn plan_transfer(sources: &[String], dest: &Path) -> Result<Vec<TransferReview>, String> {
+    let dest = crate::folders::canonical_directory(dest)?;
+    Ok(prepare(sources, &dest)?
+        .into_iter()
+        .map(|p| p.review)
+        .collect())
+}
+
+#[derive(Debug)]
+pub enum TransferError {
+    ReviewChanged,
+    Failed(String),
+}
+
+impl From<String> for TransferError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+pub fn execute_transfer(
+    sources: &[String],
+    dest: &Path,
+    reviewed: &[TransferReview],
+    choices: &[ConflictChoice],
+    moving: bool,
+) -> Result<FileOpResult, TransferError> {
+    let dest = crate::folders::canonical_directory(dest)?;
+    let batch = prepare(sources, &dest)?;
+    if choices.len() != batch.len() || !batch.iter().map(|p| &p.review).eq(reviewed) {
+        return Err(TransferError::ReviewChanged);
+    }
+    execute(batch, &dest, choices, moving).map_err(TransferError::Failed)
+}
+
+fn execute(
+    batch: Vec<Planned>,
+    dest_dir: &Path,
+    choices: &[ConflictChoice],
+    move_items: bool,
+) -> Result<FileOpResult, String> {
+    let mut count = 0usize;
+    let mut skipped = 0usize;
+    let mut outcomes = Vec::new();
+    let mut used = HashSet::new();
+    for (planned, &conflict) in batch.into_iter().zip(choices) {
+        let Planned {
+            unit,
+            previous,
+            review,
+        } = planned;
+        let primary_name = unit.primary.file_name().ok_or("Path not found")?.to_owned();
+        let extra_namer = |candidate: &OsStr| {
+            unit.extras
+                .iter()
+                .map(|extra| extra_dest_name(extra, &unit.primary, candidate))
+                .collect::<Vec<_>>()
+        };
+
+        let mut dest_name = primary_name.clone();
+        let primary_dest = dest_dir.join(&dest_name);
+        // A prior unit in this batch may have claimed this name. Never
+        // apply an earlier Replace decision to a newly published file.
+        let overlap = std::iter::once(&unit.primary)
+            .chain(&unit.extras)
+            .any(|p| used.contains(&dest_dir.join(p.file_name().unwrap())));
+        let decision = transfer_choice(
+            same_path(&unit.primary, &primary_dest),
+            move_items,
+            review.conflict || overlap,
+            if overlap && !(review.conflict && conflict == ConflictChoice::Skip) {
+                ConflictChoice::KeepBoth
+            } else {
+                conflict
+            },
+        );
+        let mut skip = || {
+            for path in std::iter::once(&unit.primary).chain(&unit.extras) {
+                let mut o = Outcome::new(path, "skip");
+                o.status = Status::Skipped;
+                outcomes.push(o);
+            }
+            skipped += 1;
+        };
+        let mut replacing = false;
+        if let Some(decision) = decision {
+            match decision {
+                ConflictChoice::Skip => {
+                    skip();
+                    continue;
+                }
+                ConflictChoice::KeepBoth => {
+                    dest_name = if unit.extras.is_empty() {
+                        keep_both_path(&primary_dest)
+                            .file_name()
+                            .unwrap()
+                            .to_owned()
+                    } else {
+                        keep_both_primary_name(&dest_dir, &primary_name, &extra_namer)
+                    };
+                }
+                ConflictChoice::Replace => {
+                    if same_path(&unit.primary, &primary_dest) {
+                        return Err("Cannot replace a file with itself".into());
+                    }
+                    if primary_dest.exists()
+                        && primary_dest.is_dir()
+                        && source_inside_dest(&unit.primary, &primary_dest)
+                    {
+                        return Err("Cannot replace a folder with an item inside it".into());
+                    }
+                    replacing = true;
+                }
+            }
+        }
+
+        let final_primary = dest_dir.join(&dest_name);
+        let mut transfer_member = |source: &Path, dest: &Path, index: usize| {
+            let replaced = replacing && review.destinations[index].revision != "NotFound";
+            if revision(source) != review.members[index].revision
+                || (replacing && revision(dest) != review.destinations[index].revision)
+            {
+                let mut o = Outcome::new(source, "validate").to(dest);
+                o.fail(
+                    "validate",
+                    "changed",
+                    "File changed during transfer. Review it again.",
+                );
+                return o;
+            }
+            used.insert(dest.to_path_buf());
+            transfer_file(
+                source,
+                dest,
+                move_items,
+                replaced.then_some((
+                    review.members[index].revision.as_str(),
+                    review.destinations[index].revision.as_str(),
+                )),
+            )
+        };
+        let primary = transfer_member(&unit.primary, &final_primary, 0);
+        let blocked = primary.status == Status::Failed;
+        outcomes.push(primary);
+        if !blocked {
+            count += 1;
+        }
+        let mut new_extra_dests = Vec::new();
+        let mut complete = !blocked;
+        for (i, extra) in unit.extras.iter().enumerate() {
+            let dest = dest_dir.join(extra_dest_name(extra, &unit.primary, &dest_name));
+            let result = if blocked {
+                let mut o = Outcome::new(extra, "companion").to(&dest);
+                o.fail("companion", "dependencyFailed", "Primary transfer failed");
+                o
+            } else {
+                transfer_member(extra, &dest, i + 1)
+            };
+            complete &= result.status == Status::Completed;
+            outcomes.push(result);
+            new_extra_dests.push(dest);
+        }
+        if complete && replacing {
+            for (old, expected) in previous.into_iter().zip(&review.obsolete) {
+                if old.exists() && !new_extra_dests.iter().any(|d| same_path(&old, d)) {
+                    let mut o = Outcome::new(&old, "trash");
+                    if revision(&old) != expected.revision || used.contains(&old) {
+                        o.fail(
+                            "validate",
+                            "changed",
+                            "Previous companion changed and was retained",
+                        );
+                    } else if !crate::storage::can_replace(&old) {
+                        o.fail(
+                            "validate",
+                            "protected",
+                            "Cannot remove a protected location",
+                        );
+                    } else if let Err(e) = trash_existing(&old) {
+                        o.fail("trash", "trashUnavailable", e);
+                    }
+                    outcomes.push(o);
+                }
+            }
+        }
+    }
+    let verb = if move_items { "Moved" } else { "Copied" };
+    let mut message = format!("{verb} {count} items");
+    if skipped > 0 {
+        message.push_str(&format!(", skipped {skipped}"));
+    }
+    Ok(FileOpResult {
+        message,
+        partial_failure: failures(&outcomes),
+        outcomes,
+    })
+}
+
+#[cfg(test)]
+pub(super) fn transfer_paths(
+    sources: &[String],
+    dest: &Path,
+    conflict: ConflictChoice,
+    moving: bool,
+) -> Result<FileOpResult, String> {
+    let dest = crate::folders::canonical_directory(dest)?;
+    let batch = prepare(sources, &dest)?;
+    let choices = vec![conflict; batch.len()];
+    execute(batch, &dest, &choices, moving)
+}

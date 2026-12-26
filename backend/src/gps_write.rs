@@ -48,11 +48,20 @@ fn replace_file(path: &Path, bytes: &[u8], original: Option<&[u8]>) -> Result<()
     tmp.write_all(bytes)
         .and_then(|_| tmp.as_file().sync_all())
         .map_err(|err| format!("Could not write temporary file: {err}"))?;
+    #[cfg(windows)]
+    let mut hidden = false;
     if original.is_some() {
         let metadata = retry_io(|_| fs::symlink_metadata(path))
             .map_err(|err| format!("Could not check file attributes: {err}"))?;
         if !metadata.is_file() || metadata.permissions().readonly() {
             return Err("Cannot update a read-only file or link".into());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            hidden = metadata.file_attributes()
+                & windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN.0
+                != 0;
         }
         #[cfg(unix)]
         // GVfs SMB reports a fixed mode and rejects even a no-op chmod.
@@ -78,6 +87,23 @@ fn replace_file(path: &Path, bytes: &[u8], original: Option<&[u8]>) -> Result<()
                     "File changed during save. Review it and try again.",
                 ));
             }
+        }
+        #[cfg(windows)]
+        if hidden {
+            // TempPath::persist resets all attributes to NORMAL on Windows.
+            // Set the hidden bit before publication so a failed rename is retryable.
+            use windows::{
+                Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, SetFileAttributesW},
+                core::HSTRING,
+            };
+            let temp = staged.as_mut().unwrap();
+            let name = HSTRING::from(temp.as_os_str());
+            // The NUL-terminated path stays alive for the synchronous call.
+            unsafe { SetFileAttributesW(&name, FILE_ATTRIBUTE_HIDDEN) }
+                .map_err(|e| io::Error::from_raw_os_error(e.code().0 & 0xffff))?;
+            crate::photo_io::change(|| fs::rename(&*temp, path))?;
+            temp.disable_cleanup(true);
+            return Ok(());
         }
         let temp = staged
             .take()

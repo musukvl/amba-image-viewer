@@ -15,11 +15,17 @@ enum Request {
         latitude: f64,
         longitude: f64,
     },
+    PlanTransfer {
+        sources: Vec<String>,
+        #[serde(rename = "destDir")]
+        dest_dir: String,
+    },
     CopyPaths {
         sources: Vec<String>,
         #[serde(rename = "destDir")]
         dest_dir: String,
-        conflict: String,
+        plan: Value,
+        choices: Vec<String>,
     },
     PreviewDelete {
         paths: Vec<String>,
@@ -28,6 +34,113 @@ enum Request {
         paths: Vec<String>,
         confirmed: Vec<Review>,
     },
+}
+
+#[cfg(windows)]
+#[test]
+fn hidden_companion_and_locked_camera_retry() {
+    use std::{fs, os::windows::fs::OpenOptionsExt};
+    let dir = match std::env::var_os("AMBA_TEST_SHARE") {
+        Some(share) => tempfile::tempdir_in(share).unwrap(),
+        None => tempfile::tempdir().unwrap(),
+    };
+    let raw = dir.path().join("A.ARW");
+    let camera = dir.path().join("A.jpg");
+    let processed = dir.path().join("A.ARW.jpg");
+    let xmp = dir.path().join("A.xmp");
+    fs::write(&raw, b"fixture").unwrap();
+    image::RgbImage::new(12, 8).save(&camera).unwrap();
+    image::RgbImage::new(16, 8).save(&processed).unwrap();
+    fs::write(&xmp,r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about=""/></rdf:RDF></x:xmpmeta>"#).unwrap();
+    assert!(
+        Command::new("attrib.exe")
+            .arg("+H")
+            .arg(&xmp)
+            .status()
+            .unwrap()
+            .success()
+    );
+    use std::os::windows::fs::MetadataExt;
+    assert_ne!(fs::metadata(&xmp).unwrap().file_attributes() & 2, 0);
+    let mut backend = Command::new(env!("CARGO_BIN_EXE_amba-backend"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(backend.stdout.take().unwrap());
+    let mut request = |cmd: &str, args: Value| {
+        writeln!(
+            backend.stdin.as_mut().unwrap(),
+            "{}",
+            json!({"cmd":cmd,"args":args,"id":1})
+        )
+        .unwrap();
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        let response: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(response["ok"], true, "{line}");
+        response["result"].clone()
+    };
+    let names = |values: &Value| {
+        let mut paths: Vec<_> = values
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| {
+                std::path::Path::new(f["path"].as_str().unwrap())
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        paths.sort();
+        paths
+    };
+    let targets = request("preview_delete", json!({"paths":[raw]}));
+    assert_eq!(names(&targets), ["A.ARW", "A.ARW.jpg", "A.jpg", "A.xmp"]);
+    let reviewed = request("preview_positions", json!({"paths":[raw]}));
+    assert_eq!(names(&reviewed), ["A.ARW.jpg", "A.jpg", "A.xmp"]);
+    let exclusive = fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&camera)
+        .unwrap();
+    let first = request(
+        "set_photo_positions",
+        json!({"paths":[raw],"reviewed":reviewed,"latitude":2.0,"longitude":3.0}),
+    );
+    drop(exclusive);
+    let failed: Vec<_> = first["outcomes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["status"] == "failed")
+        .map(|o| o["path"].clone())
+        .collect();
+    assert_eq!(failed.len(), 1, "{first}");
+    assert!(failed[0].as_str().unwrap().ends_with("A.jpg"));
+    let stamp = |path: &std::path::Path| {
+        (
+            fs::metadata(path).unwrap().modified().unwrap(),
+            fs::read(path).unwrap(),
+        )
+    };
+    assert_ne!(
+        fs::metadata(&xmp).unwrap().file_attributes() & 2,
+        0,
+        "GPS save must preserve hidden XMP"
+    );
+    let before = [stamp(&xmp), stamp(&processed)];
+    let retry = request(
+        "set_photo_positions",
+        json!({"paths":[raw],"reviewed":first["reviewed"],"retry":failed,"latitude":2.0,"longitude":3.0}),
+    );
+    assert_eq!(names(&retry["outcomes"]), ["A.jpg"]);
+    assert_eq!(retry["outcomes"][0]["status"], "completed", "{retry}");
+    assert_eq!(before, [stamp(&xmp), stamp(&processed)]);
+    drop(backend.stdin.take());
+    assert!(backend.wait().unwrap().success());
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,10 +197,16 @@ fn reviewed_commands_cross_the_json_lines_bridge() {
         latitude: 10.,
         longitude: -5.,
     });
+    let plan = send(Request::PlanTransfer {
+        sources: paths.clone(),
+        dest_dir: dest.to_string_lossy().to_string(),
+    });
+    assert_eq!(plan[0]["conflict"], false);
     let copied = send(Request::CopyPaths {
         sources: paths.clone(),
         dest_dir: dest.to_string_lossy().to_string(),
-        conflict: "skip".into(),
+        plan,
+        choices: vec!["skip".into()],
     });
     let confirmed = serde_json::from_value(send(Request::PreviewDelete {
         paths: paths.clone(),

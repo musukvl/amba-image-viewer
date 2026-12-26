@@ -5,7 +5,7 @@ import type {
   FolderEntry, LocationInfo,
   GeoPoint,
   Histogram,
-  RenameTarget, ReviewedFile, PositionResult,
+  RenameTarget, ReviewedFile, PositionResult, TransferReview,
   StorageLocation,
   ThumbnailResult,
 } from "./types";
@@ -143,20 +143,17 @@ export function readClipboardFiles(): Promise<string[]> {
   return invoke("read_clipboard_files");
 }
 
-export async function copyPaths(
-  sources: string[],
-  destDir: string,
-  conflict: ConflictChoice,
-): Promise<FileOpResult> {
-  return invoke<FileOpResult>("copy_paths", { sources, destDir, conflict });
+export function planTransfer(sources: string[], destDir: string) {
+  return invoke<TransferReview[]>("plan_transfer", { sources, destDir });
 }
 
-export async function movePaths(
-  sources: string[],
-  destDir: string,
-  conflict: ConflictChoice,
-): Promise<FileOpResult> {
-  return invoke<FileOpResult>("move_paths", { sources, destDir, conflict });
+export function executeTransfer(
+  mode: "copy" | "cut", sources: string[], destDir: string,
+  plan: TransferReview[], choices: ConflictChoice[],
+) {
+  return invoke<FileOpResult | { reviewChanged: true }>(mode === "copy" ? "copy_paths" : "move_paths", {
+    sources, destDir, plan, choices,
+  });
 }
 
 export async function createFolder(parent: string, name: string): Promise<FileOpResult> {
@@ -175,14 +172,6 @@ export async function deletePaths(paths: string[], confirmed: DeleteTarget[]): P
 
 export async function watchFolder(path: string): Promise<void> {
   await invoke("watch_folder", { path });
-}
-
-export async function transferSources(paths: string[]): Promise<string[]> {
-  return invoke<string[]>("transfer_sources", { paths });
-}
-
-export async function previewConflicts(sources: string[], destDir: string): Promise<string[]> {
-  return invoke<string[]>("preview_conflicts", { sources, destDir });
 }
 
 export async function pathExists(path: string): Promise<boolean> {

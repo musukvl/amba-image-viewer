@@ -119,9 +119,14 @@ fn invalidate_after_command(cmd: &str, args: &Value) {
             if let Ok(dest) = arg_path(args, "destDir") {
                 folder_cache::invalidate(&dest);
             }
-            if let Ok(sources) = arg_strings(args, "sources") {
-                for source in sources {
-                    folder_cache::invalidate(&folders::decode_ui_path(&source));
+            if cmd == "move_paths" {
+                let mut parents = std::collections::HashSet::new();
+                for source in arg_strings(args, "sources").unwrap_or_default() {
+                    if let Some(parent) = folders::decode_ui_path(&source).parent() {
+                        if parents.insert(parent.to_owned()) {
+                            folder_cache::invalidate(parent);
+                        }
+                    }
                 }
             }
         }
@@ -133,15 +138,6 @@ fn invalidate_after_command(cmd: &str, args: &Value) {
             }
         }
         _ => {}
-    }
-}
-
-fn parse_conflict(args: &Value) -> Result<ConflictChoice, String> {
-    match args.get("conflict").and_then(Value::as_str) {
-        Some("replace") => Ok(ConflictChoice::Replace),
-        Some("skip") => Ok(ConflictChoice::Skip),
-        Some("keepBoth") => Ok(ConflictChoice::KeepBoth),
-        _ => Err("Missing argument: conflict".to_string()),
     }
 }
 
@@ -259,29 +255,26 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             Ok(Value::Null)
         }
         "read_clipboard_files" => Ok(json!(backend.clipboard.read()?)),
-        "transfer_sources" => Ok(json!(ops::transfer_sources(&arg_strings(args, "paths")?)?)),
-        "preview_conflicts" => {
-            let conflicts = ops::preview_conflicts(
+        "plan_transfer" => Ok(json!(ops::plan_transfer(
+            &arg_strings(args, "sources")?,
+            &arg_path(args, "destDir")?,
+        )?)),
+        "copy_paths" | "move_paths" => {
+            let plan: Vec<ops::TransferReview> = serde_json::from_value(args["plan"].clone())
+                .map_err(|_| "Missing or invalid transfer review")?;
+            let choices: Vec<ConflictChoice> = serde_json::from_value(args["choices"].clone())
+                .map_err(|_| "Missing or invalid conflict choices")?;
+            match ops::execute_transfer(
                 &arg_strings(args, "sources")?,
-                arg_path(args, "destDir")?.as_path(),
-            )?;
-            Ok(serde_json::to_value(conflicts).unwrap())
-        }
-        "copy_paths" => {
-            let result = ops::copy_paths(
-                &arg_strings(args, "sources")?,
-                arg_path(args, "destDir")?.as_path(),
-                parse_conflict(args)?,
-            )?;
-            Ok(serde_json::to_value(result).unwrap())
-        }
-        "move_paths" => {
-            let result = ops::move_paths(
-                &arg_strings(args, "sources")?,
-                arg_path(args, "destDir")?.as_path(),
-                parse_conflict(args)?,
-            )?;
-            Ok(serde_json::to_value(result).unwrap())
+                &arg_path(args, "destDir")?,
+                &plan,
+                &choices,
+                cmd == "move_paths",
+            ) {
+                Ok(result) => Ok(json!(result)),
+                Err(ops::TransferError::ReviewChanged) => Ok(json!({"reviewChanged":true})),
+                Err(ops::TransferError::Failed(message)) => Err(message),
+            }
         }
         "create_folder" => {
             let result = ops::create_folder(

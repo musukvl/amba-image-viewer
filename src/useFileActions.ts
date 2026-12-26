@@ -1,12 +1,12 @@
 import { actionsFor } from "./storage";
 import { useState, useRef, useEffect } from "react";
-import { type DeleteTarget, copyPaths, createFolder, errorMessage, listDir, movePaths,
-  readClipboardFiles, transferSources, renamePath, previewDelete, deletePaths, watchFolder, writeClipboardFiles } from "./backend";
+import { type DeleteTarget, executeTransfer, createFolder, errorMessage, listDir, planTransfer,
+  readClipboardFiles, renamePath, previewDelete, deletePaths, watchFolder, writeClipboardFiles } from "./backend";
 import { commandTarget, navigationAfterRename, renameSelection, toSelection } from "./session";
 import { actionableSelection as actionableSelectionItems, deleteSelectionPaths, selectionFromItems, selectedItems, type SelectionState } from "./selection";
 import type { ConflictChoice, RenameTarget } from "./types";
 import { isFolderAncestor, parentPath, rebasePath } from "./format";
-import { detectConflicts, fileName, nextUntitledName, transferSummary } from "./transfer";
+import { fileName, nextUntitledName, transferSummary } from "./transfer";
 import { transfer, type Decision } from "./transferController";
 import type { useFolderSession } from "./useFolderSession";
 type ClipboardState = {
@@ -32,7 +32,7 @@ export function useFileActions(
     confirmed: DeleteTarget[];
   } | null>(null);
   const transferRef = useRef(false);
-  const [conflict, setConflict] = useState<{name: string; resolve: (value: Decision | null) => void} | null>(null);
+  const [conflict, setConflict] = useState<{name: string; targets: string[]; resolve: (value: Decision | null) => void} | null>(null);
   const [applyToRest, setApplyToRest] = useState(false);
 
   async function startTransfer(sources: string[], destDir: string, mode: "copy" | "cut") {
@@ -42,13 +42,17 @@ export function useFileActions(
     if (!sources.length || transferRef.current) return;
     transferRef.current = true;
     try {
-      const planned = sources.length > 1 ? await transferSources(sources) : sources;
-      const { outcomes, cancelled } = await transfer({ sources: planned, destDir, mode }, {
-        conflicts: detectConflicts,
-        execute: mode === "copy" ? copyPaths : movePaths,
-        decide: source => new Promise(resolve => {
+      const { outcomes, cancelled } = await transfer({ sources, destDir, mode }, {
+        plan: planTransfer,
+        execute: executeTransfer,
+        reviewAgain: () => window.confirm(
+          "Files changed during review. No files were transferred. Start a new review and discard previous choices?",
+        ),
+        decide: item => new Promise(resolve => {
           setApplyToRest(false);
-          setConflict({name: fileName(source), resolve});
+          const targets = [...new Set([...item.destinations, ...item.obsolete]
+            .filter(file => file.revision !== "NotFound").map(file => file.path))];
+          setConflict({name: fileName(item.source), targets, resolve});
         }),
       });
       const done = outcomes.filter(o => o.status === "completed" && o.step !== "trash").length;
@@ -68,6 +72,7 @@ export function useFileActions(
 
   const conflictDialog = conflict && {
     name: conflict.name,
+    targets: conflict.targets,
     isDir: entries.some(entry => entry.name === conflict.name && entry.isDir),
     applyToRest,
     onApplyToRestChange: setApplyToRest,

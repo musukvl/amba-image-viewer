@@ -260,12 +260,6 @@ pub fn shot_for_path(path: &Path) -> Option<Photoshot> {
     crate::folder_cache::shot_for_path(path)
 }
 
-pub fn is_rendering_path(path: &Path) -> bool {
-    shot_for_path(path)
-        .map(|shot| shot.is_rendering(path))
-        .unwrap_or(false)
-}
-
 pub fn display_image_path(path: &Path) -> PathBuf {
     if folders::is_jpeg_path(path) {
         return path.to_path_buf();
@@ -281,14 +275,21 @@ pub fn display_image_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-pub fn shot_members_for_ops(path: &Path) -> Vec<PathBuf> {
-    let Some(shot) = shot_for_path(path) else {
+#[cfg(test)]
+fn shot_members_for_ops(path: &Path) -> Vec<PathBuf> {
+    let dir = crate::folder_cache::snapshot(path.parent().unwrap(), true).unwrap();
+    operation_members(path, &dir)
+}
+
+pub fn operation_members(path: &Path, dir: &crate::folder_cache::Directory) -> Vec<PathBuf> {
+    let Some(name) = path.file_name() else { return vec![path.to_owned()] };
+    let Some(shot) = dir.shot_for_member(&dir.canonical.join(name)) else {
         return vec![path.to_path_buf()];
     };
     if shot.is_rendering(path) {
         let mut members = vec![path.to_path_buf()];
-        if let Some(sidecar) = folders::find_sidecar(path).filter(|p| p.is_file()) {
-            members.push(sidecar);
+        if let Some(i) = dir.names.jpeg_sidecar(path).filter(|&i| !dir.entries[i].is_dir) {
+            members.push(dir.entries[i].native.clone());
         }
         return members;
     }

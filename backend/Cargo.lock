@@ -36,6 +36,7 @@ dependencies = [
  "memchr",
  "notify",
  "quick-xml",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

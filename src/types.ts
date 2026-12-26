@@ -121,6 +121,13 @@ export type ThumbnailResult = {
 export type ConflictChoice = "replace" | "skip" | "keepBoth";
 
 export type ReviewedFile = { path: string; revision: string };
+export type TransferReview = {
+  source: string;
+  conflict: boolean;
+  members: ReviewedFile[];
+  destinations: ReviewedFile[];
+  obsolete: ReviewedFile[];
+};
 export type FileOutcome = {
   path: string;
   destination: string | null;

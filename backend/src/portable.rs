@@ -16,15 +16,36 @@ use windows::{
         Storage::{EnhancedStorage::{PKEY_FileName, PKEY_Size}, FileSystem::FILE_FLAG_DELETE_ON_CLOSE},
         System::{Com::IStream, SystemServices::{SFGAO_FILESYSTEM, SFGAO_FOLDER, SFGAO_HIDDEN}},
         UI::Shell::{BHID_Stream, FOLDERID_ComputerFolder, IShellItem, IShellItem2,
-            SHCreateItemFromParsingName, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY},
+            SHCreateItemFromIDList, SHGetIDListFromObject, ILGetSize, ILFree,
+            SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY},
     },
-    core::{HSTRING, Interface},
+    core::Interface,
 };
 
 #[derive(Clone)]
 struct Item {
     parsing_name: String,
+    pidl: Arc<[u8]>,
     entry: folders::FolderEntry,
+}
+
+// MTP parsing names (notably Pixel storage IDs) cannot always be parsed back.
+// Copy the complete absolute PIDL so each worker creates its own apartment-local item.
+fn shell_id(item: &IShellItem) -> windows::core::Result<Arc<[u8]>> {
+    unsafe {
+        let id = SHGetIDListFromObject(item)?;
+        let len = ILGetSize(Some(id)) as usize;
+        let bytes = Arc::from(std::slice::from_raw_parts(id.cast::<u8>(), len));
+        ILFree(Some(id));
+        Ok(bytes)
+    }
+}
+
+impl Item {
+    fn reopen(&self) -> windows::core::Result<IShellItem> {
+        // The shell provided the immutable, terminated list and it outlives this call.
+        unsafe { SHCreateItemFromIDList(self.pidl.as_ptr().cast()) }
+    }
 }
 
 static ITEMS: LazyLock<Mutex<HashMap<String, Item>>> = LazyLock::new(Default::default);
@@ -62,7 +83,7 @@ fn describe(item: IShellItem, parent: Option<&str>) -> Option<Item> {
         name, path, size, is_dir, is_arw: false, is_photoshot: false, is_rendering: false,
         created_ms: None, modified_ms: None, display_path: None, members: vec![], native: Default::default(),
     };
-    Some(Item { parsing_name, entry })
+    Some(Item { parsing_name, pidl: shell_id(&item).ok()?, entry })
 }
 
 #[cfg(test)]
@@ -77,6 +98,11 @@ mod tests {
         let original = std::fs::read(&source).unwrap();
         let item = Item {
             parsing_name: source.to_string_lossy().to_string(),
+            pidl: shell::apartment(|| {
+                let file = unsafe { windows::Win32::UI::Shell::SHCreateItemFromParsingName(
+                    &windows::core::HSTRING::from(source.as_os_str()), None)? };
+                shell_id(&file)
+            }).unwrap(),
             entry: folders::FolderEntry {
                 name: "photo 1.jpg".into(), path: "device://test/photo%201.jpg".into(),
                 is_dir: false, is_jpeg: true, is_hidden: false, size: original.len() as u64,
@@ -97,9 +123,7 @@ fn enumerate(parent: Option<&Item>) -> Result<Vec<folders::FolderEntry>, String>
     let items = shell::apartment(|| {
         let folder = match parent {
             None => shell::known_folder(&FOLDERID_ComputerFolder)?,
-            Some(item) => unsafe {
-                SHCreateItemFromParsingName(&HSTRING::from(&item.parsing_name), None)?
-            },
+            Some(item) => item.reopen()?,
         };
         let mut items = Vec::new();
         shell::children(&folder, |child| {
@@ -151,11 +175,8 @@ fn preview(item: &Item) -> Result<Arc<NamedTempFile>, String> {
             .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0).open(path)
     }).map_err(|err| err.to_string())?;
     shell::apartment(|| {
-        // SAFETY: the name came from Explorer. The COM stream and writable
-        // buffer live for the complete synchronous read on this thread.
-        let source: IShellItem = unsafe {
-            SHCreateItemFromParsingName(&HSTRING::from(&item.parsing_name), None)?
-        };
+        // The COM stream and writable buffer live for the synchronous read.
+        let source = item.reopen()?;
         let stream: IStream = unsafe { source.BindToHandler(None, &BHID_Stream)? };
         let mut buf = vec![0u8; 64 * 1024];
         let mut total = 0u64;
