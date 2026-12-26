@@ -106,3 +106,68 @@ fn reviewed_commands_cross_the_json_lines_bridge() {
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
 }
+
+// The test process and the running viewer backend have separate handle tables.
+// AMBA_TEST_SHARE may be a writable mounted SMB test directory or a UNC path.
+#[test]
+fn viewer_releases_original_for_independent_replace() {
+    let dir = match std::env::var_os("AMBA_TEST_SHARE") {
+        Some(share) => tempfile::tempdir_in(share).unwrap(),
+        None => tempfile::tempdir().unwrap(),
+    };
+    let photo = dir.path().join("view.jpg");
+    let other = dir.path().join("replacement.jpg");
+    image::RgbImage::new(12, 8).save(&photo).unwrap();
+    image::RgbImage::new(16, 8).save(&other).unwrap();
+    let mut backend = Command::new(env!("CARGO_BIN_EXE_amba-backend"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(backend.stdout.take().unwrap());
+    let mut request = |cmd: &str, args: Value| {
+        writeln!(
+            backend.stdin.as_mut().unwrap(),
+            "{}",
+            json!({"cmd":cmd,"args":args,"id":1})
+        )
+        .unwrap();
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        let response: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(response["ok"], true, "{line}");
+        response["result"].clone()
+    };
+    for cmd in ["read_image_path", "image_histogram", "load_thumbnail"] {
+        request(cmd, json!({"path":photo}));
+    }
+    let before = std::fs::read(&photo).unwrap();
+    let reviewed = request("preview_positions", json!({"paths":[photo]}));
+    let mut options = std::fs::File::options();
+    options.read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    let exclusive = options.open(&photo).unwrap();
+    #[cfg(windows)]
+    {
+        let response = request(
+            "set_photo_positions",
+            json!({"paths":[photo],"reviewed":reviewed,"latitude":2.0,"longitude":3.0}),
+        );
+        assert_eq!(response["outcomes"][0]["status"], "failed");
+    }
+    drop(exclusive);
+    assert_eq!(before, std::fs::read(&photo).unwrap());
+    let saved = request(
+        "set_photo_positions",
+        json!({"paths":[photo],"reviewed":reviewed,"latitude":2.0,"longitude":3.0}),
+    );
+    assert_eq!(saved["outcomes"][0]["status"], "completed");
+    std::fs::rename(&other, &photo).unwrap();
+    assert_eq!(image::image_dimensions(&photo).unwrap(), (16, 8));
+    drop(backend.stdin.take());
+    assert!(backend.wait().unwrap().success());
+}
