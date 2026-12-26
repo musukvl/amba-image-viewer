@@ -413,10 +413,13 @@ fn apply_xmp(result: &mut FileMetadata, xmp: XmpSummary, inherited: bool) {
     }
     fill_if_empty(&mut result.rating, xmp.rating);
     if !inherited {
-        result.title = xmp.title;
-        result.description = xmp.description;
-        result.label = xmp.label;
-        result.keywords = xmp.keywords;
+        result.title = xmp.title.or(result.title.take());
+        result.description = xmp.description.or(result.description.take());
+        result.label = xmp.label.or(result.label.take());
+        // A nonempty sidecar list replaces the embedded list as a whole.
+        if !xmp.keywords.is_empty() {
+            result.keywords = xmp.keywords;
+        }
     }
 }
 
@@ -865,6 +868,33 @@ mod tests {
         let listing = crate::folder_cache::open_directory(dir.path(), false).unwrap();
         assert!(folder_locations(&listing, true).unwrap().points.is_empty());
         assert!(folder_locations(&listing, false).unwrap().needs_scan);
+    }
+
+    #[test]
+    fn direct_sidecar_only_replaces_present_descriptive_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let jpeg = dir.path().join("photo.jpg");
+        let sidecar = dir.path().join("photo.jpg.xmp");
+        write_plain_jpeg(&jpeg);
+        embed_xmp(&jpeg, r#"<rdf:Description dc:title="Lake" dc:description="Morning" xmp:Label="Green">
+            <dc:subject><rdf:Bag><rdf:li>water</rdf:li></rdf:Bag></dc:subject>
+        </rdf:Description>"#);
+        fs::write(&sidecar, r#"<rdf:Description xmp:Rating="2"/>"#).unwrap();
+        let data = read_metadata(&jpeg).unwrap();
+        assert_eq!(data.rating.as_deref(), Some("2"));
+        assert_eq!(data.title.as_deref(), Some("Lake"));
+        assert_eq!(data.description.as_deref(), Some("Morning"));
+        assert_eq!(data.label.as_deref(), Some("Green"));
+        assert_eq!(data.keywords, ["water"]);
+
+        fs::write(&sidecar, r#"<rdf:Description dc:title="Sea" dc:description="Evening" xmp:Label="Blue">
+            <dc:subject><rdf:Bag><rdf:li>sky</rdf:li><rdf:li>boat</rdf:li></rdf:Bag></dc:subject>
+        </rdf:Description>"#).unwrap();
+        let data = read_metadata(&jpeg).unwrap();
+        assert_eq!(data.title.as_deref(), Some("Sea"));
+        assert_eq!(data.description.as_deref(), Some("Evening"));
+        assert_eq!(data.label.as_deref(), Some("Blue"));
+        assert_eq!(data.keywords, ["sky", "boat"]);
     }
 
     #[test]
