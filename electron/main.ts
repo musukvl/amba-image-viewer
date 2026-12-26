@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { shellSettings } from "./settings.js";
 import { BackendProcess } from "./backend-process.js";
+import { showWindowsChooser } from "./windows-chooser.js";
 import { allowMediaPath, handleMediaProtocol, registerMediaScheme } from "./media.js";
 import { installLinuxDesktopIcon } from "./linux-desktop.js";
 import { electronThumbnailsAvailable, loadThumbnail } from "./thumbnails.js";
@@ -143,12 +144,13 @@ app.whenReady().then(() => {
         : thumb;
     }
     if (cmd === "open_with") {
+      if (process.platform !== "win32") return backend.invoke(cmd, { path: args.path });
       const owner = BrowserWindow.fromWebContents(_event.sender);
-      const handle = process.platform === "win32" ? owner?.getNativeWindowHandle() : undefined;
-      return backend.invoke(cmd, {
-        path: args.path,
-        owner: handle && (handle.length === 8 ? handle.readBigUInt64LE() : handle.readUInt32LE()).toString(),
-      });
+      if (!owner || owner.isDestroyed()) throw new Error("The viewer window has closed");
+      backend.start();
+      return showWindowsChooser(owner.getNativeWindowHandle(), backend.pid, (handle) =>
+        backend.invoke(cmd, { path: args.path, owner: handle }),
+      );
     }
     if (cmd === "read_image_url") {
       const filePath = String(args.path ?? "");

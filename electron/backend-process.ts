@@ -31,6 +31,10 @@ export class BackendProcess extends EventEmitter {
   private pending = new Map<number, Pending>();
   private buffer = "";
 
+  get pid(): number | undefined {
+    return this.child?.pid;
+  }
+
   start(): void {
     if (this.child) {
       return;

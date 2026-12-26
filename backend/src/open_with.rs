@@ -12,7 +12,12 @@ fn choose(path: &Path, owner: Option<usize>) -> Result<(), String> {
     use windows::{
         Win32::{
             Foundation::{ERROR_CANCELLED, E_ABORT, HWND},
-            UI::Shell::{OAIF_EXEC, OPENASINFO, SHOpenWithDialog},
+            UI::{
+                Shell::{OAIF_EXEC, OPENASINFO, SHOpenWithDialog},
+                WindowsAndMessaging::{
+                    GetForegroundWindow, IsIconic, IsWindowVisible, SetForegroundWindow,
+                },
+            },
         },
         core::{HSTRING, PCWSTR},
     };
@@ -30,6 +35,18 @@ fn choose(path: &Path, owner: Option<usize>) -> Result<(), String> {
     })
     .or_else(|err| {
         if err.code() == ERROR_CANCELLED.to_hresult() || err.code() == E_ABORT {
+            // The shell normally reactivates the owner. Only fill a focus gap
+            // on cancellation, never take focus from another application.
+            if let Some(hwnd) = parent {
+                unsafe {
+                    if GetForegroundWindow().0.is_null()
+                        && IsWindowVisible(hwnd).as_bool()
+                        && !IsIconic(hwnd).as_bool()
+                    {
+                        let _ = SetForegroundWindow(hwnd);
+                    }
+                }
+            }
             Ok(())
         } else {
             Err(format!("Could not open the Windows app chooser: {err}"))
