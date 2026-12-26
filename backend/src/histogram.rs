@@ -82,6 +82,7 @@ pub fn image_histogram(path: &Path) -> Result<Histogram, String> {
         luminance,
     };
     if let Ok(mut guard) = histogram_cache().lock() {
+        if guard.len() >= 128 { guard.clear(); }
         guard.insert(viewable, (stamp, histogram.clone()));
     }
     Ok(histogram)

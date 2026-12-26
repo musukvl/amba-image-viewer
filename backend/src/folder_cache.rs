@@ -22,6 +22,7 @@ pub struct Directory {
     pub shots: Vec<Photoshot>,
     pub cards: Vec<FolderEntry>,
     by_member: HashMap<PathBuf, usize>,
+    pub names: photoshot::Names,
 }
 
 impl Directory {
@@ -58,16 +59,19 @@ fn file_stamp(path: &Path) -> String {
     match fs::metadata(path) {
         Ok(metadata) => format!(
             "{}:{}:{}",
-            path.to_string_lossy(),
+            folders::local_fs_ui_path(path),
             modified_ms(&metadata).unwrap_or(0),
             metadata.len()
         ),
-        Err(_) => format!("{}:missing", path.to_string_lossy()),
+        Err(_) => format!("{}:missing", folders::local_fs_ui_path(path)),
     }
 }
 
 pub fn shot_stamp(shot: &Photoshot) -> String {
-    shot.members().map(|m| file_stamp(&m.path)).collect::<Vec<_>>().join("|")
+    shot.members()
+        .map(|m| file_stamp(&m.path))
+        .collect::<Vec<_>>()
+        .join("|")
 }
 
 pub fn path_stamp(path: &Path) -> String {
@@ -118,8 +122,7 @@ fn load_directory(
             return Ok(directory);
         }
     }
-    let shots = photoshot::group_folder(&canonical, &entries);
-    let cards = photoshot::project(&shots, &entries);
+    let (shots, cards, names) = photoshot::project(&entries);
     let mut by_member = HashMap::new();
     for (index, shot) in shots.iter().enumerate() {
         for member in shot.members().chain(&shot.renderings) {
@@ -132,6 +135,7 @@ fn load_directory(
         shots,
         cards,
         by_member,
+        names,
     });
     if let Ok(mut guard) = cache().lock() {
         // A watch event or a write may have invalidated this read while it was in flight.
@@ -225,14 +229,13 @@ pub fn store_gps(path: &Path, stamp: &str, value: Option<(f64, f64)>) {
     }
 }
 
-pub fn folder_stamp(directory: &Directory) -> String {
-    directory
-        .cards
-        .iter()
-        .flat_map(|entry| &entry.members)
-        .map(|path| file_stamp(&folders::decode_ui_path(path)))
-        .collect::<Vec<_>>()
-        .join("|")
+pub fn folder_stamp(directory: &Directory) -> Result<String, String> {
+    let mut stamps = vec![];
+    for member in directory.cards.iter().flat_map(|card| &card.members) {
+        crate::workers::checkpoint()?;
+        stamps.push(file_stamp(&folders::decode_ui_path(member)));
+    }
+    Ok(stamps.join("|"))
 }
 
 pub fn cached_geo_points(folder: &Path, show_hidden: bool, stamp: &str) -> Option<Vec<GeoPoint>> {
@@ -279,6 +282,88 @@ pub fn invalidate(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "set AMBA_BENCH_FOLDER to a mounted or local folder"]
+    fn measure_opens() {
+        let path = PathBuf::from(std::env::var_os("AMBA_BENCH_FOLDER").unwrap());
+        for _ in 0..2 {
+            folders::LISTINGS.with(|n| n.set(0));
+            let start = std::time::Instant::now();
+            let d = open_directory(&path, false).unwrap();
+            eprintln!(
+                "{} entries, {} cards, {:?}, {} listing(s)",
+                d.entries.len(),
+                d.cards.len(),
+                start.elapsed(),
+                folders::LISTINGS.with(|n| n.get())
+            );
+            assert_eq!(folders::LISTINGS.with(|n| n.get()), 1);
+        }
+    }
+
+    #[test]
+    fn one_enumeration_per_open() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in 0..1000 {
+            fs::write(dir.path().join(format!("{n}.jpg")), []).unwrap();
+        }
+        for name in [
+            "raw.ARW",
+            "raw.ARW.jpg",
+            "raw.JPG",
+            "raw.xmp",
+            "raw.ARW.xmp",
+            "0.jpg.xmp",
+            "0.xmp",
+            ".hidden.jpg",
+        ] {
+            fs::write(dir.path().join(name), []).unwrap();
+        }
+        for _ in 0..2 {
+            folders::LISTINGS.with(|n| n.set(0));
+            let start = std::time::Instant::now();
+            let d = open_directory(dir.path(), false).unwrap();
+            eprintln!(
+                "open {:?} in {} listing(s)",
+                start.elapsed(),
+                folders::LISTINGS.with(|n| n.get())
+            );
+            assert_eq!(folders::LISTINGS.with(|n| n.get()), 1);
+            assert_eq!(d.cards.len(), 1002);
+            assert!(d.shots[0].sidecars[0].path.ends_with("0.jpg.xmp"));
+        }
+    }
+
+    // APFS rejects invalid byte sequences in filenames.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn native_stems_never_alias_lossy_labels_or_case_collisions() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        for stem in [b'A', b'a', 254, 255] {
+            for ext in ["ARW", "jpg", "xmp"] {
+                let name = [vec![stem, b'.'], ext.as_bytes().to_vec()].concat();
+                fs::write(dir.path().join(std::ffi::OsStr::from_bytes(&name)), []).unwrap();
+            }
+        }
+        let d = open_directory(dir.path(), false).unwrap();
+        let count = if dir.path().join("A.ARW").canonicalize().unwrap()
+            == dir.path().join("a.ARW").canonicalize().unwrap()
+        {
+            3
+        } else {
+            4
+        };
+        assert_eq!(d.cards.len(), count);
+        for shot in &d.shots {
+            assert_eq!(shot.members().count(), 3);
+            for m in shot.members() {
+                assert_eq!(m.path.file_stem(), shot.path.file_stem());
+                assert_eq!(folders::decode_ui_path(&folders::ui_path(&m.path)), m.path);
+            }
+        }
+    }
 
     #[test]
     fn projections_and_members_follow_snapshot_invalidation() {

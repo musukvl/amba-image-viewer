@@ -1,110 +1,46 @@
 import { useEffect, useRef, useState } from "react";
-import { errorMessage, loadThumbnail } from "./backend";
+import { loadThumbnail } from "./backend";
+import { ThumbnailQueue } from "./thumbnailQueue";
 import type { FolderEntry, ThumbnailResult } from "./types";
 
-const THUMB_CONCURRENCY = 4;
-
 export function useThumbnails(
-  jpegEntries: FolderEntry[],
+  visible: FolderEntry[],
   previewKeys: Map<string, string>,
   folderView: boolean,
   setOperation: (id: string, message: string | null) => void,
 ) {
+  const [queue] = useState(() => new ThumbnailQueue(loadThumbnail));
+  const cache = useRef(new Map<string, ThumbnailResult>());
   const [thumbnails, setThumbnails] = useState<Record<string, ThumbnailResult>>({});
-  const thumbnailsRef = useRef(thumbnails);
-  thumbnailsRef.current = thumbnails;
 
   useEffect(() => {
-    let cancelled = false;
-    setThumbnails((current) =>
-      Object.fromEntries(
-        Object.entries(current).filter(
-          ([path, thumb]) => previewKeys.has(path) && thumb.revision === previewKeys.get(path),
-        ),
-      ),
-    );
-    async function loadThumbs() {
-      if (!folderView) {
-        setOperation("thumbnails", null);
-        return;
-      }
-      const pending = jpegEntries.filter((entry) => {
-        const thumb = thumbnailsRef.current[entry.path];
-        if (!thumb) {
-          return true;
-        }
-        return thumb.revision !== previewKeys.get(entry.path);
-      });
-      if (pending.length === 0) {
-        setOperation("thumbnails", null);
-        return;
-      }
-      setOperation("thumbnails", "loading thumbnails");
-      let index = 0;
-      const batch: Record<string, ThumbnailResult> = {};
-      let flushTimer: number | null = null;
-      function flushBatch() {
-        flushTimer = null;
-        const next = { ...batch };
-        for (const key of Object.keys(batch)) {
-          delete batch[key];
-        }
-        if (!cancelled && Object.keys(next).length > 0) {
-          setThumbnails((current) => ({ ...current, ...next }));
-        }
-      }
-      function queueThumb(path: string, thumb: ThumbnailResult) {
-        batch[path] = thumb;
-        if (flushTimer == null) {
-          flushTimer = window.setTimeout(flushBatch, 32);
-        }
-      }
-      async function worker() {
-        while (!cancelled && index < pending.length) {
-          const entry = pending[index];
-          index += 1;
-          try {
-            const thumb = await loadThumbnail(
-              entry.displayPath ?? entry.path,
-              previewKeys.get(entry.path),
-            );
-            if (!cancelled) {
-              queueThumb(entry.path, {
-                ...thumb,
-                path: entry.path,
-                revision: previewKeys.get(entry.path),
-              });
-            }
-          } catch (err: unknown) {
-            if (!cancelled) {
-              queueThumb(entry.path, {
-                path: entry.path,
-                revision: previewKeys.get(entry.path),
-                url: null,
-                source: "missing",
-                error: errorMessage(err),
-              });
-            }
-          }
-        }
-      }
-      await Promise.all(
-        Array.from({ length: Math.min(THUMB_CONCURRENCY, pending.length) }, () => worker()),
-      );
-      if (flushTimer != null) {
-        window.clearTimeout(flushTimer);
-      }
-      flushBatch();
-      if (!cancelled) {
-        setOperation("thumbnails", null);
-      }
+    const current = cache.current;
+    for (const [path, thumb] of current) {
+      if (thumb.revision !== previewKeys.get(path)) current.delete(path);
     }
-    void loadThumbs();
+    const items = (folderView ? visible : []).flatMap(entry => {
+      const revision = previewKeys.get(entry.path);
+      if (!revision || current.has(entry.path)) return [];
+      return [{ path: entry.path, source: entry.displayPath ?? entry.path, revision }];
+    });
+    let timer: number | undefined;
+    function flush() {
+      timer = undefined;
+      setThumbnails(Object.fromEntries(current));
+    }
+    flush();
+    if (items.length) setOperation("thumbnails", "loading thumbnails");
+    queue.update(items, ({ path, revision }, result) => {
+      current.set(path, { ...result, path, revision });
+      if (current.size > 512) current.delete(current.keys().next().value!);
+      timer ??= window.setTimeout(flush, 24);
+    }, () => setOperation("thumbnails", null));
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
+      queue.clear();
       setOperation("thumbnails", null);
     };
-  }, [folderView, jpegEntries, previewKeys, setOperation]);
+  }, [folderView, visible, previewKeys, queue, setOperation]);
 
   return thumbnails;
 }

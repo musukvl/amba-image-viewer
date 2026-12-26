@@ -48,7 +48,7 @@ export function useFolderSession(
       try {
         const folderPath = mode === "parent" ? await parentFolder(path) : path;
         if (id !== generation.current) return null;
-        const folder = await openFolder(folderPath, filter);
+        const folder = await openFolder(folderPath, filter, navigation && folderPath !== active.current);
         if (id !== generation.current) return null;
         active.current = folder.path;
         hidden.current = filter;
@@ -61,7 +61,7 @@ export function useFolderSession(
           showHidden: filter,
         });
         if (navigation) {
-          setAddressValue(folder.path);
+          setAddressValue(folder.location?.displayPath ?? folder.path);
           notify("");
         }
         return folder;
@@ -134,7 +134,7 @@ export function useFolderSession(
     setAddressValue,
     navigateTo,
     refreshFolder,
-    goUp: () => load(currentFolder, "parent"),
+    goUp: () => session.folder.location ? navigateTo(session.folder.location.parent) : load(currentFolder, "parent"),
     setShowHidden: (value: boolean) => void load(currentFolder, "refresh", value),
   };
 }

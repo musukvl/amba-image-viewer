@@ -7,6 +7,7 @@ import {
   inspectorTarget,
   initialSession,
   metadataRevision,
+  navigationAfterRename,
   openWithTarget,
   previewFile,
   previewRevision,
@@ -19,8 +20,8 @@ import { selectedItems, selectionFromItems } from "./selection";
 import type { FolderEntry } from "./types";
 import type { OpenFolderResult } from "./backend";
 
-function fixture(path = "/photos"): OpenFolderResult {
-  const entries: FolderEntry[] = ["A.arw", "A.jpg", "A.xmp", "B.jpg"].map((name) => ({
+function fixture(path = "/photos", stem = "A"): OpenFolderResult {
+  const entries: FolderEntry[] = [`${stem}.arw`, `${stem}.jpg`, `${stem}.xmp`, "B.jpg"].map((name) => ({
     name,
     path: path + "/" + name,
     isDir: false,
@@ -58,6 +59,46 @@ const selected = sessionReducer(first, {
   type: "select",
   selection: selectionFromItems([card]),
   focus: sidecar.path,
+});
+
+describe("navigation after rename", () => {
+  it.each(["grid", "viewer"] as const)("keeps the focused JPEG in the %s after a shot rename", mode => {
+    const before = sessionReducer(first, {
+      ...accept, folder: fixture("/photos", "Old"),
+      target: { path: "/photos/Old.jpg", mode: mode === "grid" ? "inspect" : "open", scope: "card" },
+    });
+    const target = navigationAfterRename(before, { kind: "shot", path: "/photos/Old.arw", name: "Old" }, [
+      ["/photos/Old.arw", "/photos/A.arw"],
+      ["/photos/Old.jpg", "/photos/A.jpg"],
+    ]);
+    const after = sessionReducer(before, { ...accept, target });
+    expect(centerMode(after.selection)).toBe(mode);
+    expect(after.focus).toBe("/photos/A.jpg");
+    expect(selectedItems(after.selection)[0].rowPath).toBeUndefined();
+  });
+
+  it.each([
+    ["/photos", "/holiday", "/holiday/day"],
+    ["/photos/day", "/photos/holiday", "/photos/holiday"],
+  ])("restores the open JPEG after renaming %s via its menu", (path, to, renamed) => {
+    const current = fixture("/photos/day");
+    const before = sessionReducer(first, { ...accept, folder: current });
+    const target = navigationAfterRename(before, {
+      kind: "folder", name: path.split("/").pop()!, path, viewerPath: "/photos/day/A.jpg",
+    }, [[path, to]]);
+    const after = sessionReducer(before, { ...accept, folder: fixture(renamed), target });
+    expect(centerMode(after.selection)).toBe("viewer");
+    expect(after.focus).toBe(renamed + "/A.jpg");
+  });
+
+  it.each(["inspect", "open"] as const)("preserves %s mode on a direct folder rename", mode => {
+    const before = sessionReducer(first, { ...accept, target: { path: "/photos/B.jpg", mode } });
+    const target = navigationAfterRename(before, { kind: "folder", name: "photos", path: "/photos" },
+      [["/photos", "/new"]]);
+    const after = sessionReducer(before, { ...accept, folder: fixture("/new"), target });
+    expect(centerMode(after.selection)).toBe(centerMode(before.selection));
+    expect(after.focus).toBe("/new/B.jpg");
+  });
 });
 
 describe("folder session", () => {
@@ -247,4 +288,34 @@ describe("folder session", () => {
     fresh.entries[1].modifiedMs = 2;
     expect(previewRevision(fresh.shots[0], updated)).not.toBe(id);
   });
+});
+
+it("keeps tree file commands separate from grid and viewer commands across refresh", async () => {
+  const { commandTarget, renameSelection, toSelection } = await import("./session");
+  const raw = folder.entries[0];
+  const row = resolveRow(sidecar, index);
+  expect(commandTarget(row, index).path).toBe(sidecar.path);
+  expect(renameSelection(row, index).kind).toBe("file");
+  expect(renameSelection(toSelection(row), index).kind).toBe("shot");
+  expect(openWithTarget(row, row.rowPath, index)).toBe(sidecar);
+  const refreshed = sessionReducer(selected, { ...accept, keep: true });
+  expect(selectedItems(refreshed.selection)[0].rowPath).toBe(sidecar.path);
+  const embedded = { ...folder.shots[0], displayPath: null, isArw: true };
+  const rawOnly = indexFolder({ ...folder, entries: [raw], shots: [embedded] });
+  expect(previewFile(embedded, rawOnly).name).toBe(raw.name);
+  expect(openWithTarget(embedded, undefined, rawOnly)).toBe(raw);
+});
+
+it("keeps a shot selected when a tree range ends on its sidecar or after a shot rename", () => {
+  const raw = folder.entries[0];
+  const range = treeRange(folder.entries, raw.path, sidecar.path, index)!;
+  expect(range).toHaveLength(1);
+  expect(range[0].rowPath).toBeUndefined();
+  expect(range[0].path).toBe(raw.path);
+  const renamed = sessionReducer(selected, {
+    ...accept, target: { path: sidecar.path, mode: "inspect", scope: "card" },
+  });
+  expect(renamed.focus).toBe(sidecar.path);
+  expect(selectedItems(renamed.selection)).toEqual(range);
+  expect(centerMode(renamed.selection)).toBe("grid");
 });

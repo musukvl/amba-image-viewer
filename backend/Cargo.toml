@@ -26,6 +26,9 @@ memchr = "2.8"
 arboard = { version = "3.7.0", default-features = false }
 tempfile = "3.27.0"
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
     "Win32_NetworkManagement_NetManagement",
@@ -35,6 +38,7 @@ windows = { version = "0.62", features = [
     "Win32_System_Com",
     "Win32_System_SystemServices",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
 ] }
 
 [profile.release]

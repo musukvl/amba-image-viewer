@@ -6,11 +6,11 @@ use std::{
 
 use serde::Serialize;
 
-use crate::state::home_dir;
-
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderEntry {
+    #[serde(skip)]
+    pub native: PathBuf,
     pub name: String,
     pub path: String,
     pub is_dir: bool,
@@ -77,6 +77,9 @@ pub fn local_fs_ui_path(path: &Path) -> String {
 }
 
 pub fn ui_path(path: &Path) -> String {
+    if path.to_str().is_none() {
+        return local_fs_ui_path(path);
+    }
     if let Some(network) = crate::network::network_ui_path(path) {
         return network;
     }
@@ -91,7 +94,7 @@ pub fn decode_ui_path(raw: &str) -> PathBuf {
         return PathBuf::from(raw.trim());
     }
     if let Some(hex) = raw.strip_prefix(NON_UTF8_PREFIX) {
-        if hex.len() % 2 == 0 {
+        if hex.is_ascii() && hex.len() % 2 == 0 {
             let mut bytes = Vec::with_capacity(hex.len() / 2);
             let mut valid = true;
             for index in (0..hex.len()).step_by(2) {
@@ -152,14 +155,6 @@ pub fn is_jpeg_path(path: &Path) -> bool {
     false
 }
 
-pub fn names_equal(left: &str, right: &str) -> bool {
-    if cfg!(windows) {
-        left.eq_ignore_ascii_case(right)
-    } else {
-        left == right
-    }
-}
-
 pub fn is_hidden_entry(name: &str, metadata: &fs::Metadata) -> bool {
     if name.starts_with('.') {
         return true;
@@ -217,7 +212,7 @@ fn looks_like_windows_path(text: &str) -> bool {
         || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
 }
 
-fn is_windows_drive_root_text(text: &str) -> bool {
+pub fn is_windows_drive_root_text(text: &str) -> bool {
     let bytes = text.as_bytes();
     (bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
         || (bytes.len() == 3
@@ -264,14 +259,26 @@ pub fn canonical_directory(path: &Path) -> Result<PathBuf, String> {
     if !metadata.is_dir() {
         return Err("Path is not a directory".to_string());
     }
-    fs::canonicalize(path)
-        .map(simplify_path)
-        .or_else(|_| Ok(path.to_path_buf()))
+    Ok(canonical_location(path))
+}
+
+fn canonical_location(path: &Path) -> PathBuf {
+    let resolved = simplify_path(fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()));
+    #[cfg(windows)]
+    if path
+        .to_str()
+        .is_some_and(|p| p.as_bytes().get(1) == Some(&b':'))
+        && resolved.to_str().is_some_and(crate::network::is_unc_path)
+    {
+        // Keep navigation and selection in the mapped drive's namespace.
+        return std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    }
+    resolved
 }
 
 pub fn parent_directory(path: &Path) -> Result<PathBuf, String> {
     fs::metadata(path).map_err(|err| io_error_message(err, path))?;
-    let canonical = simplify_path(fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+    let canonical = canonical_location(path);
     if is_windows_drive_root(&canonical) {
         return Ok(canonical);
     }
@@ -302,6 +309,7 @@ fn entry_from_path(path: &Path) -> Result<FolderEntry, String> {
         is_rendering: false,
         display_path: None,
         members: Vec::new(),
+        native: path.to_owned(),
     })
 }
 
@@ -314,11 +322,17 @@ pub fn sort_entries(entries: &mut [FolderEntry]) {
     });
 }
 
+#[cfg(test)]
+thread_local! { pub static LISTINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 pub fn list_directory(path: &Path, show_hidden: bool) -> Result<Vec<FolderEntry>, String> {
     let canonical = canonical_directory(path)?;
     let mut entries = Vec::new();
+    #[cfg(test)]
+    LISTINGS.with(|n| n.set(n.get() + 1));
     let reader = fs::read_dir(&canonical).map_err(|err| io_error_message(err, &canonical))?;
     for item in reader {
+        crate::workers::checkpoint()?;
         let item = item.map_err(|err| io_error_message(err, &canonical))?;
         let entry_path = item.path();
         let entry = match entry_from_path(&entry_path) {
@@ -332,40 +346,6 @@ pub fn list_directory(path: &Path, show_hidden: bool) -> Result<Vec<FolderEntry>
     }
     sort_entries(&mut entries);
     Ok(entries)
-}
-
-pub fn list_ui_folder(raw_path: &str, show_hidden: bool) -> Result<Vec<FolderEntry>, String> {
-    if raw_path.trim().is_empty() {
-        return Err("Path not found".to_string());
-    }
-    if let Some(entries) = crate::network::list_network_folder(raw_path, show_hidden)? {
-        return Ok(entries);
-    }
-    let home = home_dir()?;
-    let decoded = decode_ui_path(raw_path);
-    let expanded = if let Some(text) = decoded.to_str() {
-        expand_user_path(text, &home)
-    } else {
-        decoded
-    };
-    list_directory(&expanded, show_hidden)
-}
-
-pub fn open_folder_path(raw_path: &str, show_hidden: bool) -> Result<OpenFolderResult, String> {
-    if raw_path.trim().is_empty() {
-        return Err("Path not found".to_string());
-    }
-    if let Some(result) = crate::network::open_network_folder(raw_path, show_hidden)? {
-        return Ok(result);
-    }
-    let home = home_dir()?;
-    let decoded = decode_ui_path(raw_path);
-    let expanded = if decoded.to_str().is_some() {
-        expand_user_path(decoded.to_str().unwrap_or(raw_path), &home)
-    } else {
-        decoded
-    };
-    folder_result(&expanded, show_hidden)
 }
 
 pub fn folder_result(local: &Path, show_hidden: bool) -> Result<OpenFolderResult, String> {
@@ -388,27 +368,9 @@ pub fn folder_result(local: &Path, show_hidden: bool) -> Result<OpenFolderResult
 /// Prefer `name.jpg.xmp` over `name.xmp`. Matching follows platform case rules and
 /// returns the actual on-disk path.
 pub fn find_sidecar(jpeg_path: &Path) -> Option<PathBuf> {
-    let parent = jpeg_path.parent()?;
-    let file_name = jpeg_path.file_name()?.to_str()?;
-    let preferred = format!("{file_name}.xmp");
-    let stem = jpeg_path.file_stem()?.to_str()?;
-    let alternate = format!("{stem}.xmp");
-
-    let mut preferred_match = None;
-    let mut alternate_match = None;
-    let reader = fs::read_dir(parent).ok()?;
-    for item in reader.flatten() {
-        let name = item.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if names_equal(name, &preferred) {
-            preferred_match = Some(item.path());
-        } else if names_equal(name, &alternate) {
-            alternate_match = Some(item.path());
-        }
-    }
-    preferred_match.or(alternate_match)
+    let directory = crate::folder_cache::snapshot(jpeg_path.parent()?, true).ok()?;
+    let index = directory.names.jpeg_sidecar(jpeg_path)?;
+    Some(directory.entries[index].native.clone())
 }
 
 #[cfg(test)]
@@ -438,6 +400,7 @@ mod tests {
             is_rendering: false,
             display_path: None,
             members: Vec::new(),
+            native: Default::default(),
         }
     }
 
@@ -485,11 +448,22 @@ mod tests {
         let hidden = list_directory(&dir, false).unwrap();
         let shown = list_directory(&dir, true).unwrap();
         assert_eq!(
-            hidden.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            hidden
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
             vec!["visible.txt"]
         );
-        assert!(shown.iter().any(|entry| entry.name == ".secret" && entry.is_hidden));
-        assert!(shown.iter().any(|entry| entry.name == "visible.txt" && !entry.is_hidden));
+        assert!(
+            shown
+                .iter()
+                .any(|entry| entry.name == ".secret" && entry.is_hidden)
+        );
+        assert!(
+            shown
+                .iter()
+                .any(|entry| entry.name == "visible.txt" && !entry.is_hidden)
+        );
     }
 
     #[test]
@@ -623,7 +597,10 @@ mod tests {
         assert!(!roots.is_empty());
         for root in roots {
             assert!(Path::new(&root).is_dir(), "{root} should be a directory");
-            assert!(!root.contains(r"\\?\"), "{root} should not use a verbatim prefix");
+            assert!(
+                !root.contains(r"\\?\"),
+                "{root} should not use a verbatim prefix"
+            );
         }
     }
 

@@ -16,7 +16,7 @@
     "dist": "npm run build && node scripts/stage-backend.mjs && electron-builder",
     "pack": "node scripts/stage-backend.mjs && electron-builder",
     "preview": "vite preview",
-    "start": "electron . --no-sandbox",
+    "start": "node scripts/electron-launch.mjs",
     "backend": "cargo build --manifest-path backend/Cargo.toml",
     "backend:test": "cargo test --manifest-path backend/Cargo.toml",
     "test": "vitest run",

@@ -2,12 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import {
   errorMessage,
   folderGeoPoints,
+  previewPositions, reportPositionProgress,
   savePhotoPositions,
   finishPositionEditor,
 } from "./backend";
 import { readLastPhotoPosition, writeLastPhotoPosition } from "./lastPosition";
 import { OsmMap } from "./map/OsmMap";
-import type { GeoPoint } from "./types";
+import type { GeoPoint, ReviewedFile, FileOutcome } from "./types";
 import "./App.css";
 
 function queryValue(name: string): string {
@@ -52,6 +53,12 @@ export function PositionEditor() {
       ? "Click the map to choose a position."
       : `Click the map to place ${paths.length} photos.`,
   );
+  const [targets, setTargets] = useState<ReviewedFile[]>([]);
+  const [results, setResults] = useState<FileOutcome[]>([]);
+  const failed = results.filter(r => r.status === "failed");
+  useEffect(() => {
+    void previewPositions(paths).then(setTargets, err => setStatus(errorMessage(err)));
+  }, [paths]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -109,15 +116,27 @@ export function PositionEditor() {
     }
     setSaving(true);
     try {
-      const message = await savePhotoPositions(paths, picked.latitude, picked.longitude);
-      writeLastPhotoPosition(picked);
-      await finishPositionEditor({
-        folder,
-        message,
-        paths,
-        latitude: picked.latitude,
-        longitude: picked.longitude,
-      });
+      const { reviewed, outcomes } = await savePhotoPositions(paths, picked.latitude, picked.longitude,
+        targets, failed.length ? failed.map(r => r.path) : undefined);
+      const all = new Map(results.map(r => [r.path, r]));
+      for (const result of outcomes) all.set(result.path, result);
+      const updated = [...all.values()];
+      setResults(updated);
+      setTargets(reviewed);
+      const count = updated.filter(r => r.status === "completed").length;
+      const message = `Set position on ${count} of ${updated.length} files`;
+      if (count) writeLastPhotoPosition(picked);
+      if (count === updated.length) {
+        await finishPositionEditor({ folder, message, paths, ...picked });
+      } else {
+        setStatus(message);
+        setSaving(false);
+        if (outcomes.some(r => r.status === "completed")) {
+          await reportPositionProgress({ folder, message, paths: outcomes.filter(r => r.status === "completed").map(r => r.path),
+            latitude: null, longitude: null });
+          void folderGeoPoints(folder, queryValue("showHidden") === "true").then(setFolderPoints, () => setFolderPoints([]));
+        }
+      }
     } catch (err: unknown) {
       setStatus(errorMessage(err).replace(/^Error invoking remote method 'amba:invoke': (?:Error: )?/, ""));
       setSaving(false);
@@ -137,13 +156,19 @@ export function PositionEditor() {
             ? `${picked.latitude.toFixed(6)}, ${picked.longitude.toFixed(6)}`
             : "No position chosen"}
         </span>
-        <button type="button" onClick={() => void save()} disabled={saving || !picked}>
-          Save
+        <button type="button" onClick={() => void save()} disabled={saving || !picked || !targets.length}>
+          {failed.length ? "Retry failed files" : "Save"}
         </button>
         <button type="button" onClick={() => void cancel()} disabled={saving}>
           Cancel
         </button>
       </header>
+      <details className="position-editor-status" open={!!results.length || targets.length <= 4}>
+        <summary>Files affected by Save ({results.length || targets.length})</summary>
+        {results.length ? results.map(r => <div key={r.path}>
+          {r.status} · {r.path} {r.error && `(${r.step}) ${r.error}`} {r.recoveryPaths.join(", ")}
+        </div>) : targets.map(({path}) => <div key={path}>{path}</div>)}
+      </details>
       <div className="position-editor-map">
         {mapReady ? (
           <OsmMap
@@ -152,6 +177,7 @@ export function PositionEditor() {
             selectedPath={null}
             picked={picked}
             onPick={(latitude, longitude) => {
+              if (saving || results.length) return;
               setPicked({ latitude, longitude });
               setStatus("Position chosen. Save to write it to the selected photos.");
             }}

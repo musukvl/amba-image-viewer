@@ -1,25 +1,27 @@
 use std::{
     collections::HashSet,
+    ffi::{OsStr, OsString},
     fs,
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 
-use crate::folders::{io_error_message, is_jpeg_path, names_equal};
+use crate::folders::io_error_message;
+use crate::operation_plan::*;
+use crate::outcome::{Outcome, Status, revision};
 use crate::photo_io::change;
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ConflictChoice {
-    Replace,
-    Skip,
-    KeepBoth,
-}
+mod move_guard;
+mod transfer;
+use move_guard::MoveGuard;
+#[cfg(test)]
+use transfer::transfer_paths;
+pub use transfer::{TransferError, TransferReview, execute_transfer, plan_transfer};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileOpResult {
+    pub outcomes: Vec<Outcome>,
     pub message: String,
     pub partial_failure: Option<String>,
 }
@@ -27,19 +29,6 @@ pub struct FileOpResult {
 struct TransferUnit {
     primary: PathBuf,
     extras: Vec<PathBuf>,
-}
-
-fn validate_name(name: &str) -> Result<&str, String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty()
-        || trimmed == "."
-        || trimmed == ".."
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-    {
-        return Err("Rename failed: invalid name".into());
-    }
-    Ok(trimmed)
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
@@ -127,105 +116,26 @@ fn rename_on_disk(from: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
+fn indexed_unit(path: &Path, dir: &crate::folder_cache::Directory) -> TransferUnit {
+    // Membership is ordered primary first, followed by siblings. A rendering
+    // or directly selected alternate is already its own primary.
+    let mut members = crate::photoshot::operation_members(path, dir).into_iter();
+    TransferUnit {
+        primary: members.next().unwrap_or_else(|| path.to_owned()),
+        extras: members.collect(),
+    }
+}
+
 fn unit_for(path: &Path) -> TransferUnit {
-    let members = crate::photoshot::shot_members_for_ops(path);
-    let primary = if crate::photoshot::is_rendering_path(path) {
-        path.to_path_buf()
-    } else if let Some(shot) = crate::photoshot::shot_for_path(path) {
-        if members.len() > 1 {
-            shot.path
-        } else {
-            path.to_path_buf()
-        }
-    } else {
-        path.to_path_buf()
-    };
-    let extras = members
-        .into_iter()
-        .filter(|member| !same_path(member, &primary))
-        .collect();
-    TransferUnit { primary, extras }
-}
-
-fn extra_dest_name(extra: &Path, old_primary: &Path, new_primary_name: &str) -> String {
-    let extra_name = extra
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    if is_jpeg_path(old_primary) && extra_name.to_ascii_lowercase().ends_with(".xmp") {
-        return sidecar_name_for(new_primary_name, extra, old_primary);
-    }
-    let old_stem = old_primary
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    let new_stem = Path::new(new_primary_name)
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or(new_primary_name);
-    if extra_name.len() >= old_stem.len()
-        && (extra_name.starts_with(old_stem)
-            || (cfg!(windows) && extra_name.to_ascii_lowercase().starts_with(&old_stem.to_ascii_lowercase())))
+    if let Some(dir) = path
+        .parent()
+        .and_then(|parent| crate::folder_cache::snapshot(parent, true).ok())
     {
-        format!("{new_stem}{}", &extra_name[old_stem.len()..])
-    } else {
-        extra_name.to_string()
+        return indexed_unit(path, &dir);
     }
-}
-
-fn sidecar_name_for(new_jpeg_name: &str, old_sidecar: &Path, old_jpeg: &Path) -> String {
-    let old_sidecar_name = old_sidecar
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    let old_jpeg_name = old_jpeg
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("");
-    if names_equal(old_sidecar_name, &format!("{old_jpeg_name}.xmp")) {
-        format!("{new_jpeg_name}.xmp")
-    } else {
-        let stem = Path::new(new_jpeg_name)
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or(new_jpeg_name);
-        format!("{stem}.xmp")
-    }
-}
-
-fn split_name(name: &str) -> (String, Option<String>) {
-    let path = Path::new(name);
-    let stem = path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or(name)
-        .to_string();
-    let ext = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(str::to_string);
-    (stem, ext)
-}
-
-fn looks_like_file_extension(ext: &str) -> bool {
-    let lower = ext.to_ascii_lowercase();
-    matches!(
-        lower.as_str(),
-        "jpg" | "jpeg" | "jpe" | "arw" | "png" | "gif" | "webp" | "xmp" | "tif" | "tiff" | "txt"
-    )
-}
-
-pub fn numbered_name_for(name: &str, index: u32, is_dir: bool) -> String {
-    if index == 0 {
-        return name.to_string();
-    }
-    if is_dir {
-        return format!("{name} ({index})");
-    }
-    let (stem, ext) = split_name(name);
-    match ext {
-        Some(ext) if looks_like_file_extension(&ext) => format!("{stem} ({index}).{ext}"),
-        _ => format!("{name} ({index})"),
+    TransferUnit {
+        primary: path.to_owned(),
+        extras: vec![],
     }
 }
 
@@ -234,10 +144,7 @@ pub fn keep_both_path(dest: &Path) -> PathBuf {
         return dest.to_path_buf();
     }
     let parent = dest.parent().unwrap_or_else(|| Path::new(""));
-    let original = dest
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("file");
+    let original = dest.file_name().unwrap();
     let is_dir = dest.is_dir();
     for index in 1..10_000 {
         let candidate = parent.join(numbered_name_for(original, index, is_dir));
@@ -250,9 +157,9 @@ pub fn keep_both_path(dest: &Path) -> PathBuf {
 
 fn keep_both_primary_name(
     dest_dir: &Path,
-    primary_name: &str,
-    extra_names_for_primary: impl Fn(&str) -> Vec<String>,
-) -> String {
+    primary_name: &OsStr,
+    extra_names_for_primary: impl Fn(&OsStr) -> Vec<OsString>,
+) -> OsString {
     let is_dir = dest_dir.join(primary_name).is_dir();
     for index in 0..10_000 {
         let candidate_name = numbered_name_for(primary_name, index, is_dir);
@@ -264,7 +171,7 @@ fn keep_both_primary_name(
             return candidate_name;
         }
     }
-    primary_name.to_string()
+    primary_name.to_owned()
 }
 
 fn preserve_modified(source: &Path, dest: &Path) {
@@ -306,6 +213,36 @@ fn copy_symlink(source: &Path, dest: &Path) -> Result<bool, String> {
     }
 }
 
+// Transfer publications and rollbacks must never replace a file which
+// appeared after the destination was checked.
+fn publish_new(source: &Path, dest: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use windows::{
+            Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW},
+            core::HSTRING,
+        };
+        // Both NUL-terminated strings live until this synchronous call returns.
+        unsafe {
+            MoveFileExW(
+                &HSTRING::from(source.as_os_str()),
+                &HSTRING::from(dest.as_os_str()),
+                MOVE_FILE_FLAGS(0),
+            )
+        }
+        .map_err(|error| std::io::Error::from_raw_os_error(error.code().0 & 0xffff))
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        renameat_with(CWD, source, CWD, dest, RenameFlags::NOREPLACE).map_err(Into::into)
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
 fn copy_one(source: &Path, dest: &Path) -> Result<(), String> {
     if same_path(source, dest) {
         return Err("Cannot copy a file onto itself".into());
@@ -321,14 +258,46 @@ fn copy_one(source: &Path, dest: &Path) -> Result<(), String> {
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|err| io_error_message(err, parent))?;
         }
-        fs::copy(source, dest).map_err(|err| io_error_message(err, source))?;
+        #[cfg(windows)]
+        {
+            use windows::{Win32::Storage::FileSystem::CopyFileW, core::HSTRING};
+            // Keep native copy behavior and fail if another writer won the name.
+            unsafe {
+                CopyFileW(
+                    &HSTRING::from(source.as_os_str()),
+                    &HSTRING::from(dest.as_os_str()),
+                    true,
+                )
+            }
+            .map_err(|e| {
+                format!(
+                    "Cannot copy {} to {}: {e}",
+                    source.display(),
+                    dest.display()
+                )
+            })?;
+        }
+        #[cfg(not(windows))]
+        {
+            let copy = || -> std::io::Result<()> {
+                let mut input = fs::File::open(source)?;
+                let mut output = fs::File::create_new(dest)?;
+                std::io::copy(&mut input, &mut output)?;
+                let permissions = input.metadata()?.permissions();
+                if permissions != output.metadata()?.permissions() {
+                    output.set_permissions(permissions)?;
+                }
+                Ok(())
+            };
+            copy().map_err(|err| io_error_message(err, dest))?;
+        }
         preserve_modified(source, dest);
         Ok(())
     }
 }
 
 fn copy_dir(source: &Path, dest: &Path) -> Result<(), String> {
-    fs::create_dir_all(dest).map_err(|err| io_error_message(err, dest))?;
+    fs::create_dir(dest).map_err(|err| io_error_message(err, dest))?;
     for item in fs::read_dir(source).map_err(|err| io_error_message(err, source))? {
         let item = item.map_err(|err| io_error_message(err, source))?;
         copy_one(&item.path(), &dest.join(item.file_name()))?;
@@ -337,33 +306,7 @@ fn copy_dir(source: &Path, dest: &Path) -> Result<(), String> {
 }
 
 fn trash_existing(path: &Path) -> Result<(), String> {
-    if !path.exists() {
-        return Ok(());
-    }
     change(|| trash::delete(path)).map_err(|err| format!("Could not move to Trash: {err}"))
-}
-
-fn discard_path(path: &Path) {
-    if path.is_dir() {
-        let _ = fs::remove_dir_all(path);
-    } else {
-        let _ = fs::remove_file(path);
-    }
-}
-
-fn unique_sibling(dest: &Path) -> PathBuf {
-    let parent = dest.parent().unwrap_or_else(|| Path::new(""));
-    let name = dest
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("item");
-    for index in 0..10_000 {
-        let candidate = parent.join(format!(".amba-replace-{index}-{name}"));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    parent.join(format!(".amba-replace-{name}"))
 }
 
 fn source_inside_dest(source: &Path, dest: &Path) -> bool {
@@ -372,65 +315,158 @@ fn source_inside_dest(source: &Path, dest: &Path) -> bool {
     source != dest && source.starts_with(&dest)
 }
 
-fn replace_path(source: &Path, dest: &Path, move_items: bool) -> Result<(), String> {
-    if same_path(source, dest) {
-        return Err("Cannot replace a file with itself".into());
+// Copy into an isolated sibling first. Never remove a move source before
+// publication, and keep the previous destination recoverable until Trash accepts it.
+fn replace_path(
+    source: &Path,
+    dest: &Path,
+    move_items: bool,
+    result: &mut Outcome,
+    expected: (&str, &str),
+    publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    trash: impl FnOnce(&Path) -> Result<(), String>,
+) {
+    if !crate::storage::can_replace(dest) {
+        result.fail(
+            "validate",
+            "protected",
+            "Cannot replace a protected location",
+        );
+        return;
     }
-    if dest.exists() && dest.is_dir() && source_inside_dest(source, dest) {
-        return Err("Cannot replace a folder with an item inside it".into());
+    if same_path(source, dest) || source_inside_dest(source, dest) {
+        result.fail(
+            "validate",
+            "unsafeTarget",
+            "Cannot replace a source or its ancestor",
+        );
+        return;
     }
-    if !dest.exists() {
-        return if move_items {
-            move_one(source, dest)
-        } else {
-            copy_one(source, dest)
-        };
+    let (source_before, before) = expected;
+    if revision(source) != source_before || revision(dest) != before {
+        result.fail(
+            "validate",
+            "changed",
+            "Replacement changed. Review it again.",
+        );
+        return;
     }
-
-    let staged = unique_sibling(dest);
-    let moved_source = if move_items {
-        if change(|| fs::rename(source, &staged)).is_ok() {
-            true
-        } else {
-            copy_one(source, &staged)?;
-            false
+    let guard = if move_items {
+        match MoveGuard::capture(source) {
+            Ok(snapshot) => Some(snapshot),
+            Err(e) => {
+                result.fail("validate", "sourceUnavailable", e);
+                return;
+            }
         }
     } else {
-        copy_one(source, &staged)?;
-        false
+        None
     };
-
-    if let Err(err) = trash_existing(dest) {
-        if moved_source {
-            let _ = change(|| fs::rename(&staged, source));
-        } else {
-            discard_path(&staged);
+    let dir = match tempfile::Builder::new()
+        .prefix(".amba-replace-")
+        .tempdir_in(dest.parent().unwrap())
+    {
+        Ok(dir) => dir,
+        Err(e) => {
+            result.fail("stage", "createFailed", e);
+            return;
         }
-        return Err(err);
-    }
-    change(|| fs::rename(&staged, dest)).map_err(|err| io_error_message(err, &staged))?;
-    if move_items && !moved_source {
-        if source.is_dir() {
-            change(|| fs::remove_dir_all(source)).map_err(|err| io_error_message(err, source))?;
-        } else {
-            change(|| fs::remove_file(source)).map_err(|err| io_error_message(err, source))?;
+    };
+    let staged = dir.path().join("incoming");
+    let old = dir.path().join("previous");
+    let rename = |a: &Path, b: &Path| change(|| publish_new(a, b));
+    if let Err(e) = copy_one(source, &staged) {
+        result.fail("stage", "copyFailed", e);
+    } else if before != revision(dest) || source_before != revision(source) {
+        result.fail("validate", "changed", "File changed during replacement");
+    } else if let Err(e) = rename(dest, &old) {
+        result.fail("backup", "renameFailed", e);
+    } else {
+        if revision(&old) != before {
+            result.fail("publish", "changed", "Destination changed during backup");
+        } else if let Err(e) = publish(&staged, dest) {
+            result.fail("publish", "renameFailed", e);
+        } else if let Err(e) = trash(&old) {
+            result.fail("trash", "trashUnavailable", e);
+            if rename(dest, &staged).is_err() {
+                result.recovery_paths.push(crate::folders::ui_path(&old));
+                let _ = dir.keep();
+                return;
+            }
+        } else if let Some(guard) = guard {
+            guard.finish(source, dest, result);
+        }
+        if matches!(result.step, "publish" | "trash")
+            && (!matches!(dest.symlink_metadata(),Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                || rename(&old, dest).is_err())
+        {
+            result.recovery_paths.push(crate::folders::ui_path(&old));
+            let _ = dir.keep();
+            return;
         }
     }
-    Ok(())
+    let path = dir.path().to_owned();
+    if let Err(err) = dir.close() {
+        result.recovery_paths.push(crate::folders::ui_path(&path));
+        let prior = result.error.take().unwrap_or_default();
+        result.fail("cleanup", "cleanupFailed", format!("{prior} {err}"));
+    }
 }
 
-fn move_one(source: &Path, dest: &Path) -> Result<(), String> {
-    if same_path(source, dest) {
-        return Ok(());
+fn transfer_file(
+    source: &Path,
+    dest: &Path,
+    moving: bool,
+    replacing: Option<(&str, &str)>,
+) -> Outcome {
+    let step = if moving { "move" } else { "copy" };
+    let mut result = Outcome::new(source, step).to(dest);
+    if let Some(expected) = replacing {
+        replace_path(
+            source,
+            dest,
+            moving,
+            &mut result,
+            expected,
+            |a, b| change(|| publish_new(a, b)),
+            trash_existing,
+        );
+    } else if dest.symlink_metadata().is_ok() {
+        result.fail(
+            "validate",
+            "changed",
+            "Destination appeared during transfer",
+        );
+    } else if moving {
+        if change(|| publish_new(source, dest)).is_err() {
+            copy_then_remove(source, dest, &mut result, copy_one);
+        }
+    } else if let Err(e) = copy_one(source, dest) {
+        result.fail(step, "transferFailed", e);
     }
-    if change(|| fs::rename(source, dest)).is_ok() {
-        return Ok(());
-    }
-    copy_one(source, dest)?;
-    if source.is_dir() {
-        change(|| fs::remove_dir_all(source)).map_err(|err| io_error_message(err, source))
+    result
+}
+
+fn copy_then_remove(
+    source: &Path,
+    dest: &Path,
+    result: &mut Outcome,
+    copy: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) {
+    let guard = match MoveGuard::capture(source) {
+        Ok(snapshot) => snapshot,
+        Err(e) => {
+            result.fail("validate", "sourceUnavailable", e);
+            return;
+        }
+    };
+    if let Err(e) = copy(source, dest) {
+        result.fail("copy", "copyFailed", e);
+        if dest.exists() {
+            result.recovery_paths.push(crate::folders::ui_path(dest));
+        }
     } else {
-        change(|| fs::remove_file(source)).map_err(|err| io_error_message(err, source))
+        guard.finish(source, dest, result);
     }
 }
 
@@ -445,7 +481,11 @@ fn folder_into_itself(source: &Path, dest_dir: &Path) -> bool {
 
 // Return the actual UI paths, including SMB escaping, so the viewer can follow
 // the same member and the folder tree can follow a renamed ancestor.
-pub fn rename_target(path: &Path, new_name: &str, kind: &str) -> Result<Vec<(String, String)>, String> {
+pub fn rename_target(
+    path: &Path,
+    new_name: &str,
+    kind: &str,
+) -> Result<Vec<(String, String)>, String> {
     let new_name = validate_name(new_name)?;
     let info = fs::metadata(path).map_err(|err| io_error_message(err, path))?;
     let raw = crate::folders::ui_path(path);
@@ -455,7 +495,9 @@ pub fn rename_target(path: &Path, new_name: &str, kind: &str) -> Result<Vec<(Str
         return Err("Cannot rename a drive or network share".into());
     }
     match kind {
-        "folder" | "file" if (kind == "folder" && info.is_dir()) || (kind == "file" && info.is_file()) => {
+        "folder" | "file"
+            if (kind == "folder" && info.is_dir()) || (kind == "file" && info.is_file()) =>
+        {
             apply_renames(vec![(path.to_owned(), path.with_file_name(new_name))])
         }
         "shot" if info.is_file() => rename_shot(path, new_name),
@@ -470,16 +512,7 @@ fn rename_shot(path: &Path, new_stem: &str) -> Result<Vec<(String, String)>, Str
     let shot = crate::photoshot::shot_for_path(path)
         .filter(|shot| shot.path.file_name() == path.file_name())
         .ok_or("The photoshot changed. Select it again.")?;
-    let old_stem = path.file_stem().and_then(|s| s.to_str()).ok_or("Missing shot name")?;
-    let mut moves = Vec::new();
-    for member in shot.members() {
-        // Preserve the exact extension chain and casing, including .ARW.jpg and .ARW.xmp.
-        let suffix = member.name.get(old_stem.len()..)
-            .filter(|suffix| suffix.starts_with('.') && member.name[..old_stem.len()].eq_ignore_ascii_case(old_stem))
-            .ok_or("A photoshot member has an unexpected name")?;
-        let dest = member.path.with_file_name(format!("{new_stem}{suffix}"));
-        moves.push((member.path.clone(), dest));
-    }
+    let moves = rename_members(&shot, new_stem)?;
     apply_renames(moves)
 }
 
@@ -503,9 +536,15 @@ fn apply_renames(moves: Vec<(PathBuf, PathBuf)>) -> Result<Vec<(String, String)>
             return Err(err);
         }
     }
-    Ok(moves.iter().map(|(from, to)| {
-        (crate::folders::ui_path(from), crate::folders::ui_path(to))
-    }).collect())
+    Ok(moves
+        .iter()
+        .map(|(from, to)| (crate::folders::ui_path(from), crate::folders::ui_path(to)))
+        .collect())
+}
+
+fn failures(outcomes: &[Outcome]) -> Option<String> {
+    let messages: Vec<_> = outcomes.iter().filter_map(Outcome::details).collect();
+    (!messages.is_empty()).then(|| messages.join("; "))
 }
 
 fn canonical_key(path: &Path) -> PathBuf {
@@ -513,224 +552,57 @@ fn canonical_key(path: &Path) -> PathBuf {
 }
 
 pub fn independent_sources(sources: &[String]) -> Vec<String> {
-    let paths: Vec<PathBuf> = sources
-        .iter()
-        .map(|source| crate::folders::decode_ui_path(source))
-        .collect();
-    let selected: HashSet<PathBuf> = paths.iter().map(|path| canonical_key(path)).collect();
-    let selected_dirs: Vec<PathBuf> = paths
-        .iter()
-        .filter(|path| path.is_dir())
-        .map(|path| canonical_key(path))
-        .collect();
-    let mut covered_extras = HashSet::new();
-    for path in &paths {
-        let source_key = canonical_key(path);
-        for extra in unit_for(path).extras {
-            // A selected preview can itself be an extra of its RAW primary.
-            let key = canonical_key(&extra);
-            if key != source_key {
-                covered_extras.insert(key);
+    independent(
+        sources
+            .iter()
+            .map(|source| {
+                let path = crate::folders::decode_ui_path(source);
+                (source.clone(), unit_for(&path))
+            })
+            .collect(),
+    )
+    .into_iter()
+    .map(|(raw, _)| raw)
+    .collect()
+}
+
+fn independent(units: Vec<(String, TransferUnit)>) -> Vec<(String, TransferUnit)> {
+    if units.len() < 2 {
+        return units;
+    }
+    let mut dirs = Vec::new();
+    let mut covered = HashSet::new();
+    for (source, unit) in &units {
+        if unit.primary.is_dir() {
+            dirs.push(canonical_key(&unit.primary));
+        }
+        let selected = crate::folders::decode_ui_path(source);
+        for extra in &unit.extras {
+            if extra != &selected {
+                covered.insert(canonical_key(extra));
             }
         }
     }
-
-    let mut seen_primaries = HashSet::new();
-    sources
-        .iter()
-        .filter(|source| {
-            let path = crate::folders::decode_ui_path(source);
-            let key = canonical_key(&path);
-            if selected_dirs
-                .iter()
-                .any(|dir| key != *dir && key.starts_with(dir) && selected.contains(dir))
+    let mut seen = HashSet::new();
+    units
+        .into_iter()
+        .filter(|(source, unit)| {
+            let primary = canonical_key(&unit.primary);
+            if dirs.iter().any(|d| *d != primary && primary.starts_with(d)) {
+                return false;
+            }
+            if !covered.is_empty()
+                && covered.contains(&canonical_key(&crate::folders::decode_ui_path(source)))
             {
                 return false;
             }
-            if covered_extras.contains(&key) {
-                return false;
-            }
-            let primary = canonical_key(&unit_for(&path).primary);
-            seen_primaries.insert(primary)
+            seen.insert(primary)
         })
-        .cloned()
         .collect()
 }
 
-fn transfer_paths(
-    sources: &[String],
-    dest_dir: &Path,
-    conflict: ConflictChoice,
-    move_items: bool,
-) -> Result<FileOpResult, String> {
-    let dest_dir = crate::folders::canonical_directory(dest_dir)?;
-    let sources = independent_sources(sources);
-    let mut count = 0usize;
-    let mut skipped = 0usize;
-    let mut partial = None;
-
-    for source in sources {
-        let source_path = crate::folders::decode_ui_path(&source);
-        fs::metadata(&source_path).map_err(|err| io_error_message(err, &source_path))?;
-        if folder_into_itself(&source_path, &dest_dir) {
-            return Err("Cannot move or copy a folder into itself".into());
-        }
-
-        let unit = unit_for(&source_path);
-        let primary_name = unit
-            .primary
-            .file_name()
-            .and_then(|value| value.to_str())
-            .ok_or_else(|| "Path not found".to_string())?
-            .to_string();
-        let extra_namer = |candidate: &str| {
-            unit.extras
-                .iter()
-                .map(|extra| extra_dest_name(extra, &unit.primary, candidate))
-                .collect::<Vec<_>>()
-        };
-
-        let mut dest_name = primary_name.clone();
-        let primary_dest = dest_dir.join(&dest_name);
-        let extra_dest_conflict = extra_namer(&dest_name)
-            .into_iter()
-            .any(|name| dest_dir.join(name).exists());
-        let copying_onto_self =
-            !move_items && same_path(&unit.primary, &primary_dest);
-        let conflict_exists = copying_onto_self
-            || (primary_dest.exists() && !same_path(&unit.primary, &primary_dest))
-            || extra_dest_conflict;
-
-        if move_items && same_path(unit.primary.parent().unwrap_or(Path::new("")), &dest_dir) {
-            skipped += 1;
-            continue;
-        }
-
-        let mut replacing = false;
-        if conflict_exists {
-            match if copying_onto_self {
-                ConflictChoice::KeepBoth
-            } else {
-                conflict
-            } {
-                ConflictChoice::Skip => {
-                    skipped += 1;
-                    continue;
-                }
-                ConflictChoice::KeepBoth => {
-                    dest_name = if unit.extras.is_empty() {
-                        keep_both_path(&primary_dest)
-                            .file_name()
-                            .and_then(|value| value.to_str())
-                            .unwrap_or(&primary_name)
-                            .to_string()
-                    } else {
-                        keep_both_primary_name(&dest_dir, &primary_name, &extra_namer)
-                    };
-                }
-                ConflictChoice::Replace => {
-                    if same_path(&unit.primary, &primary_dest) {
-                        return Err("Cannot replace a file with itself".into());
-                    }
-                    if primary_dest.exists()
-                        && primary_dest.is_dir()
-                        && source_inside_dest(&unit.primary, &primary_dest)
-                    {
-                        return Err("Cannot replace a folder with an item inside it".into());
-                    }
-                    replacing = true;
-                }
-            }
-        }
-
-        let final_primary = dest_dir.join(&dest_name);
-        let previous_extras = if replacing {
-            unit_for(&final_primary).extras
-        } else {
-            Vec::new()
-        };
-        if replacing {
-            replace_path(&unit.primary, &final_primary, move_items)?;
-        } else if move_items {
-            move_one(&unit.primary, &final_primary)?;
-        } else {
-            copy_one(&unit.primary, &final_primary)?;
-        }
-        count += 1;
-
-        let mut new_extra_dests = Vec::new();
-        for extra in &unit.extras {
-            let extra_dest = dest_dir.join(extra_dest_name(extra, &unit.primary, &dest_name));
-            new_extra_dests.push(extra_dest.clone());
-            let extra_result = if replacing {
-                replace_path(extra, &extra_dest, move_items)
-            } else if move_items {
-                move_one(extra, &extra_dest)
-            } else {
-                copy_one(extra, &extra_dest)
-            };
-            if let Err(err) = extra_result {
-                let action = if move_items { "moved" } else { "copied" };
-                partial = Some(format!(
-                    "Partial failure: photoshot {action}, but a paired file failed: {err}"
-                ));
-            }
-        }
-        if replacing {
-            for old_extra in previous_extras {
-                if !new_extra_dests.iter().any(|dest| same_path(&old_extra, dest))
-                    && old_extra.exists()
-                {
-                    let _ = trash_existing(&old_extra);
-                }
-            }
-        }
-    }
-
-    let verb = if move_items { "Moved" } else { "Copied" };
-    let mut message = format!("{verb} {count} items");
-    if skipped > 0 {
-        message.push_str(&format!(", skipped {skipped}"));
-    }
-    Ok(FileOpResult {
-        message,
-        partial_failure: partial,
-    })
-}
-
-fn dest_conflict_for_unit(unit: &TransferUnit, dest_dir: &Path) -> bool {
-    let Some(primary_name) = unit.primary.file_name().and_then(|value| value.to_str()) else {
-        return false;
-    };
-    let primary_dest = dest_dir.join(primary_name);
-    if primary_dest.exists() && !same_path(&unit.primary, &primary_dest) {
-        return true;
-    }
-    for extra in &unit.extras {
-        let extra_dest = dest_dir.join(extra_dest_name(extra, &unit.primary, primary_name));
-        if extra_dest.exists() && !same_path(extra, &extra_dest) {
-            return true;
-        }
-    }
-    false
-}
-
-pub fn preview_conflicts(sources: &[String], dest_dir: &Path) -> Result<Vec<String>, String> {
-    let dest_dir = crate::folders::canonical_directory(dest_dir)?;
-    let sources = independent_sources(sources);
-    let mut conflicts = Vec::new();
-    for source in sources {
-        let source_path = crate::folders::decode_ui_path(&source);
-        fs::metadata(&source_path).map_err(|err| io_error_message(err, &source_path))?;
-        let unit = unit_for(&source_path);
-        if dest_conflict_for_unit(&unit, &dest_dir) {
-            conflicts.push(source);
-        }
-    }
-    Ok(conflicts)
-}
-
-pub fn copy_paths(
+#[cfg(test)]
+fn copy_paths(
     sources: &[String],
     dest_dir: &Path,
     conflict: ConflictChoice,
@@ -738,7 +610,8 @@ pub fn copy_paths(
     transfer_paths(sources, dest_dir, conflict, false)
 }
 
-pub fn move_paths(
+#[cfg(test)]
+fn move_paths(
     sources: &[String],
     dest_dir: &Path,
     conflict: ConflictChoice,
@@ -756,6 +629,7 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> 
     fs::create_dir(&dest).map_err(|err| io_error_message(err, &dest))?;
     Ok(FileOpResult {
         message: format!("Created folder {name}"),
+        outcomes: vec![Outcome::new(&dest, "create")],
         partial_failure: None,
     })
 }
@@ -779,7 +653,8 @@ fn selection_files(paths: &[String]) -> Result<Vec<(PathBuf, fs::FileType)>, Str
         let unit = unit_for(&source);
         for target in std::iter::once(unit.primary).chain(unit.extras) {
             if seen.insert(target.clone()) {
-                let info = fs::symlink_metadata(&target).map_err(|err| io_error_message(err, &target))?;
+                let info =
+                    fs::symlink_metadata(&target).map_err(|err| io_error_message(err, &target))?;
                 targets.push((target, info.file_type()));
             }
         }
@@ -788,29 +663,49 @@ fn selection_files(paths: &[String]) -> Result<Vec<(PathBuf, fs::FileType)>, Str
 }
 
 pub fn selection_paths(paths: &[String]) -> Result<Vec<String>, String> {
-    Ok(selection_files(paths)?.iter().map(|(path, _)| crate::folders::ui_path(path)).collect())
+    Ok(selection_files(paths)?
+        .iter()
+        .map(|(path, _)| crate::folders::ui_path(path))
+        .collect())
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteTarget {
+    revision: String,
     path: String,
     is_dir: bool,
 }
 
 fn delete_plan(paths: &[String]) -> Result<Vec<(PathBuf, fs::FileType, DeleteTarget)>, String> {
-    selection_files(paths)?.into_iter().map(|(path, kind)| {
-        let raw = crate::folders::ui_path(&path);
-        let share_root = crate::network::parse_network_url(&raw).is_some_and(|url| url.rest.is_empty());
-        if !path.is_absolute() || path.file_name().is_none() || share_root {
-            return Err(format!("Cannot delete a drive or network share: {raw}"));
-        }
-        Ok((path, kind, DeleteTarget { path: raw, is_dir: kind.is_dir() }))
-    }).collect()
+    selection_files(paths)?
+        .into_iter()
+        .map(|(path, kind)| {
+            let raw = crate::folders::ui_path(&path);
+            let share_root =
+                crate::network::parse_network_url(&raw).is_some_and(|url| url.rest.is_empty());
+            if !path.is_absolute() || path.file_name().is_none() || share_root {
+                return Err(format!("Cannot delete a drive or network share: {raw}"));
+            }
+            let revision = revision(&path);
+            Ok((
+                path,
+                kind,
+                DeleteTarget {
+                    revision,
+                    path: raw,
+                    is_dir: kind.is_dir(),
+                },
+            ))
+        })
+        .collect()
 }
 
 pub fn preview_delete(paths: &[String]) -> Result<Vec<DeleteTarget>, String> {
-    Ok(delete_plan(paths)?.into_iter().map(|(_, _, target)| target).collect())
+    Ok(delete_plan(paths)?
+        .into_iter()
+        .map(|(_, _, target)| target)
+        .collect())
 }
 
 fn delete_one(path: &Path, kind: fs::FileType) -> std::io::Result<()> {
@@ -830,25 +725,29 @@ fn delete_one(path: &Path, kind: fs::FileType) -> std::io::Result<()> {
 
 pub fn delete_paths(paths: &[String], confirmed: &[DeleteTarget]) -> Result<FileOpResult, String> {
     let plan = delete_plan(paths)?;
-    if !plan.iter().map(|(_, _, target)| target).eq(confirmed) {
-        return Err("The selection changed. Review the files again before deleting.".into());
-    }
-    let mut count = 0;
-    let mut partial_failure = None;
+    require_confirmation(plan.iter().map(|(_, _, target)| target), confirmed)?;
+    let mut outcomes = Vec::new();
     for (path, kind, target) in plan {
-        if let Err(err) = change(|| delete_one(&path, kind)) {
-            let message = format!("Could not delete {}: {err}", target.path);
-            if count == 0 {
-                return Err(message);
-            }
-            partial_failure = Some(format!("Deleted {count} items. {message}"));
-            break;
+        let mut o = Outcome::new(&path, "delete");
+        if revision(&path) != target.revision {
+            o.fail(
+                "validate",
+                "changed",
+                "Review this file again before deleting",
+            );
+        } else if let Err(e) = change(|| delete_one(&path, kind)) {
+            o.fail("delete", "deleteFailed", e);
         }
-        count += 1;
+        outcomes.push(o);
     }
+    let count = outcomes
+        .iter()
+        .filter(|o| o.status == Status::Completed)
+        .count();
     Ok(FileOpResult {
         message: format!("Deleted {count} items"),
-        partial_failure,
+        partial_failure: failures(&outcomes),
+        outcomes,
     })
 }
 
@@ -862,6 +761,297 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         crate::folders::canonical_directory(&dir).unwrap()
+    }
+
+    #[test]
+    fn changed_second_conflict_cancels_the_whole_review_before_writes() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let sources = ["A.jpg", "B.jpg"].map(|name| {
+            let path = src.path().join(name);
+            fs::write(&path, "new").unwrap();
+            fs::write(dst.path().join(name), "old").unwrap();
+            crate::folders::ui_path(&path)
+        });
+        let plan = plan_transfer(&sources, dst.path()).unwrap();
+        assert!(plan.iter().all(|p| p.conflict));
+        fs::write(dst.path().join("B.jpg"), "unreviewed").unwrap();
+        let err = execute_transfer(
+            &sources,
+            dst.path(),
+            &plan,
+            &[ConflictChoice::Replace; 2],
+            true,
+        )
+        .unwrap_err();
+        assert!(matches!(err, TransferError::ReviewChanged));
+        assert_eq!(fs::read(dst.path().join("A.jpg")).unwrap(), b"old");
+        assert_eq!(fs::read(dst.path().join("B.jpg")).unwrap(), b"unreviewed");
+        assert!(src.path().join("A.jpg").exists());
+    }
+
+    #[test]
+    fn changes_to_absent_targets_or_shot_members_require_fresh_decisions() {
+        for (in_source, name) in [
+            (false, "A.jpg"),
+            (false, "A.xmp"),
+            (true, "A.ARW.jpg"),
+            (true, "A.ARW"),
+        ] {
+            let src = tempfile::tempdir().unwrap();
+            let dst = tempfile::tempdir().unwrap();
+            let raw = src.path().join("A.ARW");
+            fs::write(&raw, "source").unwrap();
+            fs::write(src.path().join("A.jpg"), "camera").unwrap();
+            fs::write(dst.path().join("A.ARW"), "old").unwrap();
+            let sources = [crate::folders::ui_path(&raw)];
+            let plan = plan_transfer(&sources, dst.path()).unwrap();
+            let edited = if in_source { src.path() } else { dst.path() }.join(name);
+            fs::write(&edited, "external edit").unwrap();
+            assert!(
+                execute_transfer(
+                    &sources,
+                    dst.path(),
+                    &plan,
+                    &[ConflictChoice::Replace],
+                    true
+                )
+                .is_err(),
+                "{name}"
+            );
+            assert_eq!(fs::read(edited).unwrap(), b"external edit");
+            assert_eq!(fs::read(dst.path().join("A.ARW")).unwrap(), b"old");
+        }
+    }
+
+    #[test]
+    fn removed_companion_invalidates_an_approved_replacement() {
+        let source = tempfile::tempdir().unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        let shot = source.path().join("A.ARW");
+        fs::write(&shot, "incoming").unwrap();
+        fs::write(dest.path().join("A.ARW"), "before").unwrap();
+        let xmp = dest.path().join("A.xmp");
+        fs::write(&xmp, "old").unwrap();
+        let paths = [crate::folders::ui_path(&shot)];
+        let review = plan_transfer(&paths, dest.path()).unwrap();
+        fs::remove_file(xmp).unwrap();
+        assert!(
+            execute_transfer(
+                &paths,
+                dest.path(),
+                &review,
+                &[ConflictChoice::Replace],
+                true
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(dest.path().join("A.ARW")).unwrap(), b"before");
+        assert!(shot.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_second_member_preserves_first_outcome() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let sources = ["a.jpg", "b.jpg"].map(|name| {
+            let path = src.path().join(name);
+            fs::write(&path, "image").unwrap();
+            crate::folders::ui_path(&path)
+        });
+        let plan = plan_transfer(&sources, dst.path()).unwrap();
+        let lock = fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(src.path().join("b.jpg"))
+            .unwrap();
+        let result = execute_transfer(
+            &sources,
+            dst.path(),
+            &plan,
+            &[ConflictChoice::KeepBoth; 2],
+            false,
+        )
+        .unwrap();
+        assert_eq!(result.outcomes[0].status, Status::Completed);
+        assert_eq!(result.outcomes[1].status, Status::Failed);
+        drop(lock);
+        assert_eq!(fs::read(dst.path().join("a.jpg")).unwrap(), b"image");
+        assert_eq!(fs::read(src.path().join("b.jpg")).unwrap(), b"image");
+    }
+
+    #[test]
+    fn batch_scans_each_directory_once_per_phase() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let sources: Vec<_> = (0..20)
+            .map(|i| {
+                let path = src.path().join(format!("{i}.jpg"));
+                fs::write(&path, "image").unwrap();
+                crate::folders::ui_path(&path)
+            })
+            .collect();
+        crate::folders::LISTINGS.with(|n| n.set(0));
+        let plan = plan_transfer(&sources, dst.path()).unwrap();
+        let result = execute_transfer(
+            &sources,
+            dst.path(),
+            &plan,
+            &[ConflictChoice::KeepBoth; 20],
+            false,
+        )
+        .unwrap();
+        assert_eq!(result.outcomes.len(), 20);
+        assert!(result.partial_failure.is_none());
+        assert_eq!(crate::folders::LISTINGS.with(|n| n.get()), 4);
+    }
+
+    #[test]
+    fn fallback_move_preserves_changed_source_or_incomplete_copy() {
+        for case in ["edit", "truncate", "interrupt", "new child"] {
+            let root = tempfile::tempdir().unwrap();
+            let src = root.path().join("source");
+            let dst = root.path().join("target");
+            fs::create_dir(&src).unwrap();
+            fs::write(src.join("image.jpg"), "original").unwrap();
+            let mut outcome = Outcome::new(&src, "move").to(&dst);
+            copy_then_remove(&src, &dst, &mut outcome, |a, b| {
+                copy_one(a, b)?;
+                match case {
+                    "edit" => fs::write(a.join("image.jpg"), "external edit").unwrap(),
+                    "truncate" => fs::write(b.join("image.jpg"), "bad").unwrap(),
+                    "interrupt" => return Err("disconnected".into()),
+                    _ => fs::write(a.join("new"), "late arrival").unwrap(),
+                }
+                Ok(())
+            });
+            assert_eq!(outcome.status, Status::Failed, "{case}");
+            assert!(
+                outcome
+                    .recovery_paths
+                    .contains(&crate::folders::ui_path(&dst))
+            );
+            if case == "new child" {
+                assert_eq!(fs::read(src.join("new")).unwrap(), b"late arrival");
+            } else {
+                assert_eq!(
+                    fs::read_to_string(src.join("image.jpg")).unwrap(),
+                    if case == "edit" {
+                        "external edit"
+                    } else {
+                        "original"
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn copy_never_truncates_a_late_destination() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("source");
+        let dst = root.path().join("target");
+        fs::write(&src, "new").unwrap();
+        fs::write(&dst, "late arrival").unwrap();
+        assert!(copy_one(&src, &dst).is_err());
+        assert!(publish_new(&src, &dst).is_err());
+        assert_eq!(fs::read(&src).unwrap(), b"new");
+        assert_eq!(fs::read(&dst).unwrap(), b"late arrival");
+    }
+
+    #[test]
+    fn replacing_an_existing_raw_companion_keeps_the_shot_and_new_jpeg() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        for name in ["A.ARW", "A.jpg", "A.xmp"] {
+            fs::write(dst.path().join(name), b"old").unwrap();
+        }
+        let jpg = src.path().join("A.jpg");
+        fs::write(&jpg, b"new").unwrap();
+        let result = copy_paths(
+            &[crate::folders::ui_path(&jpg)],
+            dst.path(),
+            ConflictChoice::Replace,
+        )
+        .unwrap();
+        assert!(result.partial_failure.is_none());
+        assert_eq!(fs::read(dst.path().join("A.jpg")).unwrap(), b"new");
+        assert_eq!(fs::read(dst.path().join("A.xmp")).unwrap(), b"old");
+        assert_eq!(fs::read(dst.path().join("A.ARW")).unwrap(), b"old");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn non_utf8_shot_copy_keep_both_and_rename_use_native_paths() {
+        use std::os::unix::ffi::OsStrExt;
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let raw = src.path().join(OsStr::from_bytes(b"\xff.ARW"));
+        let jpg = src.path().join(OsStr::from_bytes(b"\xff.ARW.jpg"));
+        fs::write(&raw, b"raw").unwrap();
+        fs::write(&jpg, b"jpg").unwrap();
+        for _ in 0..2 {
+            let result = copy_paths(
+                &[crate::folders::ui_path(&raw)],
+                dst.path(),
+                ConflictChoice::KeepBoth,
+            )
+            .unwrap();
+            assert!(result.partial_failure.is_none());
+        }
+        assert_eq!(
+            fs::read(dst.path().join(OsStr::from_bytes(b"\xff (1).ARW.jpg"))).unwrap(),
+            b"jpg"
+        );
+        rename_target(&raw, "New", "shot").unwrap();
+        assert_eq!(fs::read(src.path().join("New.ARW.jpg")).unwrap(), b"jpg");
+    }
+
+    #[test]
+    fn failed_publish_and_unavailable_trash_restore_both_originals() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("source");
+        let dst = dir.path().join("dest");
+        fs::write(&src, "new").unwrap();
+        fs::write(&dst, "old").unwrap();
+        for publish in [false, true] {
+            let mut result = Outcome::new(&src, "move").to(&dst);
+            replace_path(
+                &src,
+                &dst,
+                true,
+                &mut result,
+                (&revision(&src), &revision(&dst)),
+                |a, b| {
+                    if publish {
+                        fs::rename(a, b)
+                    } else {
+                        Err(std::io::ErrorKind::PermissionDenied.into())
+                    }
+                },
+                |_| Err("Trash unavailable".into()),
+            );
+            assert_eq!(result.status, Status::Failed);
+            assert_eq!(result.step, if publish { "trash" } else { "publish" });
+            assert_eq!(fs::read(&src).unwrap(), b"new");
+            assert_eq!(fs::read(&dst).unwrap(), b"old");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        }
+    }
+
+    #[test]
+    fn same_path_replacement_requires_new_confirmation() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("photo.jpg");
+        fs::write(&file, b"old").unwrap();
+        let paths = [crate::folders::ui_path(&file)];
+        let confirmed = preview_delete(&paths).unwrap();
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, b"replacement").unwrap();
+        assert!(delete_paths(&paths, &confirmed).is_err());
+        assert_eq!(fs::read(file).unwrap(), b"replacement");
     }
 
     #[test]
@@ -879,7 +1069,10 @@ mod tests {
     #[test]
     fn keep_both_suffix_for_extensionless_names() {
         assert_eq!(numbered_name_for("Album", 1, false), "Album (1)");
-        assert_eq!(numbered_name_for("photo.jpg.xmp", 1, false), "photo.jpg (1).xmp");
+        assert_eq!(
+            numbered_name_for("photo.jpg.xmp", 1, false),
+            "photo.jpg (1).xmp"
+        );
         assert_eq!(
             numbered_name_for("2024.12.24 Party", 1, false),
             "2024.12.24 Party (1)"
@@ -1068,7 +1261,10 @@ mod tests {
         .unwrap();
         assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"old-jpeg");
         assert_eq!(fs::read(dest.join("photo (1).jpg")).unwrap(), b"new-jpeg");
-        assert_eq!(fs::read(dest.join("photo (1).jpg.xmp")).unwrap(), b"new-xmp");
+        assert_eq!(
+            fs::read(dest.join("photo (1).jpg.xmp")).unwrap(),
+            b"new-xmp"
+        );
     }
 
     #[test]
@@ -1089,7 +1285,13 @@ mod tests {
         let replace_src = temp_dir("move-replace-src");
         let replace_dest = temp_dir("move-replace-dest");
         write_pair(&replace_src, "photo.jpg", "photo.jpg.xmp", b"new", b"new-x");
-        write_pair(&replace_dest, "photo.jpg", "photo.jpg.xmp", b"old", b"old-x");
+        write_pair(
+            &replace_dest,
+            "photo.jpg",
+            "photo.jpg.xmp",
+            b"old",
+            b"old-x",
+        );
         move_paths(
             &[replace_src.join("photo.jpg").to_string_lossy().into_owned()],
             &replace_dest,
@@ -1098,7 +1300,10 @@ mod tests {
         .unwrap();
         assert!(!replace_src.join("photo.jpg").exists());
         assert_eq!(fs::read(replace_dest.join("photo.jpg")).unwrap(), b"new");
-        assert_eq!(fs::read(replace_dest.join("photo.jpg.xmp")).unwrap(), b"new-x");
+        assert_eq!(
+            fs::read(replace_dest.join("photo.jpg.xmp")).unwrap(),
+            b"new-x"
+        );
 
         let keep_src = temp_dir("move-keep-src");
         let keep_dest = temp_dir("move-keep-dest");
@@ -1113,7 +1318,10 @@ mod tests {
         assert!(!keep_src.join("photo.jpg").exists());
         assert_eq!(fs::read(keep_dest.join("photo.jpg")).unwrap(), b"old");
         assert_eq!(fs::read(keep_dest.join("photo (1).jpg")).unwrap(), b"new");
-        assert_eq!(fs::read(keep_dest.join("photo (1).jpg.xmp")).unwrap(), b"new-x");
+        assert_eq!(
+            fs::read(keep_dest.join("photo (1).jpg.xmp")).unwrap(),
+            b"new-x"
+        );
     }
 
     #[test]
@@ -1122,12 +1330,37 @@ mod tests {
         let dest = temp_dir("preview-dest");
         write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"jpeg", b"xmp");
         fs::write(dest.join("photo.jpg.xmp"), b"existing-xmp").unwrap();
-        let conflicts = preview_conflicts(
+        let conflicts = plan_transfer(
             &[src.join("photo.jpg").to_string_lossy().into_owned()],
             &dest,
         )
         .unwrap();
-        assert_eq!(conflicts, vec![src.join("photo.jpg").to_string_lossy().into_owned()]);
+        assert_eq!(
+            conflicts
+                .into_iter()
+                .filter(|item| item.conflict)
+                .map(|item| item.source)
+                .collect::<Vec<_>>(),
+            vec![src.join("photo.jpg").to_string_lossy().into_owned()]
+        );
+    }
+
+    #[test]
+    fn plan_a_cut_of_a_shot_and_its_alternate_only_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = ["A.jpg", "A.ARW", "A.ARW.jpg", "A.xmp"]
+            .iter()
+            .map(|name| {
+                let path = dir.path().join(name);
+                fs::write(&path, name).unwrap();
+                crate::folders::ui_path(&path)
+            })
+            .collect();
+        assert_eq!(
+            transfer::source_paths(&paths).unwrap(),
+            vec![paths[1].clone()]
+        );
+        assert_eq!(transfer::source_paths(&paths[..1]).unwrap(), paths[..1]);
     }
 
     #[test]
@@ -1163,7 +1396,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fs::read(&source).unwrap(), b"original-bytes");
-        assert_eq!(fs::read(dir.join("photo (1).jpg")).unwrap(), b"original-bytes");
+        assert_eq!(
+            fs::read(dir.join("photo (1).jpg")).unwrap(),
+            b"original-bytes"
+        );
     }
 
     #[test]
@@ -1196,7 +1432,11 @@ mod tests {
         #[cfg(windows)]
         let _exclusive = {
             use std::os::windows::fs::OpenOptionsExt;
-            fs::OpenOptions::new().read(true).share_mode(0).open(&source).unwrap()
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&source)
+                .unwrap()
         };
         #[cfg(unix)]
         {
@@ -1213,7 +1453,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&source, fs::Permissions::from_mode(0o644));
         }
-        assert!(result.is_err());
+        assert_eq!(result.unwrap().outcomes[0].status, Status::Failed);
         assert_eq!(fs::read(&dest_file).unwrap(), b"old-jpeg");
     }
 
@@ -1312,7 +1552,10 @@ mod tests {
         assert_eq!(moves.len(), suffixes.len());
         for suffix in suffixes {
             assert!(!dir.join(format!("DSC1{suffix}")).exists());
-            assert_eq!(fs::read_to_string(dir.join(format!("Snow 2.5{suffix}"))).unwrap(), suffix);
+            assert_eq!(
+                fs::read_to_string(dir.join(format!("Snow 2.5{suffix}"))).unwrap(),
+                suffix
+            );
         }
         assert!(dir.join("DSC1-edit.jpg").is_file());
     }
@@ -1327,7 +1570,10 @@ mod tests {
         assert!(dir.join("DSC1.ARW").is_file());
         assert!(dir.join("DSC1.ARW.jpg").is_file());
         assert!(dir.join("DSC1.xmp").is_file());
-        assert_eq!(fs::read_to_string(dir.join("Snow.xmp")).unwrap(), "Snow.xmp");
+        assert_eq!(
+            fs::read_to_string(dir.join("Snow.xmp")).unwrap(),
+            "Snow.xmp"
+        );
     }
 
     #[test]
@@ -1339,7 +1585,10 @@ mod tests {
         fs::write(old.join("DSC1.ARW"), "raw").unwrap();
         fs::write(old.join("DSC1.ARW.jpg"), "jpg").unwrap();
         let changed = rename_target(&old, "new", "folder").unwrap();
-        assert_eq!(changed, vec![(crate::folders::ui_path(&old), crate::folders::ui_path(&new))]);
+        assert_eq!(
+            changed,
+            vec![(crate::folders::ui_path(&old), crate::folders::ui_path(&new))]
+        );
         assert!(!old.exists());
         rename_target(&new.join("DSC1.ARW.jpg"), "Only.jpg", "file").unwrap();
         assert!(new.join("DSC1.ARW").is_file());
@@ -1439,7 +1688,11 @@ mod tests {
         fs::create_dir(&target).unwrap();
         let child = target.join("child");
         fs::write(&child, b"child").unwrap();
-        assert!(delete_paths(&paths, &before).unwrap_err().contains("changed"));
+        assert!(
+            delete_paths(&paths, &before)
+                .unwrap_err()
+                .contains("changed")
+        );
         assert!(child.exists());
         let after = preview_delete(&paths).unwrap();
         assert!(after[0].is_dir);

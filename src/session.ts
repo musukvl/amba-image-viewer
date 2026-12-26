@@ -1,3 +1,5 @@
+import { isFolderAncestor, locationKey, pathsEqual, rebasePath } from "./format";
+import { actionsFor, devicePath } from "./storage";
 import type { OpenFolderResult } from "./backend";
 import {
   emptySelection,
@@ -6,7 +8,7 @@ import {
   selectionFromItems,
   type SelectionState,
 } from "./selection";
-import type { FolderEntry, RenameTarget, SelectionItem, StorageLocation, TreeLocation } from "./types";
+import type { PhysicalEntry, PreviewCard, Photoshot, FolderEntry, RenameTarget, SelectionItem, StorageLocation, TreeLocation } from "./types";
 
 export function toSelection({ path, name, isDir, isJpeg }: SelectionItem): SelectionItem {
   return { path, name, isDir, isJpeg };
@@ -14,21 +16,34 @@ export function toSelection({ path, name, isDir, isJpeg }: SelectionItem): Selec
 
 // Rust decides membership. Keep physical identities for focus and logical identities for commands.
 export function indexFolder(folder: OpenFolderResult) {
-  const files = new Map(folder.entries.map((e) => [e.path, e]));
-  const cards = new Map<string, FolderEntry>();
+  const files = new Map<string, PhysicalEntry>(folder.entries.map((e) => [e.path, e]));
+  const shots = new Map<string, Photoshot>();
+  const owners = new Map<string, Photoshot>();
   for (const card of folder.shots) {
-    for (const member of card.members ?? []) cards.set(member, card);
-    if (card.displayPath) cards.set(card.displayPath, card);
+    const primary = files.get(card.path);
+    if (!card.isPhotoshot || !primary) continue;
+    const members = (card.members ?? []).flatMap(path => files.get(path) ?? []);
+    const shot = { primary, members };
+    shots.set(card.path, shot);
+    for (const member of members) owners.set(member.path, shot);
   }
-  // A camera JPEG can belong to the RAW shot and have its own grid card.
-  for (const card of folder.shots) cards.set(card.path, card);
-  return { files, cards };
+  const cards = new Map<string, PreviewCard>();
+  for (const card of folder.shots) {
+    const source = files.get(card.displayPath ?? card.path) ?? files.get(card.path);
+    if (source) cards.set(card.path, { ...card, source, shot: owners.get(card.path) ?? null });
+  }
+  // An independent card always wins over a membership link, in either listing order.
+  for (const [path, owner] of owners) {
+    const card = cards.get(owner.primary.path);
+    if (card && !cards.has(path)) cards.set(path, card);
+  }
+  return { files, cards, shots, location: folder.location };
 }
 
 export type FolderIndex = ReturnType<typeof indexFolder>;
 
 export function previewFile(card: FolderEntry, index: FolderIndex) {
-  return (card.displayPath && index.files.get(card.displayPath)) || index.files.get(card.path) || card;
+  return index.cards.get(card.path)?.source ?? index.files.get(card.path) ?? card;
 }
 
 // A tree row identifies the original file. Grid and viewer actions follow the preview.
@@ -39,7 +54,7 @@ export function openWithTarget(
   const card = index.cards.get(primary.path);
   const path = treePath ?? card?.displayPath ?? primary.path;
   const file = index.files.get(path);
-  return file && !file.isDir && !path.startsWith("device://") ? file : null;
+  return file && !file.isDir && actionsFor(path,index.location,index).openWith ? file : null;
 }
 
 export type TreeEntry = FolderEntry | {
@@ -54,6 +69,8 @@ function shotName(shot: FolderEntry) {
 }
 
 export function renameSelection(item: SelectionItem, index: FolderIndex): RenameTarget {
+  const row = item.rowPath && index.files.get(item.rowPath);
+  if (row) return { kind: row.isDir ? "folder" : "file", name: row.name, path: row.path };
   const card = index.cards.get(item.path);
   if (card?.isPhotoshot && (card.isArw || (card.members?.length ?? 0) > 1)) {
     return { kind: "shot", name: shotName(card), path: card.path };
@@ -83,7 +100,12 @@ export function groupTreeEntries(entries: FolderEntry[], shots: FolderEntry[]): 
 }
 
 export function resolveRow(row: SelectionItem, index: FolderIndex) {
-  return toSelection(index.cards.get(row.path) ?? index.files.get(row.path) ?? row);
+  return { ...toSelection(index.cards.get(row.path) ?? index.files.get(row.path) ?? row), rowPath: row.path };
+}
+
+export function commandTarget(item: SelectionItem, index: FolderIndex): SelectionItem {
+  const file = item.rowPath && index.files.get(item.rowPath);
+  return file ? toSelection(file) : item;
 }
 
 export function inspectorTarget(item: SelectionItem, focus: string | null, index: FolderIndex) {
@@ -101,7 +123,7 @@ export function fileTreeRoots(
 ) {
   const roots = new Map<string, TreeLocation>();
   const add = (root: TreeLocation) => {
-    const key = /^(smb:\/\/|[a-z]:)/i.test(root.path) ? root.path.toLowerCase() : root.path;
+    const key = locationKey(root.path);
     if (!roots.has(key)) roots.set(key, root);
   };
   if (home) add({ name: "Home", path: home, kind: "home" });
@@ -109,7 +131,7 @@ export function fileTreeRoots(
     add({ name: path === "/" ? "File System" : path, path, kind: "drive" });
   }
   for (const item of storage) {
-    const phone = item.path.startsWith("device://") || item.path.includes("/gvfs/mtp:");
+    const phone = devicePath(item.path);
     add({ ...item, kind: phone ? "phone" : "storage" });
   }
   const active = current.match(/^smb:\/\/[^/]+/i)?.[0];
@@ -153,12 +175,18 @@ export function treeRange(
   const items = rows
     .slice(Math.min(start, last), Math.max(start, last) + 1)
     .map((row) => resolveRow(row, index));
-  return [...new Map(items.map((item) => [item.path, item])).values()];
+  const selected = new Map<string, SelectionItem>();
+  for (const item of items) {
+    // Multiple physical rows that resolve to one card represent the shot together.
+    selected.set(item.path, selected.has(item.path) ? toSelection(item) : item);
+  }
+  return [...selected.values()];
 }
 
 export function previewRevision(card: FolderEntry, index: FolderIndex) {
   const source = previewFile(card, index);
-  return JSON.stringify([source.path, source.modifiedMs, source.size]);
+  const deviceRevision = index.location?.provider === "portable" ? index.location.revision : null;
+  return JSON.stringify([source.path, source.modifiedMs, source.size, deviceRevision]);
 }
 
 export function metadataRevision(item: SelectionItem, index: FolderIndex) {
@@ -167,7 +195,7 @@ export function metadataRevision(item: SelectionItem, index: FolderIndex) {
   return JSON.stringify(
     paths.map((path) => {
       const file = index.files.get(path);
-      return [path, file?.modifiedMs, file?.size];
+      return [path, file?.modifiedMs, file?.size, index.location?.provider === "portable" ? index.location.revision : null];
     }),
   );
 }
@@ -192,7 +220,27 @@ export const initialSession = {
 };
 
 type Session = typeof initialSession;
-export type NavigationTarget = { path: string; mode: "inspect" | "open" };
+export type NavigationTarget = { path: string; mode: "inspect" | "open"; scope?: "row" | "card" };
+
+export function navigationAfterRename(
+  { selection, focus, folder }: Session,
+  target: RenameTarget,
+  changes: [string, string][],
+): NavigationTarget | undefined {
+  const [from, to] = changes[0];
+  const mode = isFolderView(selection) ? "inspect" : "open";
+  if (target.kind === "folder" && isFolderAncestor(from, folder.path)) {
+    const path = target.viewerPath ?? focus;
+    if (!path || pathsEqual(path, folder.path)) return undefined;
+    return { path: rebasePath(path, from, to), mode: target.viewerPath ? "open" : mode };
+  }
+  return {
+    path: changes.find(([old]) => old === focus)?.[1] ?? to,
+    mode,
+    scope: target.kind === "shot" ? "card" : "row",
+  };
+}
+
 export type SessionAction =
   | { type: "request"; generation: number }
   | {
@@ -225,21 +273,29 @@ export function sessionReducer(state: Session, action: SessionAction): Session {
   if (action.generation !== state.generation) return state;
   const { folder, showHidden } = action;
   const index = indexFolder(folder);
-  const keep = action.keep && state.folder.path === folder.path;
+  const keep = action.keep && pathsEqual(state.folder.path, folder.path);
   const lookup = (path: string | null) =>
     path && (index.cards.has(path) || index.files.has(path)) ? path : null;
   const remaining = new Map<string, SelectionItem>();
   if (keep) {
     for (const old of selectedItems(state.selection)) {
-      const fresh = index.cards.get(old.path) ?? index.files.get(old.path);
-      if (fresh) remaining.set(fresh.path, toSelection(fresh));
+      const fresh = old.rowPath
+        ? index.files.get(old.rowPath)
+        : index.cards.get(old.path) ?? index.files.get(old.path);
+      if (fresh) {
+        const item = old.rowPath ? resolveRow(fresh, index) : toSelection(fresh);
+        remaining.set(item.path, item);
+      }
     }
   }
   // A file in a different tree branch is resolved only against its newly opened parent.
   const target = action.target;
   const row = target && index.files.get(target.path);
-  const selection = row
-    ? selectionFromItems([resolveRow(row, index)], target.mode === "inspect")
+  const resolved = row && resolveRow(row, index);
+  const inspect = target?.mode === "inspect";
+  const physical = target?.scope ? target.scope === "row" : inspect;
+  const selection = resolved
+    ? selectionFromItems([physical ? resolved : toSelection(resolved)], inspect)
     : selectionFromItems([...remaining.values()], isFolderView(state.selection));
   return {
     ...state,

@@ -1,4 +1,4 @@
-import { parentPath } from "./format";
+import { locationKey, parentPath } from "./format";
 import type { SelectionItem } from "./types";
 
 export type SelectionView = "grid" | "viewer" | "summary";
@@ -18,10 +18,10 @@ export function actionableSelection<T extends { path: string }>(
 ): T[] {
   // A tree range can contain an ancestor of the active folder.
   const protectedPaths = new Set<string>();
-  for (let path = currentFolder; path && !protectedPaths.has(path); path = parentPath(path)) {
-    protectedPaths.add(path);
+  for (let path = currentFolder; path && !protectedPaths.has(locationKey(path)); path = parentPath(path)) {
+    protectedPaths.add(locationKey(path));
   }
-  return items.filter((item) => !protectedPaths.has(item.path));
+  return items.filter((item) => !protectedPaths.has(locationKey(item.path)));
 }
 
 export function nextSelection(options: {

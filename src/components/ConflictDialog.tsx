@@ -2,6 +2,7 @@ import type { ConflictChoice } from "../types";
 
 type ConflictDialogProps = {
   name: string;
+  targets: string[];
   isDir?: boolean;
   applyToRest: boolean;
   onApplyToRestChange: (value: boolean) => void;
@@ -11,6 +12,7 @@ type ConflictDialogProps = {
 
 export function ConflictDialog({
   name,
+  targets,
   isDir = false,
   applyToRest,
   onApplyToRestChange,
@@ -21,8 +23,9 @@ export function ConflictDialog({
     <div className="dialog-backdrop">
       <div className="dialog">
         <p>
-          {isDir ? "A folder" : "A file"} named {name} already exists.
+          {isDir ? "Folder" : "File"} conflict for {name}. Replace affects the following paths.
         </p>
+        <ul>{targets.map(path => <li key={path}>{path}</li>)}</ul>
         <label>
           <input
             type="checkbox"

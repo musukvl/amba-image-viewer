@@ -1,5 +1,5 @@
 import { app, nativeImage } from "electron";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { BackendProcess } from "./backend-process.js";
@@ -47,7 +47,11 @@ async function electronOsThumbnail(filePath: string): Promise<ThumbnailResult | 
     }
     const cachePath = electronThumbCachePath(filePath);
     fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-    fs.writeFileSync(cachePath, image.toPNG());
+    const staged = cachePath + "." + randomUUID();
+    try {
+      fs.writeFileSync(staged, image.toPNG());
+      fs.renameSync(staged, cachePath);
+    } finally { fs.rmSync(staged, { force: true }); }
     return {
       path: filePath,
       url: allowMediaPath(cachePath),
@@ -86,7 +90,7 @@ export async function loadThumbnail(
   backend: BackendProcess,
   filePath: string,
 ): Promise<ThumbnailResult> {
-  if (!electronThumbnailsAvailable() || filePath.startsWith("device://")) {
+  if (!electronThumbnailsAvailable() || /^(device:\/\/|amba-bytes:)|\.arw$/i.test(filePath)) {
     return toRendererThumbnail(
       (await backend.invoke("load_thumbnail", { path: filePath })) as BackendThumbnail,
     );

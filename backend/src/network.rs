@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::folders::{self, FolderEntry, OpenFolderResult};
+use crate::folders::{FolderEntry, OpenFolderResult};
 
 #[cfg(windows)]
 mod windows;
@@ -79,7 +79,8 @@ fn parse_unc_path(raw: &str) -> Option<SmbUrl> {
 }
 
 fn parse_host_and_path(raw: &str) -> Option<SmbUrl> {
-    let without_auth = raw.rsplit_once('@').map(|(_, host)| host).unwrap_or(raw);
+    let authority = raw.split('/').next()?;
+    let without_auth = authority.rfind('@').map(|i| &raw[i+1..]).unwrap_or(raw);
     let mut parts = without_auth.split('/').filter(|part| !part.is_empty());
     let host_port = parts.next()?.trim();
     if host_port.is_empty() {
@@ -151,6 +152,10 @@ pub fn resolve_local_path(raw: &str) -> Result<PathBuf, String> {
         .share
         .as_deref()
         .ok_or_else(|| "Open a share on the network device".to_string())?;
+    if std::iter::once(share).chain(parsed.rest.iter().map(String::as_str))
+        .any(|s| matches!(s,"."|"..") || s.contains('/') || (cfg!(windows) && s.contains(['\\',':']))) {
+        return Err("Invalid share path".into());
+    }
     if let Some(root) = existing_share_root(&parsed.host, share) {
         return Ok(join_rest(root, &parsed.rest));
     }
@@ -229,6 +234,7 @@ pub fn list_smb_server(raw: &str) -> Result<OpenFolderResult, String> {
             is_rendering: false,
             display_path: None,
             members: Vec::new(),
+            native: Default::default(),
         })
         .collect::<Vec<_>>();
     Ok(OpenFolderResult {
@@ -239,10 +245,6 @@ pub fn list_smb_server(raw: &str) -> Result<OpenFolderResult, String> {
         shots: Vec::new(),
         entries,
     })
-}
-
-pub fn list_smb_server_entries(raw: &str) -> Result<Vec<FolderEntry>, String> {
-    Ok(list_smb_server(raw)?.entries)
 }
 
 fn join_rest(root: PathBuf, rest: &[String]) -> PathBuf {
@@ -627,7 +629,7 @@ fn percent_decode(input: &str) -> String {
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(value) = u8::from_str_radix(&input[index + 1..index + 3], 16) {
+            if let Some(value) = input.get(index + 1..index + 3).and_then(|hex|u8::from_str_radix(hex, 16).ok()) {
                 decoded.push(value);
                 index += 3;
                 continue;
@@ -724,28 +726,6 @@ fn parse_mount_line(line: &str) -> Option<(String, String, String)> {
         return None;
     }
     Some((parsed.host, share, target.to_string()))
-}
-
-pub fn open_network_folder(raw: &str, show_hidden: bool) -> Result<Option<OpenFolderResult>, String> {
-    if !looks_like_network_path(raw) {
-        return Ok(None);
-    }
-    if is_smb_server_url(raw) {
-        return list_smb_server(raw).map(Some);
-    }
-    let local = resolve_local_path(raw)?;
-    folders::folder_result(&local, show_hidden).map(Some)
-}
-
-pub fn list_network_folder(raw: &str, show_hidden: bool) -> Result<Option<Vec<FolderEntry>>, String> {
-    if !looks_like_network_path(raw) {
-        return Ok(None);
-    }
-    if is_smb_server_url(raw) {
-        return list_smb_server_entries(raw).map(Some);
-    }
-    let local = resolve_local_path(raw)?;
-    folders::list_directory(&local, show_hidden).map(Some)
 }
 
 #[cfg(test)]

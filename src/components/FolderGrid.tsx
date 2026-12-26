@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { prioritize } from "../thumbnailQueue";
 import { AMBA_DRAG_TYPE } from "../format";
 import { FileName } from "./FileName";
 import type { FolderEntry, ThumbnailResult } from "../types";
@@ -92,8 +93,11 @@ export function FolderGrid({
   const endIndex = Math.min(jpegs.length, endRow * columns);
   const visible = useMemo(() => jpegs.slice(startIndex, endIndex), [jpegs, startIndex, endIndex]);
   useEffect(() => {
-    onVisible?.(visible);
-  }, [onVisible, visible]);
+    if (!viewport.width) return;
+    const first = (Math.floor(viewport.scrollTop / rowHeight) - startRow) * columns;
+    const last = (Math.ceil((viewport.scrollTop + viewport.height) / rowHeight) - startRow) * columns;
+    onVisible?.(prioritize(visible, first, last));
+  }, [columns, onVisible, rowHeight, startRow, viewport, visible]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;

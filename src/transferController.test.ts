@@ -1,0 +1,65 @@
+import { expect, it, vi } from "vitest";
+import { transfer } from "./transferController";
+import type { FileOutcome } from "./types";
+
+const request = { sources: ["a","b","c"], destDir: "/dest", mode: "cut" as const };
+const units = request.sources.map(source => ({
+  source, conflict: source !== "b", members: [], destinations: [], obsolete: [],
+}));
+const plan = async () => units;
+const empty = { message: "", partialFailure: null, outcomes: [] };
+
+it.each(["replace", "skip", "keepBoth"] as const)("applies %s to remaining conflicts only", async choice => {
+  const decide = vi.fn(async () => ({ choice, remaining: true }));
+  const execute = vi.fn(async () => empty);
+  await transfer(request, { plan, decide, execute });
+  expect(decide).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledExactlyOnceWith("cut", request.sources, "/dest", units, [choice, "keepBoth", choice]);
+});
+
+it("discards Apply to remaining when a changed batch is reviewed again", async () => {
+  const decide = vi.fn()
+    .mockResolvedValueOnce({ choice: "replace", remaining: true })
+    .mockResolvedValueOnce({ choice: "skip", remaining: true });
+  const execute = vi.fn().mockResolvedValueOnce({ reviewChanged: true }).mockResolvedValueOnce(empty);
+  const review = vi.fn(plan);
+  await transfer(request, { plan: review, decide, execute, reviewAgain: () => true });
+  expect(review).toHaveBeenCalledTimes(2);
+  expect(decide).toHaveBeenCalledTimes(2);
+  expect(execute.mock.calls[1][4]).toEqual(["skip", "keepBoth", "skip"]);
+});
+
+it("cancels the entire review before executing any changes", async () => {
+  const decide = vi.fn().mockResolvedValueOnce({choice:"skip", remaining:false}).mockResolvedValueOnce(null);
+  const execute = vi.fn(async () => empty);
+  const result = await transfer(request, { plan, decide, execute });
+  expect(result.cancelled).toBe(true);
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it("preserves completed outcomes alongside disconnected files", async () => {
+  const outcomes = ["completed","failed"].map((status,i) => ({
+    path: request.sources[i], destination: null, status, step: "move",
+    code: i ? "transferFailed" : null, error: i ? "Share disconnected" : null,
+    recoveryPaths: [], affectedFolders: [],
+  } as FileOutcome));
+  const result = await transfer(request, { plan, decide: async () => ({choice:"replace",remaining:true}),
+    execute: async () => ({ ...empty, outcomes }) });
+  expect(result.outcomes).toEqual(outcomes);
+});
+
+it("never resubmits a stale Replace decision", async () => {
+  const execute = vi.fn().mockRejectedValue(new Error("Transfer changed"));
+  await expect(transfer(request, { plan, decide: async () => ({ choice:"replace", remaining:true }),
+    execute })).rejects.toThrow("Transfer changed");
+  expect(execute).toHaveBeenCalledTimes(1);
+});
+
+it("plans and executes 1000 inputs in two calls", async () => {
+  const sources = Array.from({length: 1000}, (_,i) => String(i));
+  const review = vi.fn(async () => sources.map(source => ({...units[1], source})));
+  const execute = vi.fn(async () => empty);
+  await transfer({...request, sources}, { plan:review, decide:vi.fn(), execute });
+  expect(review).toHaveBeenCalledTimes(1);
+  expect(execute).toHaveBeenCalledTimes(1);
+});

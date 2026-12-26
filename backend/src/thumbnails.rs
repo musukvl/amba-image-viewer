@@ -61,12 +61,16 @@ fn cache_path_for(path: &Path, modified_ms: i64, size: u64) -> PathBuf {
     thumbnail_dir().join(format!("{}.jpg", cache_key(path, modified_ms, size)))
 }
 
-fn jpeg_orientation(bytes: &[u8]) -> u32 {
-    Reader::new()
-        .read_from_container(&mut Cursor::new(bytes))
-        .ok()
-        .and_then(|exif| exif.get_field(Tag::Orientation, In::PRIMARY)?.value.get_uint(0))
-        .unwrap_or(1)
+fn orientation(exif: &exif::Exif, directory: In) -> Option<u32> {
+    exif.get_field(Tag::Orientation, directory)?
+        .value
+        .get_uint(0)
+        .filter(|value| (1..=8).contains(value))
+}
+
+fn jpeg_orientation(bytes: &[u8]) -> Option<u32> {
+    let exif = Reader::new().read_from_container(&mut Cursor::new(bytes)).ok()?;
+    orientation(&exif, In::PRIMARY)
 }
 
 fn apply_orientation(image: image::DynamicImage, orientation: u32) -> image::DynamicImage {
@@ -80,15 +84,6 @@ fn apply_orientation(image: image::DynamicImage, orientation: u32) -> image::Dyn
         8 => image.rotate270(),
         _ => image,
     }
-}
-
-fn oriented_jpeg_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
-    let orientation = jpeg_orientation(bytes);
-    if orientation <= 1 {
-        return Some(bytes.to_vec());
-    }
-    let image = image::load_from_memory(bytes).ok()?;
-    encode_jpeg_raw(apply_orientation(image, orientation)).ok()
 }
 
 fn encode_jpeg_raw(image: image::DynamicImage) -> Result<Vec<u8>, String> {
@@ -157,10 +152,7 @@ fn read_jpeg_header(mut file: impl Read) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn exif_embedded_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
-    let exif = Reader::new()
-        .read_from_container(&mut Cursor::new(bytes))
-        .ok()?;
+fn exif_embedded_thumbnail(exif: &exif::Exif) -> Option<&[u8]> {
     let offset = exif
         .get_field(Tag::JPEGInterchangeFormat, In::THUMBNAIL)?
         .value
@@ -169,20 +161,31 @@ fn exif_embedded_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
         .get_field(Tag::JPEGInterchangeFormatLength, In::THUMBNAIL)?
         .value
         .get_uint(0)? as usize;
-    let tiff_start = bytes.windows(6).position(|window| window == b"Exif\0\0")? + 6;
-    let start = tiff_start.checked_add(offset)?;
-    let end = start.checked_add(length)?;
-    let slice = bytes.get(start..end)?;
-    if slice.len() >= 4 && slice[0] == 0xFF && slice[1] == 0xD8 {
-        return Some(slice.to_vec());
-    }
-    None
+    let slice = exif.buf().get(offset..offset.checked_add(length)?)?;
+    (slice.len() >= 4 && slice.starts_with(&[0xFF, 0xD8])).then_some(slice)
 }
 
-fn embedded_jpeg_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
-    if let Some(thumb) = exif_embedded_thumbnail(bytes) {
-        return Some(thumb);
+fn embedded_jpeg_thumbnail(headers: &[u8]) -> Option<Vec<u8>> {
+    let exif = Reader::new().read_from_container(&mut Cursor::new(headers)).ok();
+    let embedded = exif.as_ref().and_then(exif_embedded_thumbnail)
+        .or_else(|| scan_embedded_jpeg(headers))?;
+
+    // Cameras commonly store the thumbnail's rotation in IFD1, outside the
+    // JPEG stream. A thumbnail can also be pre-rotated relative to the photo.
+    let own = jpeg_orientation(embedded);
+    let transform = exif.as_ref().and_then(|e| orientation(e, In::THUMBNAIL))
+        .or(own)
+        .or_else(|| exif.as_ref().and_then(|e| orientation(e, In::PRIMARY)))
+        .unwrap_or(1);
+    if transform == 1 && own.unwrap_or(1) == 1 {
+        return Some(embedded.to_vec());
     }
+    // Encoding removes the original EXIF so Chromium won't rotate it again.
+    let image = image::load_from_memory(embedded).ok()?;
+    encode_jpeg_raw(apply_orientation(image, transform)).ok()
+}
+
+fn scan_embedded_jpeg(bytes: &[u8]) -> Option<&[u8]> {
     if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
         return None;
     }
@@ -204,7 +207,7 @@ fn embedded_jpeg_thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
             if let Some(start) = payload.windows(2).position(|window| window == [0xFF, 0xD8]) {
                 let slice = &payload[start..];
                 if let Some(end) = slice.windows(2).rposition(|window| window == [0xFF, 0xD9]) {
-                    return Some(slice[..end + 2].to_vec());
+                    return Some(&slice[..end + 2]);
                 }
             }
         }
@@ -403,7 +406,7 @@ fn store_linux_os_thumbnail(path: &Path, bytes: &[u8]) -> Option<PathBuf> {
         restrict_thumbnail_dir(&root);
         restrict_thumbnail_dir(&size_dir);
         let image = image::load_from_memory(bytes).ok()?;
-        let oriented = apply_orientation(image, jpeg_orientation(bytes));
+        let oriented = apply_orientation(image, jpeg_orientation(bytes).unwrap_or(1));
         let thumb = oriented.thumbnail(THUMB_SIZE, THUMB_SIZE);
         let mut png = Vec::new();
         thumb
@@ -484,11 +487,11 @@ fn write_embedded_thumbnail(path: &Path, bytes: &[u8]) -> Result<PathBuf, String
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0);
     let cache_path = thumbnail_dir().join(format!(
-        "{}-embedded.jpg",
+        "{}-embedded-v2.jpg",
         cache_key(path, modified_ms, metadata.len())
     ));
     fs::create_dir_all(thumbnail_dir()).map_err(|err| io_error_message(err, &thumbnail_dir()))?;
-    fs::write(&cache_path, bytes).map_err(|err| io_error_message(err, &cache_path))?;
+    crate::photo_io::publish(&cache_path, bytes).map_err(|err| io_error_message(err, &cache_path))?;
     Ok(cache_path)
 }
 
@@ -586,9 +589,9 @@ fn generated_thumbnail(
 
     match image::load_from_memory(bytes) {
         Ok(image) => {
-            let encoded = encode_jpeg(apply_orientation(image, jpeg_orientation(bytes)))?;
+            let encoded = encode_jpeg(apply_orientation(image, jpeg_orientation(bytes).unwrap_or(1)))?;
             fs::create_dir_all(thumbnail_dir()).map_err(|err| io_error_message(err, &thumbnail_dir()))?;
-            fs::write(cache_path, &encoded).map_err(|err| io_error_message(err, cache_path))?;
+            crate::photo_io::publish(cache_path, &encoded).map_err(|err| io_error_message(err, cache_path))?;
             Ok(thumbnail_file_result(path, cache_path, "image/jpeg", "generated"))
         }
         Err(err) => Ok(missing_thumbnail(
@@ -620,8 +623,7 @@ fn load_jpeg_thumbnail(request_path: &Path, path: &Path) -> Result<ThumbnailResu
     let cache_path = cache_path_for(path, modified_ms, metadata.len());
     let headers = read_jpeg_header_bytes(path)?;
     if let Some(embedded) = embedded_jpeg_thumbnail(&headers) {
-        let oriented = oriented_jpeg_bytes(&embedded).unwrap_or(embedded);
-        let file_path = write_embedded_thumbnail(path, &oriented)?;
+        let file_path = write_embedded_thumbnail(path, &embedded)?;
         return Ok(thumbnail_file_result(
             request_path,
             &file_path,
@@ -657,8 +659,7 @@ pub fn try_embedded_thumbnail(path: &Path) -> Result<Option<ThumbnailResult>, St
     }
     let bytes = read_jpeg_header_bytes(&display)?;
     if let Some(embedded) = embedded_jpeg_thumbnail(&bytes) {
-        let oriented = oriented_jpeg_bytes(&embedded).unwrap_or(embedded);
-        let file_path = write_embedded_thumbnail(&display, &oriented)?;
+        let file_path = write_embedded_thumbnail(&display, &embedded)?;
         return Ok(Some(thumbnail_file_result(
             path,
             &file_path,
@@ -733,6 +734,81 @@ mod tests {
         out.extend_from_slice(thumb);
         out.extend_from_slice(&full[2..]);
         out
+    }
+
+    fn with_exif(full: &[u8], primary: u16, thumb: Option<(&[u8], Option<u16>)>) -> Vec<u8> {
+        let field = |ifd_num, value| exif::Field {
+            tag: Tag::Orientation,
+            ifd_num,
+            value: exif::Value::Short(vec![value]),
+        };
+        let main = field(In::PRIMARY, primary);
+        let thumbnail = thumb.and_then(|(_, o)| o).map(|o| field(In::THUMBNAIL, o));
+        let mut writer = exif::experimental::Writer::new();
+        writer.push_field(&main);
+        if let Some(ref tag) = thumbnail {
+            writer.push_field(tag);
+        }
+        if let Some((jpeg, _)) = thumb {
+            writer.set_jpeg(jpeg, In::THUMBNAIL);
+        }
+        let mut tiff = Cursor::new(Vec::new());
+        writer.write(&mut tiff, true).unwrap();
+        let mut payload = b"Exif\0\0".to_vec();
+        payload.extend(tiff.into_inner());
+        jpeg_with_embedded_thumb(full, &payload)
+    }
+
+    fn landscape_thumbnail() -> Vec<u8> {
+        let image = image::RgbImage::from_fn(48, 32, |x, _| {
+            image::Rgb(if x < 24 { [255, 0, 0] } else { [0, 0, 255] })
+        });
+        encode_jpeg_raw(image.into()).unwrap()
+    }
+
+    #[test]
+    fn both_thumbnail_commands_rotate_camera_preview_once_without_changing_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("portrait.JPG");
+        let thumb = landscape_thumbnail();
+        let original = with_exif(&thumb, 8, Some((&thumb, Some(8))));
+        fs::write(&file, &original).unwrap();
+        for result in [load_thumbnail(&file).unwrap(), try_embedded_thumbnail(&file).unwrap().unwrap()] {
+            assert_eq!(result.source, "embedded");
+            let bytes = fs::read(result.file_path.unwrap()).unwrap();
+            assert_eq!(jpeg_orientation(&bytes), None);
+            let image = image::load_from_memory(&bytes).unwrap().to_rgb8();
+            assert_eq!(image.dimensions(), (32, 48));
+            // Orientation 8 puts the blue right half at the top.
+            assert!(image.get_pixel(16, 8)[2] > 220);
+            assert!(image.get_pixel(16, 40)[0] > 220);
+        }
+        assert_eq!(fs::read(file).unwrap(), original);
+    }
+
+    #[test]
+    fn thumbnail_orientation_takes_priority_then_embedded_tag_then_photo() {
+        let plain = landscape_thumbnail();
+        let tagged = with_exif(&plain, 8, None);
+        for (embedded, tag, expected) in [
+            (&plain, None, 6),
+            (&plain, Some(1), 1),
+            (&plain, Some(0), 6),
+            (&tagged, None, 8),
+            (&tagged, Some(1), 1),
+            (&tagged, Some(6), 6),
+        ] {
+            let camera = with_exif(&plain, 6, Some((embedded, tag)));
+            let bytes = embedded_jpeg_thumbnail(&camera).unwrap();
+            assert_eq!(jpeg_orientation(&bytes), None);
+            let image = image::load_from_memory(&bytes).unwrap().to_rgb8();
+            if expected == 1 {
+                assert_eq!(image.dimensions(), (48, 32));
+            } else {
+                assert_eq!(image.dimensions(), (32, 48));
+                assert!(image.get_pixel(16, 8)[if expected == 6 { 0 } else { 2 }] > 220);
+            }
+        }
     }
 
     #[test]

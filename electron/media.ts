@@ -34,7 +34,9 @@ function fsPathFromUi(filePath: string): string | Buffer {
 
 export function allowMediaPath(filePath: string, kind: "preview" | "thumbnail" = "thumbnail"): string {
   const key = mediaKey(filePath);
+  allowedMedia.delete(key);
   allowedMedia.set(key, kind);
+  if (allowedMedia.size > 4096) allowedMedia.delete(allowedMedia.keys().next().value!);
   return `amba-media://local/${encodeURIComponent(key)}`;
 }
 

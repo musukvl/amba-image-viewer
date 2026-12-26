@@ -48,6 +48,19 @@ function uiPathFromBytes(bytes: Uint8Array): string {
   }
 }
 
+// Fold only the provider authority. A mapped drive may contain case-sensitive names.
+export function locationKey(path: string): string {
+  if (/^[A-Za-z]:/.test(path)) {
+    const tail = path.slice(2).replace(/\//g, "\\").replace(/\\+$/, "");
+    return path[0].toUpperCase() + ":" + (tail || "\\");
+  }
+  return path.replace(/^smb:\/\/[^/]+/i, host => host.toLowerCase()).replace(/\/+$/, "") || path;
+}
+
+export function pathsEqual(a: string, b: string) {
+  return locationKey(a) === locationKey(b);
+}
+
 export function parentPath(path: string): string {
   const encoded = decodeUiBytes(path);
   if (encoded) {
@@ -73,6 +86,10 @@ export function parentPath(path: string): string {
     }
     return withoutSlash.slice(0, withoutSlash.lastIndexOf("/"));
   }
+  if (path.startsWith("/")) {
+    const clean = path.replace(/\/+$/, "");
+    return clean.slice(0, Math.max(0, clean.lastIndexOf("/"))) || "/";
+  }
   const normalized = path.replace(/[\\/]+$/, "");
   if (/^[A-Za-z]:$/.test(normalized)) {
     return `${normalized}\\`;
@@ -89,7 +106,7 @@ export function parentPath(path: string): string {
 
 export function isFolderAncestor(folder: string, current: string): boolean {
   while (current) {
-    if (folder === current) return true;
+    if (pathsEqual(folder, current)) return true;
     const parent = parentPath(current);
     if (parent === current) break;
     current = parent;
@@ -98,7 +115,7 @@ export function isFolderAncestor(folder: string, current: string): boolean {
 }
 
 export function rebasePath(path: string, from: string, to: string): string {
-  if (path === from) return to;
+  if (pathsEqual(path, from)) return to;
   const bytes = decodeUiBytes(path);
   if (bytes) {
     const prefix = decodeUiBytes(from) ?? new TextEncoder().encode(from);
@@ -106,7 +123,7 @@ export function rebasePath(path: string, from: string, to: string): string {
     const dest = decodeUiBytes(to) ?? new TextEncoder().encode(to);
     return uiPathFromBytes(new Uint8Array([...dest, ...bytes.slice(prefix.length)]));
   }
-  if (path.startsWith(from + "/") || path.startsWith(from + "\\")) {
+  if (pathsEqual(path.slice(0, from.length), from) && ["/", "\\"].includes(path[from.length])) {
     return to + path.slice(from.length);
   }
   return path;

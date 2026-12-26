@@ -1,9 +1,28 @@
+export type Capabilities = {
+  rename: boolean;
+  remove: boolean;
+  transfer: boolean;
+  create: boolean;
+  position: boolean;
+  openWith: boolean;
+};
+export type LocationInfo = {
+  identity: string;
+  displayPath: string;
+  parent: string;
+  provider: "native" | "mounted" | "smb" | "portable";
+  revision: string;
+  capabilities: Capabilities;
+  children: Capabilities;
+};
+
 export type StorageLocation = { name: string; path: string };
 export type TreeLocation = StorageLocation & {
   kind: "home" | "drive" | "storage" | "phone" | "server";
 };
 
 export type FolderEntry = {
+  capabilities?: Capabilities;
   name: string;
   path: string;
   isDir: boolean;
@@ -26,7 +45,16 @@ export type Histogram = {
   luminance: number[];
 };
 
+// These references are built once when accepting a Rust folder snapshot.
+export type PhysicalEntry = Pick<FolderEntry, "capabilities" | "path" | "name" | "isDir" | "isJpeg" | "isArw" | "size" | "modifiedMs" | "createdMs" | "isHidden">;
+export type Photoshot = { primary: PhysicalEntry; members: PhysicalEntry[] };
+export type PreviewCard = FolderEntry & {
+  source: PhysicalEntry;
+  shot: Photoshot | null;
+};
+
 export type SelectionItem = {
+  rowPath?: string;
   path: string;
   name: string;
   isDir: boolean;
@@ -37,6 +65,8 @@ export type RenameTarget = {
   path: string;
   name: string;
   kind: "file" | "folder" | "shot";
+  /** Preview open before the folder context menu changed the selection. */
+  viewerPath?: string;
 };
 
 export type FileMetadata = {
@@ -90,7 +120,27 @@ export type ThumbnailResult = {
 
 export type ConflictChoice = "replace" | "skip" | "keepBoth";
 
+export type ReviewedFile = { path: string; revision: string };
+export type TransferReview = {
+  source: string;
+  conflict: boolean;
+  members: ReviewedFile[];
+  destinations: ReviewedFile[];
+  obsolete: ReviewedFile[];
+};
+export type FileOutcome = {
+  path: string;
+  destination: string | null;
+  status: "completed" | "failed" | "skipped";
+  step: string;
+  code: string | null;
+  error: string | null;
+  recoveryPaths: string[];
+  affectedFolders: string[];
+};
+export type PositionResult = { reviewed: ReviewedFile[]; outcomes: FileOutcome[] };
 export type FileOpResult = {
+  outcomes: FileOutcome[];
   message: string;
   partialFailure: string | null;
 };

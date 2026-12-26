@@ -6,7 +6,8 @@ type ContextMenuProps = {
   x: number;
   y: number;
   readOnly: boolean;
-  protectedSelection: boolean;
+  canTransfer: boolean;
+  canDelete: boolean;
   canRename: boolean;
   renameKind?: RenameTarget["kind"];
   openWithName?: string;
@@ -25,7 +26,8 @@ export function ContextMenu({
   x,
   y,
   readOnly,
-  protectedSelection,
+  canTransfer,
+  canDelete,
   canRename,
   renameKind,
   openWithName,
@@ -54,10 +56,10 @@ export function ContextMenu({
           <FileName name={openWithName} className="open-with-name" />
         </button>
       )}
-      <button type="button" disabled={protectedSelection} onClick={onCopy}>
+      <button type="button" disabled={!canTransfer} onClick={onCopy}>
         Copy
       </button>
-      <button type="button" disabled={protectedSelection} onClick={onCut}>
+      <button type="button" disabled={!canTransfer} onClick={onCut}>
         Cut
       </button>
       <button type="button" disabled={readOnly} onClick={onPaste}>
@@ -69,7 +71,7 @@ export function ContextMenu({
       <button type="button" disabled={readOnly} onClick={onNewFolder}>
         New folder
       </button>
-      <button type="button" disabled={protectedSelection} onClick={onDelete}>
+      <button type="button" disabled={!canDelete} onClick={onDelete}>
         Delete…
       </button>
       <button type="button" onClick={onSetPosition} disabled={!canSetPosition}>
