@@ -71,7 +71,6 @@ import {
   fileName,
   nextUntitledName,
   transferSummary,
-  transferWasSkipped,
 } from "./transfer";
 import type { ConflictChoice, FolderEntry, GeoPoint, RenameTarget, SelectionItem, StorageLocation } from "./types";
 import "./App.css";
@@ -514,7 +513,7 @@ function App() {
     transferRef.current = null;
     setConflictName(null);
     setStatusKind(state.partialFailure ? "error" : "info");
-    setStatus(state.partialFailure ?? transferSummary(state.mode, state.moved, state.skipped));
+    setStatus([transferSummary(state.mode, state.moved, state.skipped), state.partialFailure].filter(Boolean).join(" · "));
     if (state.mode === "cut" && clipboard.current?.mode === "cut") {
       clipboard.current = null;
     }
@@ -551,13 +550,12 @@ function App() {
           state.mode === "copy"
             ? await copyPaths([source], state.destDir, itemChoice)
             : await movePaths([source], state.destDir, itemChoice);
-        if (transferWasSkipped(result.message)) {
-          state.skipped += 1;
-        } else {
-          state.moved += 1;
+        for (const outcome of result.outcomes) {
+          if (outcome.status === "skipped") state.skipped++;
+          if (outcome.status === "completed" && outcome.step !== "trash") state.moved++;
         }
         if (result.partialFailure) {
-          state.partialFailure = result.partialFailure;
+          state.partialFailure = [state.partialFailure, result.partialFailure].filter(Boolean).join(" · ");
         }
       } catch (err: unknown) {
         transferRef.current = null;

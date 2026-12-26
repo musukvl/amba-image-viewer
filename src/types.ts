@@ -99,7 +99,20 @@ export type ThumbnailResult = {
 
 export type ConflictChoice = "replace" | "skip" | "keepBoth";
 
+export type ReviewedFile = { path: string; revision: string };
+export type FileOutcome = {
+  path: string;
+  destination: string | null;
+  status: "completed" | "failed" | "skipped";
+  step: string;
+  code: string | null;
+  error: string | null;
+  recoveryPaths: string[];
+  affectedFolders: string[];
+};
+export type PositionResult = { reviewed: ReviewedFile[]; outcomes: FileOutcome[] };
 export type FileOpResult = {
+  outcomes: FileOutcome[];
   message: string;
   partialFailure: string | null;
 };

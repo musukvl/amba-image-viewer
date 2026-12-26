@@ -5,7 +5,7 @@ import type {
   FolderEntry,
   GeoPoint,
   Histogram,
-  RenameTarget,
+  RenameTarget, ReviewedFile, PositionResult,
   StorageLocation,
   ThumbnailResult,
 } from "./types";
@@ -161,7 +161,7 @@ export async function createFolder(parent: string, name: string): Promise<FileOp
   return invoke<FileOpResult>("create_folder", { parent, name });
 }
 
-export type DeleteTarget = { path: string; isDir: boolean };
+export type DeleteTarget = ReviewedFile & { isDir: boolean };
 
 export async function previewDelete(paths: string[]): Promise<DeleteTarget[]> {
   return invoke<DeleteTarget[]>("preview_delete", { paths });
@@ -207,11 +207,16 @@ export type PositionSaved = {
 };
 
 export function previewPositions(paths: string[]) {
-  return invoke<string[]>("preview_positions", { paths });
+  return invoke<ReviewedFile[]>("preview_positions", { paths });
 }
 
-export function savePhotoPositions(paths: string[], latitude: number, longitude: number) {
-  return invoke<string>("set_photo_positions", { paths, latitude, longitude });
+export function savePhotoPositions(paths: string[], latitude: number, longitude: number,
+  reviewed: ReviewedFile[], retry?: string[]) {
+  return invoke<PositionResult>("set_photo_positions", { paths, latitude, longitude, reviewed, retry });
+}
+
+export function reportPositionProgress(saved: PositionSaved) {
+  return invoke<void>("position_editor_progress", { ...saved, saved: true });
 }
 
 export function finishPositionEditor(saved?: PositionSaved) {

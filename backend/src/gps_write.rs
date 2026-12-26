@@ -1,6 +1,7 @@
 use std::{fs, io, path::Path};
 
 use crate::folders::{self, is_jpeg_path};
+use crate::outcome::{Outcome, Review, Status};
 use crate::photoshot;
 
 fn u16_from(bytes: &[u8], le: bool) -> u16 {
@@ -230,7 +231,8 @@ pub fn write_jpeg_gps(path: &Path, latitude: f64, longitude: f64) -> Result<(), 
     if !is_jpeg_path(path) {
         return Err(format!("{} is not a JPEG", path.display()));
     }
-    let jpeg = retry_io(|_| crate::photo_io::bytes(path)).map_err(|err| format!("Could not read JPEG: {err}"))?;
+    let jpeg = retry_io(|_| crate::photo_io::bytes(path))
+        .map_err(|err| format!("Could not read JPEG: {err}"))?;
     if jpeg.len() < 2 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
         return Err(format!("Could not write GPS to {}", path.display()));
     }
@@ -260,8 +262,12 @@ fn replace_file(path: &Path, bytes: &[u8], original: Option<&[u8]>) -> Result<()
         return Ok(());
     }
     let parent = path.parent().unwrap_or(Path::new("."));
-    let mut tmp = retry_io(|_| tempfile::NamedTempFile::new_in(parent))
-        .map_err(|err| format!("Could not create a temporary file in {}: {err}", parent.display()))?;
+    let mut tmp = retry_io(|_| tempfile::NamedTempFile::new_in(parent)).map_err(|err| {
+        format!(
+            "Could not create a temporary file in {}: {err}",
+            parent.display()
+        )
+    })?;
     tmp.write_all(bytes)
         .and_then(|_| tmp.as_file().sync_all())
         .map_err(|err| format!("Could not write temporary file: {err}"))?;
@@ -273,7 +279,13 @@ fn replace_file(path: &Path, bytes: &[u8], original: Option<&[u8]>) -> Result<()
         }
         #[cfg(unix)]
         // GVfs SMB reports a fixed mode and rejects even a no-op chmod.
-        if tmp.as_file().metadata().map_err(|e| e.to_string())?.permissions() != metadata.permissions() {
+        if tmp
+            .as_file()
+            .metadata()
+            .map_err(|e| e.to_string())?
+            .permissions()
+            != metadata.permissions()
+        {
             tmp.as_file()
                 .set_permissions(metadata.permissions())
                 .map_err(|err| format!("Could not preserve file permissions: {err}"))?;
@@ -282,24 +294,39 @@ fn replace_file(path: &Path, bytes: &[u8], original: Option<&[u8]>) -> Result<()
     // Close the write handle before asking the server to rename the staged file.
     // A failed persist returns ownership of the same temporary path for retry.
     let mut staged = Some(tmp.into_temp_path());
-    retry_io(|attempt| {
+    retry_io(|_| {
         if let Some(before) = original {
-            if attempt > 0 && crate::photo_io::bytes(path)? != before {
-                return Err(io::Error::other("File changed during save. Review it and try again."));
+            if crate::photo_io::bytes(path)? != before {
+                return Err(io::Error::other(
+                    "File changed during save. Review it and try again.",
+                ));
             }
         }
-        let temp = staged.take().expect("failed persist returns its temporary path");
-        let result = crate::photo_io::change(|| if original.is_some() {
-            temp.persist(path)
-        } else {
-            temp.persist_noclobber(path)
+        let temp = staged
+            .take()
+            .expect("failed persist returns its temporary path");
+        let result = crate::photo_io::change(|| {
+            if original.is_some() {
+                temp.persist(path)
+            } else {
+                temp.persist_noclobber(path)
+            }
         });
         result.map_err(|err| {
             staged = Some(err.path);
             err.error
         })
     })
-    .map_err(|err| format!("Could not {} file: {err}", if original.is_some() { "replace" } else { "create" }))
+    .map_err(|err| {
+        format!(
+            "Could not {} file: {err}",
+            if original.is_some() {
+                "replace"
+            } else {
+                "create"
+            }
+        )
+    })
 }
 
 fn xmp_coord(value: f64, positive: char, negative: char) -> String {
@@ -392,55 +419,71 @@ fn updated_xmp(xml: &str, latitude: f64, longitude: f64) -> Result<Vec<u8>, Stri
     Ok(writer.into_inner())
 }
 
-fn xmp_targets(shot: &photoshot::Photoshot) -> (std::path::PathBuf, Option<&photoshot::ShotMember>, Option<&photoshot::ShotMember>) {
+fn xmp_targets(
+    shot: &photoshot::Photoshot,
+) -> (
+    std::path::PathBuf,
+    Option<&photoshot::ShotMember>,
+    Option<&photoshot::ShotMember>,
+) {
     let name = photoshot::xmp_name(shot.path.file_stem().unwrap());
-    let canonical = shot.sidecars.iter().find(|m| m.path.file_name().unwrap().eq_ignore_ascii_case(&name));
-    let legacy = shot.sidecars.iter().find(|m| !m.path.file_name().unwrap().eq_ignore_ascii_case(&name));
-    let path = canonical.map(|m| m.path.clone()).unwrap_or_else(|| shot.path.with_file_name(name));
+    let canonical = shot
+        .sidecars
+        .iter()
+        .find(|m| m.path.file_name().unwrap().eq_ignore_ascii_case(&name));
+    let legacy = shot
+        .sidecars
+        .iter()
+        .find(|m| !m.path.file_name().unwrap().eq_ignore_ascii_case(&name));
+    let path = canonical
+        .map(|m| m.path.clone())
+        .unwrap_or_else(|| shot.path.with_file_name(name));
     (path, canonical, legacy)
 }
 
-fn write_shot_gps(
-    shot: &photoshot::Photoshot,
+fn write_xmp(
+    path: &Path,
+    source: Option<&Path>,
     latitude: f64,
     longitude: f64,
 ) -> Result<(), String> {
-    let (path, canonical, legacy) = xmp_targets(shot);
-    let xml = match canonical.or(legacy) {
-        Some(file) => {
-            retry_io(|_| crate::photo_io::text(&file.path))
-                .map_err(|err| format!("{}: Could not read XMP: {err}", file.path.display()))?
-        }
+    let xml = match source {
+        Some(file) => retry_io(|_| crate::photo_io::text(file))
+            .map_err(|err| format!("{}: Could not read XMP: {err}", file.display()))?,
         None => String::new(),
     };
-    let updated = updated_xmp(&xml, latitude, longitude).map_err(|err| {
-        let source = canonical.or(legacy).map(|file| &file.path).unwrap_or(&path);
-        format!("{}: {err}", source.display())
-    })?;
-    replace_file(&path, &updated, canonical.map(|_| xml.as_bytes()))
-        .map_err(|err| format!("{}: {err}", path.display()))?;
-    if let Some(old) = legacy {
-        let contents = retry_io(|_| crate::photo_io::bytes(&old.path))
-            .map_err(|err| format!("{}: Could not read legacy XMP: {err}", old.path.display()))?;
-        if contents != xml.as_bytes() {
-            let mut backup = old.path.with_file_name(format!("{}.bak", old.name));
-            let mut index = 1;
-            while backup
-                .try_exists()
-                .map_err(|err| format!("Could not check {}: {err}", backup.display()))?
-            {
-                backup = old
-                    .path
-                    .with_file_name(format!("{}.{}.bak", old.name, index));
-                index += 1;
+    let updated = updated_xmp(&xml, latitude, longitude)?;
+    replace_file(
+        path,
+        &updated,
+        (source == Some(path)).then_some(xml.as_bytes()),
+    )
+}
+
+fn migrate_legacy(old: &Path, backup: bool, result: &mut Outcome) -> Result<(), String> {
+    let contents = crate::photo_io::bytes(old).map_err(|e| e.to_string())?;
+    if backup {
+        let mut n = 0;
+        loop {
+            let mut name = old.as_os_str().to_owned();
+            name.push(if n == 0 {
+                ".bak".into()
+            } else {
+                format!(".{n}.bak")
+            });
+            let path = Path::new(&name);
+            if !path.try_exists().map_err(|e| e.to_string())? {
+                replace_file(path, &contents, None)?;
+                result.recovery_paths.push(folders::ui_path(path));
+                break;
             }
-            replace_file(&backup, &contents, None)
-                .map_err(|err| format!("{}: {err}", backup.display()))?;
+            n += 1;
         }
-        crate::photo_io::change(|| fs::remove_file(&old.path))
-            .map_err(|err| format!("Could not remove legacy XMP {}: {err}", old.path.display()))?;
     }
-    Ok(())
+    if crate::photo_io::bytes(old).map_err(|e| e.to_string())? != contents {
+        return Err("File changed during save".into());
+    }
+    crate::photo_io::change(|| fs::remove_file(old)).map_err(|e| e.to_string())
 }
 
 type Targets = std::collections::BTreeMap<std::path::PathBuf, Option<photoshot::Photoshot>>;
@@ -479,71 +522,150 @@ fn position_targets(paths: &[String]) -> Result<Targets, String> {
             _ => errors.push(format!("{raw}: Select a photo to set its position")),
         }
     }
-    if errors.is_empty() { Ok(targets) } else { Err(errors.join("; ")) }
-}
-
-pub fn preview_positions(paths: &[String]) -> Result<Vec<String>, String> {
-    let mut files = vec![];
-    for (path, shot) in position_targets(paths)? {
-        if let Some(shot) = shot {
-            let (xmp, _, legacy) = xmp_targets(&shot);
-            files.push(folders::ui_path(&xmp));
-            if let Some(old) = legacy { files.push(folders::ui_path(&old.path)); }
-            files.extend(shot.jpegs.iter().map(|m| folders::ui_path(&m.path)));
-        } else {
-            files.push(folders::ui_path(&path));
-        }
+    if errors.is_empty() {
+        Ok(targets)
+    } else {
+        Err(errors.join("; "))
     }
-    Ok(files)
 }
 
-pub fn set_photo_positions(
+#[derive(Debug, serde::Serialize)]
+pub struct SaveResult {
+    pub outcomes: Vec<Outcome>,
+    pub reviewed: Vec<Review>,
+}
+
+enum Edit {
+    Xmp(Option<std::path::PathBuf>),
+    Legacy(bool),
+    Jpeg,
+}
+
+fn edits(targets: Targets) -> Vec<Vec<(std::path::PathBuf, Edit)>> {
+    targets
+        .into_iter()
+        .map(|(path, shot)| {
+            let Some(shot) = shot else {
+                return vec![(path, Edit::Jpeg)];
+            };
+            let (xmp, canonical, legacy) = xmp_targets(&shot);
+            let source = canonical.or(legacy).map(|m| m.path.clone());
+            let mut group = vec![(xmp, Edit::Xmp(source))];
+            if let Some(old) = legacy {
+                group.push((
+                    old.path.clone(),
+                    Edit::Legacy(canonical.is_some_and(|c| {
+                        match (
+                            crate::photo_io::bytes(&c.path),
+                            crate::photo_io::bytes(&old.path),
+                        ) {
+                            (Ok(a), Ok(b)) => a != b,
+                            _ => true,
+                        }
+                    })),
+                ));
+            }
+            group.extend(shot.jpegs.into_iter().map(|jpeg| (jpeg.path, Edit::Jpeg)));
+            group
+        })
+        .collect()
+}
+
+pub fn preview_positions(paths: &[String]) -> Result<Vec<Review>, String> {
+    Ok(edits(position_targets(paths)?)
+        .into_iter()
+        .flatten()
+        .map(|(path, _)| Review::new(&path))
+        .collect())
+}
+
+pub fn save_positions(
     paths: &[String],
     latitude: f64,
     longitude: f64,
-) -> Result<String, String> {
-    if !latitude.is_finite()
-        || !longitude.is_finite()
-        || !(-90.0..=90.0).contains(&latitude)
+    reviewed: &[Review],
+    retry: Option<&[String]>,
+) -> Result<SaveResult, String> {
+    if !(-90.0..=90.0).contains(&latitude)
         || !(-180.0..=180.0).contains(&longitude)
+        || paths.is_empty()
     {
-        return Err("Position is invalid".into());
+        return Err("Position or selection is invalid".into());
     }
-    if paths.is_empty() {
-        return Err("Select a photo to set its position".into());
-    }
-    // Resolve the whole selection before writes change directory timestamps.
     static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = SAVING.lock().map_err(|_| "Could not lock GPS writer")?;
-    let targets = position_targets(paths)?;
-    let mut errors = Vec::new();
-    let written = targets.len();
-    for (path, shot) in targets {
-        let jpegs = if let Some(shot) = shot {
-            if let Err(err) = write_shot_gps(&shot, latitude, longitude) {
-                errors.push(err);
-                crate::folder_cache::invalidate(&path);
+    let groups = edits(position_targets(paths)?);
+    let current: Vec<_> = groups
+        .iter()
+        .flatten()
+        .map(|(path, _)| Review::new(path))
+        .collect();
+    if current != reviewed {
+        return Err("Files changed. Reopen Set position and review the files again.".into());
+    }
+    let mut outcomes = Vec::new();
+    let mut next = Vec::new();
+    let mut checks = reviewed.iter();
+    for group in groups {
+        let mut blocked = false;
+        for (path, edit) in group {
+            let check = checks.next().unwrap();
+            if retry.is_some_and(|paths| !paths.contains(&check.path)) {
+                next.push(check.clone());
                 continue;
             }
-            shot.jpegs.into_iter().map(|m| m.path).collect()
-        } else {
-            vec![path.clone()]
-        };
-        for jpeg in jpegs {
-            if let Err(err) = write_jpeg_gps(&jpeg, latitude, longitude) {
-                errors.push(format!("{}: {err}", jpeg.display()));
+            let step = match edit {
+                Edit::Xmp(_) => "writeXmp",
+                Edit::Legacy(_) => "migrateLegacy",
+                Edit::Jpeg => "writeJpeg",
+            };
+            let mut outcome = Outcome::new(&path, step);
+            if blocked {
+                outcome.fail(step, "dependencyFailed", "Sidecar save failed");
+            } else if Review::new(&path) != *check {
+                outcome.fail(step, "changed", "File changed during save");
+            } else {
+                let result = match &edit {
+                    Edit::Xmp(source) => write_xmp(&path, source.as_deref(), latitude, longitude),
+                    Edit::Legacy(backup) => migrate_legacy(&path, *backup, &mut outcome),
+                    Edit::Jpeg => write_jpeg_gps(&path, latitude, longitude),
+                };
+                if let Err(e) = result {
+                    outcome.fail(step, "writeFailed", e);
+                }
             }
+            if outcome.status == Status::Failed {
+                next.push(check.clone());
+                blocked |= !matches!(edit, Edit::Jpeg);
+            } else {
+                if !matches!(edit, Edit::Legacy(_)) {
+                    next.push(Review::new(&path));
+                }
+                crate::folder_cache::invalidate(&path);
+            }
+            outcomes.push(outcome);
         }
-        crate::folder_cache::invalidate(&path);
     }
+    Ok(SaveResult {
+        outcomes,
+        reviewed: next,
+    })
+}
+
+#[cfg(test)]
+fn set_photo_positions(paths: &[String], latitude: f64, longitude: f64) -> Result<String, String> {
+    let count = position_targets(paths)?.len();
+    let result = save_positions(paths, latitude, longitude, &preview_positions(paths)?, None)?;
+    let errors: Vec<_> = result
+        .outcomes
+        .iter()
+        .filter(|o| o.code != Some("dependencyFailed"))
+        .filter_map(Outcome::details)
+        .collect();
     if errors.is_empty() {
-        let noun = if written == 1 { "photo" } else { "photos" };
-        Ok(format!("Set position for {written} {noun}"))
+        Ok(format!("Set position for {count} photo"))
     } else {
-        Err(format!(
-            "Could not write position for every photo: {}",
-            errors.join("; ")
-        ))
+        Err(format!("Could not write position: {}", errors.join("; ")))
     }
 }
 
@@ -589,7 +711,11 @@ mod tests {
         let dir = temp_dir("brief-lock");
         let file = dir.join("A.xmp");
         fs::write(&file, "before").unwrap();
-        let reader = fs::File::options().read(true).share_mode(1).open(&file).unwrap();
+        let reader = fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&file)
+            .unwrap();
         let release = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(150));
             drop(reader);
@@ -607,7 +733,11 @@ mod tests {
         let dir = temp_dir("changed-during-lock");
         let file = dir.join("A.xmp");
         fs::write(&file, "other edits").unwrap();
-        let _reader = fs::File::options().read(true).share_mode(1).open(&file).unwrap();
+        let _reader = fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&file)
+            .unwrap();
         let err = replace_file(&file, b"after", Some(b"before")).unwrap_err();
         assert!(err.contains("File changed"));
         assert_eq!(fs::read(&file).unwrap(), b"other edits");
@@ -626,7 +756,11 @@ mod tests {
         fs::write(&sidecar, EMPTY_XMP).unwrap();
         jpeg(&photo);
         let before = fs::read(&photo).unwrap();
-        let _reader = fs::File::options().read(true).share_mode(1).open(&sidecar).unwrap();
+        let _reader = fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&sidecar)
+            .unwrap();
         let err = set_photo_positions(&[folders::ui_path(&raw)], 42.0, 3.0).unwrap_err();
         assert!(err.contains("A.xmp") && err.contains("replace"), "{err}");
         assert!(!err.contains("A.ARW"));
@@ -670,16 +804,65 @@ mod tests {
     #[test]
     fn alternate_and_xmp_have_distinct_delete_and_gps_scope() {
         let dir = tempfile::tempdir().unwrap();
-        let paths = ["DSC01505.ARW", "DSC01505.ARW.jpg", "DSC01505.jpg", "DSC01505.xmp"].map(|name| {
+        let paths = [
+            "DSC01505.ARW",
+            "DSC01505.ARW.jpg",
+            "DSC01505.jpg",
+            "DSC01505.xmp",
+        ]
+        .map(|name| {
             let file = dir.path().join(name);
             fs::write(&file, []).unwrap();
             folders::ui_path(&folders::simplify_path(file.canonicalize().unwrap()))
         });
-        for i in [2,3] {
+        for i in [2, 3] {
             let input = std::slice::from_ref(&paths[i]);
             assert_eq!(crate::ops::selection_paths(input).unwrap(), input);
-            assert_eq!(preview_positions(input).unwrap(), [paths[3].clone(),paths[1].clone(),paths[2].clone()]);
+            assert_eq!(
+                preview_positions(input)
+                    .unwrap()
+                    .into_iter()
+                    .map(|r| r.path)
+                    .collect::<Vec<_>>(),
+                [paths[3].clone(), paths[1].clone(), paths[2].clone()]
+            );
         }
+    }
+
+    #[test]
+    fn recheck_before_first_replace_and_retry_only_failed_jpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("A.ARW");
+        let processed = dir.path().join("A.ARW.jpg");
+        let camera = dir.path().join("A.jpg");
+        fs::write(&raw, []).unwrap();
+        jpeg(&processed);
+        jpeg(&camera);
+        let paths = [folders::ui_path(&raw)];
+        let reviewed = preview_positions(&paths).unwrap();
+        fs::write(&camera, b"changed").unwrap();
+        assert!(save_positions(&paths, 1., 2., &reviewed, None).is_err());
+        assert!(!dir.path().join("A.xmp").exists());
+        jpeg(&camera);
+        let original = camera.metadata().unwrap().permissions();
+        let mut locked = original.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&camera, locked).unwrap();
+        let saved =
+            save_positions(&paths, 1., 2., &preview_positions(&paths).unwrap(), None).unwrap();
+        assert_eq!(
+            saved.outcomes.iter().map(|o| o.status).collect::<Vec<_>>(),
+            [Status::Completed, Status::Completed, Status::Failed]
+        );
+        assert_gps(&processed, 1., 2.);
+        fs::set_permissions(&camera, original).unwrap();
+        let failed = [saved.outcomes[2].path.clone()];
+        let retried = save_positions(&paths, 1., 2., &saved.reviewed, Some(&failed)).unwrap();
+        assert_eq!(retried.outcomes.len(), 1);
+        assert_gps(&camera, 1., 2.);
+        fs::write(&camera, b"another edit").unwrap();
+        assert!(save_positions(&paths, 1., 2., &saved.reviewed, Some(&failed)).is_err());
+        assert_eq!(fs::read(camera).unwrap(), b"another edit");
     }
 
     #[test]

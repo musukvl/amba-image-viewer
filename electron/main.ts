@@ -198,7 +198,7 @@ app.whenReady().then(() => {
       });
       return null;
     }
-    if (cmd === "position_editor_done") {
+    if (cmd === "position_editor_done" || cmd === "position_editor_progress") {
       const saved = Boolean(args.saved);
       const message = typeof args.message === "string" ? args.message : "";
       if (saved) {
@@ -210,7 +210,7 @@ app.whenReady().then(() => {
           longitude: typeof args.longitude === "number" ? args.longitude : null,
         });
       }
-      if (positionWindow && !positionWindow.isDestroyed()) {
+      if (cmd === "position_editor_done" && positionWindow && !positionWindow.isDestroyed()) {
         positionWindow.close();
       }
       return null;

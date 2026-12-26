@@ -7,6 +7,7 @@ mod metadata;
 mod network;
 mod open_with;
 mod ops;
+mod outcome;
 mod photo_io;
 mod photoshot;
 #[cfg(windows)]
@@ -243,12 +244,10 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
                 .get("longitude")
                 .and_then(Value::as_f64)
                 .ok_or_else(|| "Missing argument: longitude".to_string())?;
-            let message = gps_write::set_photo_positions(
-                &arg_strings(args, "paths")?,
-                latitude,
-                longitude,
-            )?;
-            Ok(Value::String(message))
+            let reviewed: Vec<outcome::Review> = serde_json::from_value(args["reviewed"].clone())
+                .map_err(|_| "Missing position review")?;
+            let retry = args.get("retry").map(|_| arg_strings(args,"retry")).transpose()?;
+            Ok(json!(gps_write::save_positions(&arg_strings(args,"paths")?, latitude, longitude, &reviewed, retry.as_deref())?))
         }
         "rename_path" => {
             let result = ops::rename_target(
