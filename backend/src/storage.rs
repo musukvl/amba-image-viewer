@@ -356,7 +356,8 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
                 check(&item, false)?;
             }
         }
-        "preview_delete"
+        "transfer_sources"
+        | "preview_delete"
         | "delete_paths"
         | "preview_positions"
         | "set_photo_positions"

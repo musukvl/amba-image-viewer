@@ -259,6 +259,7 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             Ok(Value::Null)
         }
         "read_clipboard_files" => Ok(json!(backend.clipboard.read()?)),
+        "transfer_sources" => Ok(json!(ops::transfer_sources(&arg_strings(args, "paths")?)?)),
         "preview_conflicts" => {
             let conflicts = ops::preview_conflicts(
                 &arg_strings(args, "sources")?,

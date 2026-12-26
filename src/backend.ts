@@ -177,6 +177,10 @@ export async function watchFolder(path: string): Promise<void> {
   await invoke("watch_folder", { path });
 }
 
+export async function transferSources(paths: string[]): Promise<string[]> {
+  return invoke<string[]>("transfer_sources", { paths });
+}
+
 export async function previewConflicts(sources: string[], destDir: string): Promise<string[]> {
   return invoke<string[]>("preview_conflicts", { sources, destDir });
 }

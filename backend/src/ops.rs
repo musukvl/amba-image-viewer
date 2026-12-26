@@ -483,6 +483,20 @@ pub fn independent_sources(sources: &[String]) -> Vec<String> {
         .collect()
 }
 
+// Plan the entire selection before the UI starts prompting for individual conflicts.
+// A cut can change the membership of every subsequent selection in the same shot.
+pub fn transfer_sources(sources: &[String]) -> Result<Vec<String>, String> {
+    let mut parents = HashSet::new();
+    for source in sources {
+        if let Some(parent) = crate::folders::decode_ui_path(source).parent() {
+            if parents.insert(parent.to_owned()) {
+                crate::folder_cache::open_directory(parent, true)?;
+            }
+        }
+    }
+    Ok(independent_sources(sources))
+}
+
 fn transfer_paths(
     sources: &[String],
     dest_dir: &Path,
@@ -490,13 +504,8 @@ fn transfer_paths(
     move_items: bool,
 ) -> Result<FileOpResult, String> {
     let dest_dir = crate::folders::canonical_directory(dest_dir)?;
-    for source in sources {
-        if let Some(parent) = crate::folders::decode_ui_path(source).parent() {
-            crate::folder_cache::open_directory(parent, true)?;
-        }
-    }
+    let sources = transfer_sources(sources)?;
     crate::folder_cache::open_directory(&dest_dir, true)?;
-    let sources = independent_sources(sources);
     let mut count = 0usize;
     let mut skipped = 0usize;
     let mut outcomes = Vec::new();
@@ -642,13 +651,8 @@ fn dest_conflict_for_unit(unit: &TransferUnit, dest_dir: &Path) -> bool {
 
 pub fn preview_conflicts(sources: &[String], dest_dir: &Path) -> Result<Vec<String>, String> {
     let dest_dir = crate::folders::canonical_directory(dest_dir)?;
-    for source in sources {
-        if let Some(parent) = crate::folders::decode_ui_path(source).parent() {
-            crate::folder_cache::open_directory(parent, true)?;
-        }
-    }
+    let sources = transfer_sources(sources)?;
     crate::folder_cache::open_directory(&dest_dir, true)?;
-    let sources = independent_sources(sources);
     let mut conflicts = Vec::new();
     for source in sources {
         let source_path = crate::folders::decode_ui_path(&source);
@@ -1198,6 +1202,21 @@ mod tests {
             conflicts,
             vec![src.join("photo.jpg").to_string_lossy().into_owned()]
         );
+    }
+
+    #[test]
+    fn plan_a_cut_of_a_shot_and_its_alternate_only_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths: Vec<_> = ["A.jpg", "A.ARW", "A.ARW.jpg", "A.xmp"]
+            .iter()
+            .map(|name| {
+                let path = dir.path().join(name);
+                fs::write(&path, name).unwrap();
+                crate::folders::ui_path(&path)
+            })
+            .collect();
+        assert_eq!(transfer_sources(&paths).unwrap(), vec![paths[1].clone()]);
+        assert_eq!(transfer_sources(&paths[..1]).unwrap(), paths[..1]);
     }
 
     #[test]

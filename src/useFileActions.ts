@@ -1,7 +1,7 @@
 import { actionsFor } from "./storage";
 import { useState, useRef, useEffect } from "react";
 import { type DeleteTarget, copyPaths, createFolder, errorMessage, listDir, movePaths,
-  readClipboardFiles, renamePath, previewDelete, deletePaths, watchFolder, writeClipboardFiles } from "./backend";
+  readClipboardFiles, transferSources, renamePath, previewDelete, deletePaths, watchFolder, writeClipboardFiles } from "./backend";
 import { commandTarget, renameSelection, toSelection, centerMode } from "./session";
 import { actionableSelection as actionableSelectionItems, deleteSelectionPaths, selectionFromItems, selectedItems, type SelectionState } from "./selection";
 import type { ConflictChoice, RenameTarget } from "./types";
@@ -43,7 +43,8 @@ export function useFileActions(
     if (!sources.length || transferRef.current) return;
     transferRef.current = true;
     try {
-      const { outcomes, cancelled } = await transfer({sources, destDir, mode}, {
+      const planned = sources.length > 1 ? await transferSources(sources) : sources;
+      const { outcomes, cancelled } = await transfer({ sources: planned, destDir, mode }, {
         conflicts: detectConflicts,
         execute: mode === "copy" ? copyPaths : movePaths,
         decide: source => new Promise(resolve => {
