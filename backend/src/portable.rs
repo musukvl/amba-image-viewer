@@ -60,7 +60,7 @@ fn describe(item: IShellItem, parent: Option<&str>) -> Option<Item> {
         is_jpeg: !is_dir && folders::is_jpeg_name(&name),
         is_hidden: flags.contains(SFGAO_HIDDEN),
         name, path, size, is_dir, is_arw: false, is_photoshot: false, is_rendering: false,
-        created_ms: None, modified_ms: None, display_path: None, members: vec![],
+        created_ms: None, modified_ms: None, display_path: None, members: vec![], native: Default::default(),
     };
     Some(Item { parsing_name, entry })
 }
@@ -81,7 +81,7 @@ mod tests {
                 name: "photo 1.jpg".into(), path: "device://test/photo%201.jpg".into(),
                 is_dir: false, is_jpeg: true, is_hidden: false, size: original.len() as u64,
                 is_arw: false, is_photoshot: false, is_rendering: false, created_ms: None,
-                modified_ms: None, display_path: None, members: vec![],
+                modified_ms: None, display_path: None, members: vec![], native: Default::default(),
             },
         };
         let file = preview(&item).unwrap();

@@ -11,6 +11,8 @@ use crate::state::home_dir;
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderEntry {
+    #[serde(skip)]
+    pub native: PathBuf,
     pub name: String,
     pub path: String,
     pub is_dir: bool,
@@ -77,6 +79,7 @@ pub fn local_fs_ui_path(path: &Path) -> String {
 }
 
 pub fn ui_path(path: &Path) -> String {
+    if path.to_str().is_none() { return local_fs_ui_path(path); }
     if let Some(network) = crate::network::network_ui_path(path) {
         return network;
     }
@@ -302,6 +305,7 @@ fn entry_from_path(path: &Path) -> Result<FolderEntry, String> {
         is_rendering: false,
         display_path: None,
         members: Vec::new(),
+        native: path.to_owned(),
     })
 }
 
@@ -314,9 +318,14 @@ pub fn sort_entries(entries: &mut [FolderEntry]) {
     });
 }
 
+#[cfg(test)]
+thread_local! { pub static LISTINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 pub fn list_directory(path: &Path, show_hidden: bool) -> Result<Vec<FolderEntry>, String> {
     let canonical = canonical_directory(path)?;
     let mut entries = Vec::new();
+    #[cfg(test)]
+    LISTINGS.with(|n| n.set(n.get()+1));
     let reader = fs::read_dir(&canonical).map_err(|err| io_error_message(err, &canonical))?;
     for item in reader {
         let item = item.map_err(|err| io_error_message(err, &canonical))?;
@@ -396,6 +405,8 @@ pub fn find_sidecar(jpeg_path: &Path) -> Option<PathBuf> {
 
     let mut preferred_match = None;
     let mut alternate_match = None;
+    #[cfg(test)]
+    LISTINGS.with(|n| n.set(n.get()+1));
     let reader = fs::read_dir(parent).ok()?;
     for item in reader.flatten() {
         let name = item.file_name();
@@ -438,6 +449,7 @@ mod tests {
             is_rendering: false,
             display_path: None,
             members: Vec::new(),
+            native: Default::default(),
         }
     }
 

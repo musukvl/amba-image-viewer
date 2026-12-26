@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    ffi::{OsStr, OsString},
     fs,
     path::{Path, PathBuf},
 };
@@ -61,22 +62,6 @@ fn file_stem_name(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-pub fn capture_stem(name: &str) -> String {
-    let lower = name.to_ascii_lowercase();
-    let stem = file_stem_name(name);
-    if (lower.ends_with(".jpg") || lower.ends_with(".jpeg"))
-        && stem.to_ascii_lowercase().ends_with(".arw")
-        && stem.len() > 4
-    {
-        return stem[..stem.len() - 4].to_string();
-    }
-    stem.to_string()
-}
-
-fn stem_key(stem: &str) -> String {
-    stem.to_ascii_lowercase()
-}
-
 fn jpeg_preview_rank(name: &str) -> (bool, bool) {
     // Processed RAW before camera JPEG, then .jpg before .jpeg.
     (
@@ -85,187 +70,176 @@ fn jpeg_preview_rank(name: &str) -> (bool, bool) {
     )
 }
 
-fn member_from_entry(parent: &Path, entry: &FolderEntry) -> ShotMember {
+fn member(entry: &FolderEntry) -> ShotMember {
     ShotMember {
-        path: parent.join(&entry.name),
+        path: entry.native.clone(),
         name: entry.name.clone(),
     }
 }
 
-fn find_named<'a>(entries: &'a [FolderEntry], wanted: &str) -> Option<&'a FolderEntry> {
-    entries
-        .iter()
-        .find(|entry| !entry.is_dir && entry.name.eq_ignore_ascii_case(wanted))
+// Only fall back to case-insensitive matches when there is one possible owner.
+#[derive(Default)]
+struct Names {
+    exact: HashMap<OsString, usize>,
+    folded: HashMap<OsString, Option<usize>>,
+}
+impl Names {
+    fn insert(&mut self, name: &OsStr, i: usize) {
+        self.exact.insert(name.to_owned(), i);
+        self.folded
+            .entry(name.to_ascii_lowercase())
+            .and_modify(|v| *v = None)
+            .or_insert(Some(i));
+    }
+    fn get(&self, name: &OsStr, fold: bool) -> Option<usize> {
+        self.exact.get(name).copied().or_else(|| {
+            if fold {
+                self.folded
+                    .get(&name.to_ascii_lowercase())
+                    .copied()
+                    .flatten()
+            } else {
+                None
+            }
+        })
+    }
 }
 
-pub(crate) fn group_folder(parent: &Path, entries: &[FolderEntry]) -> Vec<Photoshot> {
-    let files: Vec<&FolderEntry> = entries.iter().filter(|entry| !entry.is_dir).collect();
-    let mut shots_by_stem: HashMap<String, Photoshot> = HashMap::new();
-    for entry in files.iter().filter(|e| e.is_arw) {
-        let name = capture_stem(&entry.name);
-        shots_by_stem.insert(
-            stem_key(&name),
-            Photoshot {
-                name,
-                path: parent.join(&entry.name),
-                arw: Some(member_from_entry(parent, entry)),
-                jpegs: Vec::new(),
-                sidecars: Vec::new(),
-                renderings: Vec::new(),
-            },
-        );
+fn capture(path: &Path) -> &OsStr {
+    let stem = path.file_stem().unwrap();
+    if folders::is_jpeg_path(path)
+        && Path::new(stem)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("arw"))
+    {
+        Path::new(stem).file_stem().unwrap()
+    } else {
+        stem
     }
+}
 
-    for entry in files.iter().filter(|e| e.is_jpeg) {
-        let key = stem_key(&capture_stem(&entry.name));
-        let member = member_from_entry(parent, entry);
-        if let Some(shot) = shots_by_stem.get_mut(&key) {
-            if shot.arw.is_some() {
-                shot.jpegs.push(member);
-            } else {
-                shot.renderings.push(member);
+pub fn xmp_name(base: &OsStr) -> OsString {
+    let mut name = base.to_owned();
+    name.push(".xmp");
+    name
+}
+
+pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>) {
+    let mut names = Names::default();
+    let mut stems = Names::default();
+    let mut shots: Vec<Photoshot> = vec![];
+    for (i, entry) in entries.iter().enumerate().filter(|(_, e)| !e.is_dir) {
+        names.insert(entry.native.file_name().unwrap(), i);
+    }
+    let file = |path: &Path| &entries[names.exact[path.file_name().unwrap()]];
+    let sidecar = |base: &OsStr, fold| names.get(&xmp_name(base), fold).map(|i| &entries[i]);
+    let jpeg_xmp = |path: &Path| {
+        sidecar(path.file_name()?, cfg!(windows))
+            .or_else(|| sidecar(path.file_stem()?, cfg!(windows)))
+    };
+
+    for entry in entries
+        .iter()
+        .filter(|e| e.is_arw)
+        .chain(entries.iter().filter(|e| e.is_jpeg))
+    {
+        let stem = capture(&entry.native);
+        if entry.is_jpeg {
+            if let Some(i) = stems
+                .get(stem, cfg!(windows))
+                .or_else(|| stems.get(stem, true).filter(|&i| shots[i].arw.is_some()))
+            {
+                let shot = &mut shots[i];
+                if shot.arw.is_some() {
+                    shot.jpegs.push(member(entry));
+                } else {
+                    shot.renderings.push(member(entry));
+                }
+                continue;
             }
-            continue;
+            if let Some(owner) = stem.to_str().and_then(|s| {
+                s.rmatch_indices(['-', '_'])
+                    .find_map(|(i, _)| stems.get(OsStr::new(&s[..i]), true))
+            }) {
+                shots[owner].renderings.push(member(entry));
+                continue;
+            }
         }
-        // An exact capture always wins over a shorter dash/underscore prefix.
-        let owner = key
-            .rmatch_indices(['-', '_'])
-            .map(|(index, _)| &key[..index])
-            .find(|prefix| shots_by_stem.contains_key(*prefix));
-        if let Some(owner) = owner {
-            shots_by_stem
-                .get_mut(owner)
-                .unwrap()
-                .renderings
-                .push(member);
-            continue;
-        }
-        shots_by_stem.insert(
-            key,
-            Photoshot {
-                name: entry.name.clone(),
-                path: member.path.clone(),
-                arw: None,
-                jpegs: vec![member],
-                sidecars: Vec::new(),
-                renderings: Vec::new(),
+        stems.insert(stem, shots.len());
+        shots.push(Photoshot {
+            name: if entry.is_arw {
+                stem.to_string_lossy().into_owned()
+            } else {
+                entry.name.clone()
             },
-        );
+            path: entry.native.clone(),
+            arw: entry.is_arw.then(|| member(entry)),
+            jpegs: if entry.is_jpeg {
+                vec![member(entry)]
+            } else {
+                vec![]
+            },
+            sidecars: vec![],
+            renderings: vec![],
+        });
     }
-
-    for shot in shots_by_stem.values_mut() {
+    shots.sort_by_cached_key(|s| s.name.to_lowercase());
+    let mut cards = Vec::new();
+    for shot in &mut shots {
         if let Some(raw) = &shot.arw {
             shot.jpegs.sort_by_key(|jpeg| jpeg_preview_rank(&jpeg.name));
-            // Keep legacy sidecars readable until the next explicit metadata save.
-            for name in [format!("{}.xmp", shot.name), format!("{}.xmp", raw.name)] {
-                if let Some(entry) = find_named(entries, &name) {
-                    shot.sidecars.push(member_from_entry(parent, entry));
+            for base in [raw.path.file_stem().unwrap(), raw.path.file_name().unwrap()] {
+                if let Some(xmp) = sidecar(base, true) {
+                    let owner = xmp.native.file_stem().unwrap();
+                    if base == owner
+                        || stems.folded[&capture(&raw.path).to_ascii_lowercase()].is_some()
+                    {
+                        shot.sidecars.push(member(xmp));
+                    }
                 }
             }
-        } else if let Some(path) = folders::find_sidecar(&shot.path) {
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            shot.sidecars.push(ShotMember { path, name });
+        } else if let Some(xmp) = jpeg_xmp(&shot.path) {
+            shot.sidecars.push(member(xmp));
         }
-        shot.renderings
-            .sort_by_key(|member| member.name.to_lowercase());
-    }
-
-    let mut shots: Vec<Photoshot> = shots_by_stem.into_values().collect();
-    shots.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
-    shots
-}
-
-fn shot_size(shot: &Photoshot, entries: &[FolderEntry]) -> u64 {
-    shot.members()
-        .map(|member| {
-            find_named(entries, &member.name)
-                .map(|entry| entry.size)
-                .unwrap_or_else(|| {
-                    fs::metadata(&member.path)
-                        .map(|meta| meta.len())
-                        .unwrap_or(0)
-                })
-        })
-        .sum()
-}
-
-#[cfg(test)]
-fn folder_view_items(parent: &Path, entries: &[FolderEntry]) -> Vec<FolderEntry> {
-    project(&group_folder(parent, entries), entries)
-}
-
-pub fn project(shots: &[Photoshot], entries: &[FolderEntry]) -> Vec<FolderEntry> {
-    let mut items = Vec::new();
-    for shot in shots {
-        let primary = shot
-            .members()
-            .next()
-            .and_then(|member| find_named(entries, &member.name));
-        let display_path = shot
-            .jpegs
-            .first()
-            .map(|member| folders::ui_path(&member.path));
-        items.push(FolderEntry {
+        let primary = file(&shot.path);
+        cards.push(FolderEntry {
             name: shot.name.clone(),
-            path: folders::ui_path(&shot.path),
-            is_dir: false,
             is_jpeg: true,
-            is_hidden: primary.is_some_and(|entry| entry.is_hidden),
-            size: shot_size(shot, entries),
-            modified_ms: primary.and_then(|entry| entry.modified_ms),
-            created_ms: primary.and_then(|entry| entry.created_ms),
-            is_arw: shot.arw.is_some(),
             is_photoshot: true,
-            is_rendering: false,
-            display_path,
-            members: shot.members().map(|m| folders::ui_path(&m.path)).collect(),
+            size: shot.members().map(|m| file(&m.path).size).sum(),
+            display_path: shot.jpegs.first().map(|m| file(&m.path).path.clone()),
+            members: shot.members().map(|m| file(&m.path).path.clone()).collect(),
+            ..primary.clone()
         });
-        // Also expose each alternate JPEG as its own view, without claiming the RAW sidecar.
-        for jpeg in shot.jpegs.iter().skip(1) {
-            if let Some(entry) = find_named(entries, &jpeg.name) {
-                items.push(FolderEntry {
-                    is_rendering: true,
-                    display_path: Some(entry.path.clone()),
-                    members: vec![entry.path.clone()],
-                    ..entry.clone()
-                });
-            }
-        }
-        for rendering in &shot.renderings {
-            let source = find_named(entries, &rendering.name);
-            let mut members = vec![folders::ui_path(&rendering.path)];
-            // Match find_sidecar's preferred and alternate names within this listing.
-            for name in [
-                format!("{}.xmp", rendering.name),
-                format!("{}.xmp", file_stem_name(&rendering.name)),
-            ] {
-                if let Some(sidecar) = entries
-                    .iter()
-                    .find(|e| !e.is_dir && folders::names_equal(&e.name, &name))
-                {
-                    members.push(sidecar.path.clone());
-                    break;
+        for (jpeg, rendering) in shot
+            .jpegs
+            .iter()
+            .skip(1)
+            .map(|m| (m, false))
+            .chain(shot.renderings.iter().map(|m| (m, true)))
+        {
+            let entry = file(&jpeg.path);
+            let mut members = vec![entry.path.clone()];
+            if rendering {
+                if let Some(xmp) = jpeg_xmp(&jpeg.path) {
+                    members.push(xmp.path.clone());
                 }
             }
-            items.push(FolderEntry {
-                name: rendering.name.clone(),
-                path: folders::ui_path(&rendering.path),
-                is_dir: false,
-                is_jpeg: true,
-                is_hidden: source.map(|entry| entry.is_hidden).unwrap_or(false),
-                size: source.map(|entry| entry.size).unwrap_or(0),
-                modified_ms: source.and_then(|entry| entry.modified_ms),
-                created_ms: source.and_then(|entry| entry.created_ms),
-                is_arw: false,
-                is_photoshot: false,
+            cards.push(FolderEntry {
                 is_rendering: true,
-                display_path: Some(folders::ui_path(&rendering.path)),
+                display_path: Some(entry.path.clone()),
                 members,
+                ..entry.clone()
             });
         }
     }
-    items.sort_by(|left, right| left.name.to_lowercase().cmp(&right.name.to_lowercase()));
-    items
+    cards.sort_by_cached_key(|e| e.name.to_lowercase());
+    (shots, cards)
+}
+
+#[cfg(test)]
+fn folder_view_items(_: &Path, entries: &[FolderEntry]) -> Vec<FolderEntry> {
+    project(entries).1
 }
 
 pub fn shot_count(items: &[FolderEntry]) -> usize {
@@ -576,9 +550,9 @@ mod tests {
 
     #[test]
     fn capture_stem_strips_arw_jpeg_suffix() {
-        assert_eq!(capture_stem("DSC01260.ARW.jpg"), "DSC01260");
-        assert_eq!(capture_stem("DSC01260.ARW"), "DSC01260");
-        assert_eq!(capture_stem("photo.jpg"), "photo");
+        assert_eq!(capture(Path::new("DSC01260.ARW.jpg")), "DSC01260");
+        assert_eq!(capture(Path::new("DSC01260.ARW")), "DSC01260");
+        assert_eq!(capture(Path::new("photo.jpg")), "photo");
     }
 
     #[test]
