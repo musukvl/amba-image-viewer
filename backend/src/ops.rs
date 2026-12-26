@@ -254,6 +254,14 @@ fn replace_path(
     publish: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
     trash: impl FnOnce(&Path) -> Result<(), String>,
 ) {
+    if !crate::storage::can_replace(dest) {
+        result.fail(
+            "validate",
+            "protected",
+            "Cannot replace a protected location",
+        );
+        return;
+    }
     if same_path(source, dest) || source_inside_dest(source, dest) {
         result.fail(
             "validate",
@@ -607,7 +615,13 @@ fn transfer_paths(
             for old in previous_extras {
                 if old.exists() && !new_extra_dests.iter().any(|d| same_path(&old, d)) {
                     let mut o = Outcome::new(&old, "trash");
-                    if let Err(e) = trash_existing(&old) {
+                    if !crate::storage::can_replace(&old) {
+                        o.fail(
+                            "validate",
+                            "protected",
+                            "Cannot remove a protected location",
+                        );
+                    } else if let Err(e) = trash_existing(&old) {
                         o.fail("trash", "trashUnavailable", e);
                     }
                     outcomes.push(o);

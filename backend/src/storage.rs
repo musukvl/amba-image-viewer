@@ -312,6 +312,24 @@ impl Address {
 
 // Check both the submitted identity and its resolved mount. This covers aliases,
 // encoded Unix paths and mounted SMB roots even outside the renderer.
+fn allowed_native(native: &Path, allowed: impl Fn(&Address) -> bool) -> bool {
+    if !native.is_absolute() {
+        return false;
+    }
+    let resolved = std::fs::canonicalize(native)
+        .map(folders::simplify_path)
+        .unwrap_or_else(|_| native.to_owned());
+    allowed(&Address::parse(&folders::local_fs_ui_path(&resolved)))
+        && allowed(&Address::parse(&folders::ui_path(&resolved)))
+}
+
+// Permission to create in a directory does not imply permission to replace
+// every existing child (for example a mounted volume or the home directory).
+pub fn can_replace(path: &Path) -> bool {
+    let allowed = |address: &Address| address.actions().remove;
+    allowed(&Address::parse(&folders::local_fs_ui_path(path))) && allowed_native(path, allowed)
+}
+
 pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
     let check = |raw: &str, destination: bool| -> Result<(), String> {
         let address = Address::parse(raw);
@@ -334,15 +352,7 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
         if !allowed(&address) {
             return Err(denied());
         }
-        let native = address.native()?;
-        if !native.is_absolute() {
-            return Err(denied());
-        }
-        let resolved = std::fs::canonicalize(&native)
-            .map(folders::simplify_path)
-            .unwrap_or(native);
-        let local = Address::parse(&folders::local_fs_ui_path(&resolved));
-        if !allowed(&local) || !allowed(&Address::parse(&folders::ui_path(&resolved))) {
+        if !allowed_native(&address.native()?, allowed) {
             return Err(denied());
         }
         Ok(())
@@ -406,6 +416,20 @@ mod tests {
             Address::parse("device://123/DCIM").parent().unwrap(),
             "device://123"
         );
+    }
+
+    #[test]
+    fn protected_roots_cannot_be_implicit_replacement_targets() {
+        let home = state::home_dir().unwrap();
+        assert!(!can_replace(&home));
+        let dir = tempfile::tempdir().unwrap();
+        assert!(can_replace(dir.path()));
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("home");
+            std::os::unix::fs::symlink(&home, &link).unwrap();
+            assert!(!can_replace(&link));
+        }
     }
 
     #[test]
