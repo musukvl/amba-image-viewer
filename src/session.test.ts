@@ -264,3 +264,17 @@ it("keeps tree file commands separate from grid and viewer commands across refre
   expect(previewFile(embedded, rawOnly).name).toBe(raw.name);
   expect(openWithTarget(embedded, undefined, rawOnly)).toBe(raw);
 });
+
+it("keeps a shot selected when a tree range ends on its sidecar or after a shot rename", () => {
+  const raw = folder.entries[0];
+  const range = treeRange(folder.entries, raw.path, sidecar.path, index)!;
+  expect(range).toHaveLength(1);
+  expect(range[0].rowPath).toBeUndefined();
+  expect(range[0].path).toBe(raw.path);
+  const renamed = sessionReducer(selected, {
+    ...accept, target: { path: sidecar.path, mode: "inspect", scope: "card" },
+  });
+  expect(renamed.focus).toBe(sidecar.path);
+  expect(selectedItems(renamed.selection)).toEqual(range);
+  expect(centerMode(renamed.selection)).toBe("grid");
+});

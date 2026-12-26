@@ -204,7 +204,11 @@ export function useFileActions(
       }
       if (parentPath(to) === currentFolder) {
         const focus = changes.find(([old]) => old === session.focus)?.[1] ?? to;
-        await navigateTo(currentFolder, { path: focus, mode: folderView ? "inspect" : "open" });
+        await navigateTo(currentFolder, {
+          path: focus,
+          mode: folderView ? "inspect" : "open",
+          scope: kind === "shot" ? "card" : "row",
+        });
       } else {
         await refreshFolder(currentFolder);
       }

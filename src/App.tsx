@@ -267,7 +267,7 @@ function App() {
     { session, navigateTo, refreshFolder }, rootPaths, notify, setSelection,
   );
   const menuRename = menu ? menu.rename ?? defaultRename() : null;
-  const menuFile = menu && openWithTarget(primary, menu.rename?.path, index);
+  const menuFile = menu && openWithTarget(primary, menu.rename?.kind === "file" ? menu.rename.path : undefined, index);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {

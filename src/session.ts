@@ -175,7 +175,12 @@ export function treeRange(
   const items = rows
     .slice(Math.min(start, last), Math.max(start, last) + 1)
     .map((row) => resolveRow(row, index));
-  return [...new Map(items.map((item) => [item.path, item])).values()];
+  const selected = new Map<string, SelectionItem>();
+  for (const item of items) {
+    // Multiple physical rows that resolve to one card represent the shot together.
+    selected.set(item.path, selected.has(item.path) ? toSelection(item) : item);
+  }
+  return [...selected.values()];
 }
 
 export function previewRevision(card: FolderEntry, index: FolderIndex) {
@@ -215,7 +220,7 @@ export const initialSession = {
 };
 
 type Session = typeof initialSession;
-export type NavigationTarget = { path: string; mode: "inspect" | "open" };
+export type NavigationTarget = { path: string; mode: "inspect" | "open"; scope?: "row" | "card" };
 export type SessionAction =
   | { type: "request"; generation: number }
   | {
@@ -266,8 +271,11 @@ export function sessionReducer(state: Session, action: SessionAction): Session {
   // A file in a different tree branch is resolved only against its newly opened parent.
   const target = action.target;
   const row = target && index.files.get(target.path);
-  const selection = row
-    ? selectionFromItems([target.mode === "inspect" ? resolveRow(row, index) : toSelection(resolveRow(row, index))], target.mode === "inspect")
+  const resolved = row && resolveRow(row, index);
+  const inspect = target?.mode === "inspect";
+  const physical = target?.scope ? target.scope === "row" : inspect;
+  const selection = resolved
+    ? selectionFromItems([physical ? resolved : toSelection(resolved)], inspect)
     : selectionFromItems([...remaining.values()], isFolderView(state.selection));
   return {
     ...state,
