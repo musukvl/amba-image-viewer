@@ -239,10 +239,20 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
             .map(|index| index.map(|i| dir.entries[i].native.as_path()))
     });
 
-    if let Some(primary) = shot.filter(|s| s.path.file_name() == path.file_name()) {
+    if let (Some(dir), Some(primary)) = (
+        directory.as_deref(),
+        shot.filter(|s| s.path.file_name() == path.file_name()),
+    ) {
         let mut stamp = crate::folder_cache::shot_stamp(primary);
         if let Some(root) = sidecars[1] {
             stamp.push_str(&crate::folder_cache::path_stamp(root));
+        }
+        if primary.arw.is_some() {
+            for jpeg in &primary.jpegs {
+                if let Some(xmp) = companion_xmp(dir, primary, &jpeg.path) {
+                    stamp.push_str(&crate::folder_cache::path_stamp(xmp));
+                }
+            }
         }
         if let Some(cached) = crate::folder_cache::cached_metadata(primary, &stamp) {
             return Ok(cached);
@@ -258,7 +268,7 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
             fill_image_metadata(&mut result, path, sidecars)?;
         } else {
             result = shot_metadata(result, primary);
-            set_position(&mut result, shot_gps(primary, crate::geo_cache::inspect));
+            set_position(&mut result, shot_gps(dir, primary, crate::geo_cache::inspect));
         }
         crate::folder_cache::store_metadata(primary, stamp, &result);
     } else if is_jpeg {
@@ -600,14 +610,27 @@ fn preferred_position(
     }
 }
 
+fn companion_xmp<'a>(
+    dir: &'a crate::folder_cache::Directory,
+    shot: &crate::photoshot::Photoshot,
+    path: &Path,
+) -> Option<&'a Path> {
+    let i = dir.names.jpeg_metadata_sidecars(path, Some(shot))[0]?;
+    let entry = &dir.entries[i];
+    (!entry.is_dir).then_some(entry.native.as_path())
+}
+
 fn shot_gps(
+    dir: &crate::folder_cache::Directory,
     shot: &crate::photoshot::Photoshot,
     get: impl Fn(&Path) -> Option<Coordinates>,
 ) -> Option<Coordinates> {
     preferred_position(
         shot.arw.is_some(),
         || shot.sidecars.first().and_then(|sidecar| get(&sidecar.path)),
-        || shot.jpegs.iter().find_map(|jpeg| get(&jpeg.path)),
+        || shot.jpegs.iter().find_map(|jpeg| {
+            get(&jpeg.path).or_else(|| companion_xmp(dir, shot, &jpeg.path).and_then(&get))
+        }),
         || shot.arw.as_ref().and_then(|raw| get(&raw.path)),
     )
 }
@@ -637,7 +660,7 @@ fn card_position(
     let path = &entry.native;
     let shot = directory.shot_for_member(path);
     if let Some(raw) = shot.filter(|s| s.arw.is_some() && !entry.is_rendering) {
-        return shot_gps(raw, get);
+        return shot_gps(directory, raw, get);
     }
     get(path).or_else(|| {
         directory.names.jpeg_metadata_sidecars(path, shot).into_iter().flatten()
@@ -861,6 +884,28 @@ mod tests {
         let data = read_metadata(&edit).unwrap();
         assert!(data.rating.is_none() && data.iso.is_none() && data.latitude.is_none());
         assert!(photo_geo_point(&edit, false).unwrap().is_none());
+    }
+
+    #[test]
+    fn raw_group_falls_back_to_jpeg_sidecar_but_prefers_shot_coordinates() {
+        let dir = temp_dir("companion-xmp-position");
+        let raw = dir.join("a.ARW");
+        fs::write(&raw, "raw").unwrap();
+        write_plain_jpeg(&dir.join("a.jpg"));
+        let xmp = dir.join("a.jpg.xmp");
+        fs::write(&xmp, r#"<x exif:GPSLatitude="30N" exif:GPSLongitude="40E"/>"#).unwrap();
+        let coords = |p: GeoPoint| (p.latitude, p.longitude);
+        assert_eq!(coords(photo_geo_point(&raw, false).unwrap().unwrap()), (30., 40.));
+        assert_eq!(read_metadata(&raw).unwrap().latitude, Some(30.));
+        let points = folder_geo_points(&dir, false).unwrap();
+        assert_eq!(points[0].path, crate::folders::ui_path(&raw));
+        assert_eq!(points[0].latitude, 30.);
+        fs::write(&xmp, r#"<x exif:GPSLatitude="31.5N" exif:GPSLongitude="40E"/>"#).unwrap();
+        assert_eq!(read_metadata(&raw).unwrap().latitude, Some(31.5));
+        fs::write(dir.join("a.xmp"), r#"<x exif:GPSLatitude="1S" exif:GPSLongitude="2W"/>"#).unwrap();
+        crate::folder_cache::open_directory(&dir, false).unwrap();
+        assert_eq!(coords(photo_geo_point(&raw, false).unwrap().unwrap()), (-1., -2.));
+        assert_eq!(read_metadata(&dir.join("a.jpg")).unwrap().latitude, Some(31.5));
     }
 
     #[test]
