@@ -1,3 +1,4 @@
+import { launch } from "./electron-launch.mjs";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -96,8 +97,7 @@ try {
   backend.kill();
 }
 
-const electronBin = path.join(root, "node_modules", ".bin", process.platform === "win32" ? "electron.cmd" : "electron");
-const electron = spawn(electronBin, [".", "--no-sandbox"], {
+const electron = launch([folder], {
   cwd: root,
   stdio: ["ignore", "pipe", "pipe"],
   env: { ...process.env },
