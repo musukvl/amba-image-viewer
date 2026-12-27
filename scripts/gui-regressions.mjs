@@ -399,6 +399,64 @@ try {
   await window.dispose();
   console.log("PASS #122 long addresses show the last folder on blur and resize");
 
+  // Exercise keyboard resizing while arrows would normally change the displayed photo.
+  const resizeAlbum = folder("a.jpg", "b.jpg");
+  await navigate(resizeAlbum);
+  await cards.first().dblclick();
+  await viewer.waitFor();
+  const dividers = page.getByRole("separator", { name: /^Resize/ });
+  const widths = () => dividers.evaluateAll(nodes => nodes.map(node => {
+    const pane = document.getElementById(node.getAttribute("aria-controls"));
+    const width = pane.getBoundingClientRect().width;
+    if (Number(node.ariaValueNow) !== width || width < Number(node.ariaValueMin) ||
+        width > Number(node.ariaValueMax)) throw Error("Invalid pane width or limits");
+    return width;
+  }));
+  const [left, right] = await widths();
+  for (const [i, expected] of [[0, [left + 10, right]], [1, [left + 10, right - 10]]]) {
+    const divider = dividers.nth(i);
+    await divider.focus();
+    await key("Shift+Tab");
+    await key("Tab");
+    assert(await divider.evaluate(node => node.matches(":focus-visible")));
+    await key("ArrowRight");
+    assert.deepEqual(await widths(), expected);
+    assert.equal(await page.locator(".viewer-filename").textContent(), "a.jpg");
+  }
+  await key("ArrowLeft");
+  assert.deepEqual(await widths(), [left + 10, right]);
+  const resizeWindow = await app.browserWindow(page);
+  await resizeWindow.evaluate(win => win.setSize(860, 520));
+  await page.waitForFunction(() => innerWidth === 860);
+  const treeDivider = dividers.first();
+  const drag = async x => {
+    const bounds = await treeDivider.boundingBox();
+    await page.mouse.move(bounds.x + 2, bounds.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(x, bounds.y + 20);
+    await page.mouse.up();
+  };
+  await drag(800);
+  assert.deepEqual(await widths(), [860 - 230 - right, right]);
+  await treeDivider.press("ArrowRight");
+  assert.equal(await page.locator(".center-pane").evaluate(node => node.clientWidth), 220);
+  await drag(50);
+  await treeDivider.press("ArrowLeft");
+  assert.deepEqual(await widths(), [140, right]);
+  await treeDivider.press("ArrowRight");
+  await dividers.last().press("ArrowRight");
+  const saved = await widths();
+  assert.deepEqual(saved, [150, right - 10]);
+  await resizeWindow.evaluate((win, size) => win.setSize(...size), size);
+  await resizeWindow.dispose();
+  // The key release must enqueue the save before an immediate reload.
+  const settings = await page.evaluate(() => window.amba.invoke("load_shell_settings"));
+  assert.deepEqual(settings.paneSizes, { fileTreeWidth: saved[0], infoPanelWidth: saved[1] });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector(".address-input")?.value);
+  assert.deepEqual(await widths(), saved);
+  console.log("PASS #149 keyboard and pointer pane resizing, width limits, viewer selection and restore");
+
   const click = name => page.getByRole("button", { name, exact: true }).click();
   const filtered = folder("a.jpg", "a.xmp", "b.jpg");
   await navigate(filtered);

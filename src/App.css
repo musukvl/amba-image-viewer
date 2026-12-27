@@ -244,9 +244,14 @@ input {
   border-right: 1px solid #3c3c3c;
 }
 
-.splitter:hover,
-.splitter:focus-visible {
+.splitter:hover {
   background: #0e639c;
+}
+
+.splitter:focus-visible {
+  background: #79c7ff;
+  outline: 1px solid #79c7ff;
+  outline-offset: -1px;
 }
 
 .tree-list {

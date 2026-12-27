@@ -95,7 +95,7 @@ function App() {
   const scanGps = useMapScan(session.folder, showHidden, setPoints, setOperation, notify);
   const { treeRoots, rootPaths, networkStatus, discoveryRevision, refreshTree } =
     useLocations(currentFolder, homeFolder, refreshFolder, notify);
-  const { paneSizes, setPaneSizes, onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp } =
+  const { paneSizes, setPaneSizes, splitterProps } =
     usePaneLayout(ready, session.folder.location?.displayPath ?? currentFolder, notify);
   const targets = useMemo(
     () => selectionTargets(selection, index, session.focus, currentFolder),
@@ -444,6 +444,7 @@ function App() {
         onClick={() => setMenu(null)}
       >
         <aside
+          id="file-tree"
           className="pane file-tree"
           style={{ width: paneSizes.fileTreeWidth }}
           aria-label="File tree"
@@ -472,15 +473,7 @@ function App() {
           />
         </aside>
 
-        <div
-          className="splitter"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize file tree"
-          onPointerDown={(event) => onSplitterPointerDown("tree", event)}
-          onPointerMove={onSplitterPointerMove}
-          onPointerUp={onSplitterPointerUp}
-        />
+        <div {...splitterProps("tree")} />
 
         <section
           className="pane center-pane"
@@ -547,17 +540,10 @@ function App() {
           </div>
         </section>
 
-        <div
-          className="splitter"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize image info and map"
-          onPointerDown={(event) => onSplitterPointerDown("info", event)}
-          onPointerMove={onSplitterPointerMove}
-          onPointerUp={onSplitterPointerUp}
-        />
+        <div {...splitterProps("info")} />
 
         <aside
+          id="info-pane"
           className="pane info-pane"
           style={{ width: paneSizes.infoPanelWidth }}
           aria-label="Image info and map"

@@ -1,9 +1,10 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { paneWidth } from "./pane-limits.js";
 
 function width(value: unknown, fallback: number) {
   return typeof value === "number" && Number.isFinite(value)
-    ? Math.max(140, Math.min(720, value))
+    ? paneWidth(value)
     : fallback;
 }
 
