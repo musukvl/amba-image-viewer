@@ -1200,3 +1200,16 @@ input {
   color: #ffb9ab;
   background: #472e2c;
 }
+
+.osm-retry {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  max-width: calc(100% - 48px);
+  padding: 5px 8px;
+  background: #2a2a2a;
+  color: #eee;
+  border: 1px solid #666;
+  cursor: pointer;
+}

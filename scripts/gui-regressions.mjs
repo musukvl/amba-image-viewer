@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import electron from "electron";
@@ -23,6 +24,10 @@ const app = await _electron.launch({
   executablePath: electron, args: ["--no-sandbox", "--ozone-platform=x11", "--user-data-dir=" + path.join(root, "profile"), "."], env,
 });
 try {
+  let offline = false;
+  await app.context().route("https://tile.openstreetmap.org/**", route => offline
+    ? route.abort("internetdisconnected")
+    : route.fulfill({ path: fileURLToPath(new URL("./fixtures/alpha.jpg", import.meta.url)), contentType: "image/jpeg" }));
   const page = await app.firstWindow();
   page.setDefaultTimeout(10000);
   const address = page.locator(".address-input");
@@ -326,6 +331,7 @@ try {
   assert.equal(await page.evaluate(() => window.amba.invoke("preview_positions", { paths: [] })
     .then(() => false, () => true)), true);
   for (let attempt = 0; attempt < 2; attempt++) {
+    offline = attempt === 0;
     const opened = app.waitForEvent("window", { timeout: 10000 });
     await page.evaluate(dir => window.amba.invoke("open_position_editor", {
       paths: [dir + "/a.jpg"], folder: dir, showHidden: true, photo: null,
@@ -340,6 +346,17 @@ try {
       return child && windows.length === 2 && !child.getParentWindow().isDestroyed() &&
         windows.every(w => w.webContents.getLastWebPreferences().sandbox);
     }));
+    if (offline) {
+      const retry = editor.getByRole("button", { name: "Map unavailable · Retry" });
+      await retry.waitFor({ timeout: 5000 });
+      offline = false;
+      await retry.click();
+      await editor.waitForFunction(() => {
+        const tiles = Array.from(document.querySelectorAll(".osm-map-tile"));
+        return tiles.length && tiles.every(t => t.naturalWidth && !t.src.includes("?retry="));
+      }, null, { timeout: 6000 });
+      console.log("PASS #141 manual offline tile retry preserves cache URLs");
+    }
     const closed = editor.waitForEvent("close", { timeout: 10000 });
     await editor.getByRole("button", { name: "Cancel" }).click();
     await closed;

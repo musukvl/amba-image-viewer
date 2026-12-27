@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import type { GeoPoint } from "../types";
+import { TileRetries } from "./tileRetries";
 import { visibleTiles, viewportOrigin } from "./visibleTiles";
 import {
   MAX_ZOOM,
@@ -53,7 +54,11 @@ export function OsmMap({
   const [view, setView] = useState<MapView>({ lat: 20, lon: 0, zoom: MIN_ZOOM });
   const [tileStatus, setTileStatus] = useState<Record<string, "ok" | "error">>({});
   const wheelDeltaRef = useRef(0);
-  const [tileRetry, setTileRetry] = useState(0);
+  const [versions, setVersions] = useState<Record<string, number>>({});
+  const [retries] = useState(() => new TileRetries(url => {
+    setVersions(current => ({ ...current, [url]: (current[url] ?? 0) + 1 }));
+  }));
+  useEffect(() => () => retries.retain(new Set()), [retries]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -101,12 +106,19 @@ export function OsmMap({
   );
 
   useEffect(() => {
-    const visibleUrls = new Set(tiles.map((tile) => tile.url));
-    const statuses = tiles.map((tile) => tileStatus[tile.url]);
-    const loaded = statuses.filter((status) => status === "ok").length;
-    const failed = statuses.filter((status) => status === "error").length;
-    onTileErrorChange?.(failed > 0 && loaded === 0 && visibleUrls.size > 0);
-  }, [onTileErrorChange, tileStatus, tiles]);
+    const visible = new Set(tiles.map(tile => tile.url));
+    retries.retain(visible);
+    function prune<T>(current: Record<string, T>) {
+      if (Object.keys(current).every(url => visible.has(url))) return current;
+      return Object.fromEntries(Object.entries(current).filter(([url]) => visible.has(url)));
+    }
+    setTileStatus(prune);
+    setVersions(prune);
+  }, [tiles, retries]);
+
+  const hasErrors = tiles.some(tile => tileStatus[tile.url] === "error");
+  const offline = hasErrors && !tiles.some(tile => tileStatus[tile.url] === "ok");
+  useEffect(() => { onTileErrorChange?.(offline); }, [onTileErrorChange, offline]);
 
   function panBy(deltaX: number, deltaY: number, from: MapView) {
     const nextZoom = Math.round(from.zoom);
@@ -191,31 +203,21 @@ export function OsmMap({
       <div className="osm-map-tiles">
         {tiles.map((tile) => (
           <img
-            key={tile.key}
+            key={tile.key + "-" + (versions[tile.url] ?? 0)}
             className="osm-map-tile"
-            src={tileRetry > 0 ? `${tile.url}${tile.url.includes("?") ? "&" : "?"}retry=${tileRetry}` : tile.url}
+            src={tile.url}
             alt=""
             draggable={false}
             style={{ left: tile.left, top: tile.top }}
-            onLoad={() =>
-              setTileStatus((current) =>
-                current[tile.url] === "ok" ? current : { ...current, [tile.url]: "ok" },
-              )
-            }
+            onLoad={() => {
+              retries.clear(tile.url);
+              setTileStatus(current => current[tile.url] === "ok"
+                ? current : { ...current, [tile.url]: "ok" });
+            }}
             onError={() => {
-              setTileStatus((current) =>
-                current[tile.url] === "error"
-                  ? current
-                  : { ...current, [tile.url]: "error" },
-              );
-              window.setTimeout(() => {
-                setTileRetry((value) => value + 1);
-                setTileStatus((current) => {
-                  const next = { ...current };
-                  delete next[tile.url];
-                  return next;
-                });
-              }, 1500);
+              retries.failed(tile.url);
+              setTileStatus(current => current[tile.url] === "error"
+                ? current : { ...current, [tile.url]: "error" });
             }}
           />
         ))}
@@ -257,6 +259,9 @@ export function OsmMap({
         );
       })}
 
+      {hasErrors && <button className="osm-retry" type="button" onClick={() => retries.retryNow()}>
+        {offline ? "Map unavailable · Retry" : "Retry missing tiles"}
+      </button>}
       <div className="osm-map-zoom">
         <button type="button" aria-label="Zoom in" onClick={() => zoomBy(1)}>
           +
