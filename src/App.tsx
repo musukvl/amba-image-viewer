@@ -223,6 +223,12 @@ function App() {
         : null,
       stayInFolder: folderView,
     });
+    const remaining = selectedItems(next.selection);
+    if (remaining.length < selected.length && !remaining.some(entry => entry.path === item.path)) {
+      const last = remaining[remaining.length - 1];
+      setSelection(next.selection, last?.rowPath ?? last?.path ?? null);
+      return;
+    }
     setSelection(next.selection, focus, event.shiftKey ? next.lastClickedPath : focus);
   }
 
@@ -455,6 +461,7 @@ function App() {
             requestedHidden={requestedHidden}
             onShowHiddenChange={setShowHidden}
             selectedPaths={treePaths}
+            focusPath={session.focus}
             loadChildren={loadChildren}
             onSelect={(item, event, rows) => void selectTreeRow(item, event, rows)}
             onContextSelect={(item, event, target) => void selectTreeRow(item, event, [], target)}

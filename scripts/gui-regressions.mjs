@@ -100,6 +100,30 @@ try {
   assert.equal(await address.inputValue(), treeFolder);
   await key("Escape");
   console.log("PASS file tree options and viewer selection");
+
+  const treeParent = folder();
+  const treeAlbum = path.join(treeParent, "album");
+  fs.renameSync(folder("one.jpg", "one.xmp", "two.jpg", "two.xmp"), treeAlbum);
+  await navigate(treeAlbum);
+  await page.getByRole("button", { name: "Folders", exact: true }).click();
+  const row = name => page.locator(`.tree-label[title="${name}"]`);
+  const ctrl = { modifiers: ["Control"] };
+  await row("one.xmp").click();
+  await row("two.xmp").click(ctrl);
+  await row("two.xmp").click(ctrl);
+  await key("F2");
+  const rename = page.locator("#rename-input");
+  assert.equal(await rename.inputValue(), "one.xmp");
+  await key("Escape");
+  await row("two.jpg").click();
+  await key("Backspace");
+  await page.waitForFunction(dir => document.querySelector(".address-input").value === dir, treeParent);
+  assert.equal(await page.locator(".tree-label:focus").getAttribute("title"), path.basename(treeParent));
+  await key("F2");
+  assert.equal(await rename.inputValue(), path.basename(treeParent));
+  await key("Escape");
+  console.log("PASS #123 F2 follows the remaining row and parent folder");
+
   await navigate(folder("alpha.jpg", "alpha.xmp"));
   await cards.first().click();
   await key("Control+c");

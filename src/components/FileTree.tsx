@@ -1,4 +1,4 @@
-import { MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { oneDriveRoot } from "../storage";
 import type { OpenFolderResult } from "../backend";
 import { AMBA_DRAG_TYPE, formatPath, parentPath, locationKey, pathsEqual, isFolderAncestor as isUnderOrEqual, rebasePath } from "../format";
@@ -17,6 +17,7 @@ type FileTreeProps = {
   requestedHidden: boolean;
   onShowHiddenChange: (value: boolean) => void;
   selectedPaths: Set<string>;
+  focusPath: string | null;
   loadChildren: (path: string) => Promise<OpenFolderResult>;
   onSelect: (item: SelectionItem, event: MouseEvent, rows: SelectionItem[]) => void;
   onContextSelect: (item: SelectionItem, event: MouseEvent, rename: RenameTarget) => void;
@@ -141,6 +142,7 @@ export function FileTree({
   requestedHidden,
   onShowHiddenChange,
   selectedPaths,
+  focusPath,
   loadChildren,
   onSelect,
   onContextSelect,
@@ -180,6 +182,14 @@ export function FileTree({
     ]),
   ), [nodes, view]);
   const selectedPath = selectedPaths.size === 1 ? [...selectedPaths][0] : null;
+  const focusRow = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // Keep keyboard commands on the remaining row after Ctrl-click or going up.
+    const active = document.activeElement;
+    if (!(active instanceof HTMLButtonElement) || !active.matches(".tree-label")) return;
+    if (focusRow.current) focusRow.current.focus({ preventScroll: true });
+    else active.blur();
+  }, [folderPath, focusPath, selectedPaths.size]);
   const selectedShot = useMemo(() => {
     if (!selectedPath || view !== "shots") return null;
     return visibleNodes[folderPath]?.children?.find((entry) =>
@@ -467,6 +477,7 @@ export function FileTree({
             <button
               type="button"
               className="tree-label"
+              ref={(selectedPaths.size ? entry.path === focusPath : isCurrentFolder) ? focusRow : undefined}
               onKeyDown={renameKey}
               title={"kind" in entry ? formatPath(entry.path) : entry.name}
               draggable
