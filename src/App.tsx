@@ -94,7 +94,7 @@ function App() {
     revision: treeRefreshKey,
   } = session;
   const scanGps = useMapScan(session.folder, showHidden, setPoints, setOperation, notify);
-  const { treeRoots, rootPaths, discoveryRevision, setFilesystemRoots, refreshTree } =
+  const { treeRoots, rootPaths, networkLoading, discoveryRevision, setFilesystemRoots, refreshTree } =
     useLocations(ready, currentFolder, homeFolder, refreshFolder, notify);
   const { paneSizes, setPaneSizes, onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp } =
     usePaneLayout(ready, session.folder.location?.displayPath ?? currentFolder, notify);
@@ -455,6 +455,7 @@ function App() {
             ready={ready}
             onRefresh={refreshTree}
             roots={treeRoots}
+            networkLoading={networkLoading}
             currentFolder={currentFolder}
             refreshKey={treeRefreshKey}
             discoveryRevision={discoveryRevision}

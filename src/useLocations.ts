@@ -60,5 +60,5 @@ export function useLocations(ready: boolean, currentFolder: string, homeFolder: 
   }
 
 
-  return { treeRoots, rootPaths, discoveryRevision, setFilesystemRoots, refreshTree };
+  return { treeRoots, rootPaths, networkLoading, discoveryRevision, setFilesystemRoots, refreshTree };
 }

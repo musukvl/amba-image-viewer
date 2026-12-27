@@ -447,12 +447,18 @@ input {
   stroke: #dcb67a;
 }
 
+.tree-network,
 .tree-shot {
   border: 0;
   cursor: pointer;
   padding-block: 4px;
 }
 
+.tree-network {
+  padding-left: 8px;
+}
+
+.tree-network + .tree-list,
 .tree-shot + .tree-list {
   padding: 0;
 }
