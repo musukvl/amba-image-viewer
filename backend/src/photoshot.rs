@@ -156,7 +156,7 @@ impl Names {
     }
 }
 
-fn capture(path: &Path) -> &OsStr {
+pub(crate) fn capture(path: &Path) -> &OsStr {
     let stem = path.file_stem().unwrap();
     if folders::is_jpeg_path(path)
         && Path::new(stem)

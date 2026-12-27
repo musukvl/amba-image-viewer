@@ -1,5 +1,52 @@
 use super::*;
 use crate::outcome::Review;
+use std::{collections::HashMap, sync::Arc};
+
+// An XMP can change an existing JPEG even when no file name collides.
+// Reserve the possible full-name, stem and processed-RAW fallback names.
+#[derive(Default)]
+struct DestinationReaders(HashMap<OsString, Vec<PathBuf>>);
+
+impl DestinationReaders {
+    fn new(dir: &crate::folder_cache::Directory) -> Self {
+        let mut readers = Self::default();
+        for entry in dir.entries.iter().filter(|e| e.is_jpeg) {
+            let path = &entry.native;
+            for stem in [
+                path.file_name().unwrap(),
+                path.file_stem().unwrap(),
+                crate::photoshot::capture(path),
+            ] {
+                let paths = readers.0.entry(Self::key(stem)).or_default();
+                if paths.last() != Some(path) {
+                    paths.push(path.clone());
+                }
+            }
+        }
+        readers
+    }
+
+    fn key(stem: &OsStr) -> OsString {
+        if cfg!(windows) {
+            stem.to_ascii_lowercase()
+        } else {
+            stem.to_owned()
+        }
+    }
+
+    fn users(&self, name: &OsStr) -> &[PathBuf] {
+        let path = Path::new(name);
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("xmp"))
+        {
+            return &[];
+        }
+        self.0
+            .get(&Self::key(path.file_stem().unwrap()))
+            .map_or(&[], Vec::as_slice)
+    }
+}
 
 // The client returns these observations, never executable paths. Rebuild the
 // native plan from the authorized inputs before applying any decisions.
@@ -19,15 +66,17 @@ struct Planned {
     unit: TransferUnit,
     previous: Vec<PathBuf>,
     review: TransferReview,
+    other_readers: HashMap<PathBuf, Vec<PathBuf>>,
+    destination_readers: Arc<DestinationReaders>,
 }
 
 pub(super) struct Sources {
     pub units: Vec<(String, TransferUnit)>,
     pub retained: HashSet<PathBuf>,
+    readers: HashMap<PathBuf, Vec<PathBuf>>,
 }
 
 pub(super) fn source_units(sources: &[String]) -> Result<Sources, String> {
-    use std::collections::HashMap;
     let mut parents = HashMap::new();
     let mut units = Vec::new();
     for raw in sources {
@@ -64,8 +113,9 @@ pub(super) fn source_units(sources: &[String]) -> Result<Sources, String> {
         }
     }
     let mut retained = HashSet::new();
+    let mut readers: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
     if !owners.is_empty() {
-        let selected = groups
+        let selected: HashSet<&Path> = groups
             .iter()
             .flat_map(|(_, unit)| {
                 std::iter::once(&unit.primary)
@@ -74,12 +124,22 @@ pub(super) fn source_units(sources: &[String]) -> Result<Sources, String> {
             })
             .collect();
         for dir in parents.values() {
-            retained.extend(dir.sidecars_in_use(&selected));
+            for (sidecar, reader) in dir.sidecar_readers() {
+                if selected.contains(reader) {
+                    readers
+                        .entry(sidecar.to_owned())
+                        .or_default()
+                        .push(reader.to_owned());
+                } else {
+                    retained.insert(sidecar.to_owned());
+                }
+            }
         }
     }
     Ok(Sources {
         units: groups,
         retained,
+        readers,
     })
 }
 
@@ -93,8 +153,13 @@ pub(super) fn source_paths(sources: &[String]) -> Result<Vec<String>, String> {
 }
 
 fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
-    let Sources { units, retained } = source_units(sources)?;
+    let Sources {
+        units,
+        retained,
+        mut readers,
+    } = source_units(sources)?;
     let directory = crate::folder_cache::open_directory(dest, true)?;
+    let destination_readers = Arc::new(DestinationReaders::new(&directory));
     units
         .into_iter()
         .map(|(source, unit)| {
@@ -149,10 +214,21 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
                 destinations,
                 obsolete,
             };
+            let mut other_readers = HashMap::new();
+            for extra in &unit.extras {
+                if let Some(mut paths) = readers.remove(extra) {
+                    paths.retain(|p| p != path && !unit.extras.contains(p));
+                    if !paths.is_empty() {
+                        other_readers.insert(extra.clone(), paths);
+                    }
+                }
+            }
             Ok(Planned {
                 unit,
                 previous,
                 review,
+                other_readers,
+                destination_readers: destination_readers.clone(),
             })
         })
         .collect()
@@ -240,11 +316,19 @@ fn execute(
     let mut skipped = 0usize;
     let mut outcomes = Vec::new();
     let mut used = HashSet::new();
-    for (planned, &conflict) in batch.into_iter().zip(choices) {
+    // Process independent readers before the unit that owns their shared XMP.
+    // Keep each decision paired with its original unit.
+    let mut jobs: Vec<_> = batch.into_iter().zip(choices).collect();
+    if move_items {
+        jobs.sort_by_key(|(job, _)| !job.other_readers.is_empty());
+    }
+    for (planned, &conflict) in jobs {
         let Planned {
             unit,
             previous,
             review,
+            other_readers,
+            destination_readers,
         } = planned;
         let primary_name = unit
             .primary
@@ -262,9 +346,11 @@ fn execute(
         let primary_dest = dest_dir.join(&dest_name);
         // A prior unit in this batch may have claimed this name. Never
         // apply an earlier Replace decision to a newly published file.
+        let reserved = |name: &OsStr| !destination_readers.users(name).is_empty();
         let overlap = std::iter::once(&unit.primary)
             .chain(&unit.extras)
-            .any(|p| used.contains(&dest_dir.join(p.file_name().unwrap())));
+            .any(|p| used.contains(&dest_dir.join(p.file_name().unwrap())))
+            || (!review.conflict && unit.extras.iter().any(|p| reserved(p.file_name().unwrap())));
         let decision = transfer_choice(
             same_path(&unit.primary, &primary_dest),
             move_items,
@@ -297,7 +383,19 @@ fn execute(
                             .unwrap()
                             .to_owned()
                     } else {
-                        keep_both_primary_name(&dest_dir, &primary_name, &extra_namer)
+                        let Some(name) =
+                            keep_both_primary_name(dest_dir, &primary_name, extra_namer, reserved)
+                        else {
+                            let mut outcome = Outcome::new(&unit.primary, "validate");
+                            outcome.fail(
+                                "validate",
+                                "conflict",
+                                "No safe name for the photo and its companions",
+                            );
+                            outcomes.push(outcome);
+                            continue;
+                        };
+                        name
                     };
                 }
                 ConflictChoice::Replace => {
@@ -349,6 +447,9 @@ fn execute(
                 // Keep metadata at the source if another JPEG stays behind.
                 let moving = move_items
                     && !review.copy_only.contains(&(i + 1))
+                    && !other_readers.get(extra).is_some_and(|paths| paths.iter().any(|path| {
+                        !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                    }))
                     && (complete
                         || !extra
                             .extension()
@@ -412,6 +513,54 @@ pub(super) fn transfer_paths(
 mod tests {
     use super::*;
     use crate::folders::ui_path;
+
+    #[test]
+    fn shared_metadata_follows_actual_move_outcomes_in_both_orders() {
+        for reverse in [false, true] {
+            for scenario in ["skip", "fail", "move"] {
+                let src = tempfile::tempdir().unwrap();
+                let dst = tempfile::tempdir().unwrap();
+                let reader = src.path().join("a.ARW.jpg");
+                let primary = src.path().join("a.jpg");
+                let xmp = src.path().join("a.xmp");
+                fs::write(&reader, "processed").unwrap();
+                fs::write(&primary, "camera").unwrap();
+                fs::write(&xmp, "rating").unwrap();
+                let mut paths = [ui_path(&reader), ui_path(&primary)];
+                if reverse {
+                    paths.reverse();
+                }
+                if scenario == "skip" {
+                    fs::write(dst.path().join("a.ARW.jpg"), "unrelated").unwrap();
+                }
+                let plan = prepare(&paths, dst.path()).unwrap();
+                if scenario == "fail" {
+                    fs::write(&reader, "changed").unwrap();
+                }
+                let result = execute(plan, dst.path(), &[ConflictChoice::Skip; 2], true).unwrap();
+                assert_eq!(result.partial_failure.is_some(), scenario == "fail");
+                assert_eq!(reader.exists(), scenario != "move");
+                assert_eq!(xmp.exists(), scenario != "move");
+                assert!(!primary.exists());
+                let stem = if scenario == "skip" { "a (1)" } else { "a" };
+                assert_eq!(
+                    fs::read(dst.path().join(format!("{stem}.jpg"))).unwrap(),
+                    b"camera"
+                );
+                assert_eq!(
+                    fs::read(dst.path().join(format!("{stem}.xmp"))).unwrap(),
+                    b"rating"
+                );
+                if scenario == "skip" {
+                    assert!(!dst.path().join("a.xmp").exists());
+                    assert_eq!(
+                        fs::read(dst.path().join("a.ARW.jpg")).unwrap(),
+                        b"unrelated"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn invalid_last_choice_prevents_every_write() {

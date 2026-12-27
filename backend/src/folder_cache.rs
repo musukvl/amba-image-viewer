@@ -29,14 +29,21 @@ pub struct Directory {
 impl Directory {
     // Reading shared metadata does not grant ownership of the sidecar.
     // Avoid removing it while any JPEG outside the operation still uses it.
-    pub fn sidecars_in_use(&self, selected: &HashSet<&Path>) -> HashSet<PathBuf> {
+    pub fn sidecar_readers(&self) -> impl Iterator<Item = (&Path, &Path)> {
         self.entries.iter()
-            .filter(|e| e.is_jpeg && !selected.contains(e.native.as_path()))
-            .flat_map(|e| self.names.jpeg_metadata_sidecars(
-                &e.native, self.shot_for_member(&e.native),
-            ))
-            .flatten()
-            .map(|i| self.entries[i].native.clone())
+            .filter(|e| e.is_jpeg)
+            .flat_map(move |e| {
+                self.names.jpeg_metadata_sidecars(&e.native, self.shot_for_member(&e.native))
+                    .into_iter()
+                    .flatten()
+                    .map(move |i| (self.entries[i].native.as_path(), e.native.as_path()))
+            })
+    }
+
+    pub fn sidecars_in_use(&self, selected: &HashSet<&Path>) -> HashSet<PathBuf> {
+        self.sidecar_readers()
+            .filter(|(_, reader)| !selected.contains(reader))
+            .map(|(sidecar, _)| sidecar.to_owned())
             .collect()
     }
 

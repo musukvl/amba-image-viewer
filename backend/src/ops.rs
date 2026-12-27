@@ -164,19 +164,20 @@ fn keep_both_primary_name(
     dest_dir: &Path,
     primary_name: &OsStr,
     extra_names_for_primary: impl Fn(&OsStr) -> Vec<OsString>,
-) -> OsString {
+    reserved: impl Fn(&OsStr) -> bool,
+) -> Option<OsString> {
     let is_dir = dest_dir.join(primary_name).is_dir();
     for index in 0..10_000 {
         let candidate_name = numbered_name_for(primary_name, index, is_dir);
         let primary_dest = dest_dir.join(&candidate_name);
         let extra_busy = extra_names_for_primary(&candidate_name)
             .into_iter()
-            .any(|extra_name| dest_dir.join(extra_name).exists());
+            .any(|extra_name| reserved(&extra_name) || dest_dir.join(extra_name).exists());
         if !primary_dest.exists() && !extra_busy {
-            return candidate_name;
+            return Some(candidate_name);
         }
     }
-    primary_name.to_owned()
+    None
 }
 
 fn preserve_modified(source: &Path, dest: &Path) {
