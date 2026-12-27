@@ -1,3 +1,4 @@
+import { oneDriveRoot } from "./storage";
 import { locationKey } from "./format";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { desktopAvailable, listNetwork, listStorage, listRoots, errorMessage } from "./backend";
@@ -37,12 +38,17 @@ export function useLocations(ready: boolean, currentFolder: string, homeFolder: 
     }
   }, [notify]);
 
+  // Opening a pasted URI may mount a new account during navigation.
+  const cloudRoot = oneDriveRoot(currentFolder);
+  useEffect(() => {
+    if (ready && desktopAvailable()) refreshStorage();
+  }, [ready, refreshStorage, cloudRoot]);
+
   useEffect(() => {
     if (ready && desktopAvailable()) {
-      refreshStorage();
       void refreshNetwork();
     }
-  }, [ready, refreshNetwork, refreshStorage]);
+  }, [ready, refreshNetwork]);
 
   function refreshTree() {
     // Refresh expanded branches even when the active device disconnected.
@@ -54,5 +60,5 @@ export function useLocations(ready: boolean, currentFolder: string, homeFolder: 
   }
 
 
-  return { treeRoots, rootPaths, discoveryRevision, setFilesystemRoots, refreshTree };
+  return { treeRoots, rootPaths, networkLoading, discoveryRevision, setFilesystemRoots, refreshTree };
 }

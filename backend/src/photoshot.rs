@@ -482,6 +482,11 @@ pub fn largest_embedded_jpeg(bytes: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub fn render_arw_preview(path: &Path) -> Result<PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    if crate::storage::is_onedrive(path) {
+        let item = crate::onedrive::info(path)?;
+        return cached_arw_preview(path, item.modified_ms.unwrap_or_default(), item.size);
+    }
     let metadata = fs::metadata(path).map_err(|err| folders::io_error_message(err, path))?;
     let modified_ns = metadata
         .modified()
@@ -489,10 +494,14 @@ pub fn render_arw_preview(path: &Path) -> Result<PathBuf, String> {
         .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_nanos() as i64)
         .unwrap_or(0);
+    cached_arw_preview(path, modified_ns, metadata.len())
+}
+
+fn cached_arw_preview(path: &Path, modified_ns: i64, size: u64) -> Result<PathBuf, String> {
     let cache_dir = crate::state::runtime_dir().join("previews");
     let cache_path = cache_dir.join(format!(
         "{}.jpg",
-        crate::thumbnails::cache_key_for(path, modified_ns, metadata.len())
+        crate::thumbnails::cache_key_for(path, modified_ns, size)
     ));
     // Bounded lock stripes coalesce readers of the same native identity and revision.
     static LOCKS: [std::sync::Mutex<()>; 64] = [const { std::sync::Mutex::new(()) }; 64];
@@ -514,6 +523,10 @@ pub fn render_arw_preview(path: &Path) -> Result<PathBuf, String> {
 
 pub fn resolve_viewable_path(path: &Path) -> Result<PathBuf, String> {
     let display = display_image_path(path);
+    #[cfg(target_os = "linux")]
+    if crate::storage::is_onedrive(&display) && folders::is_jpeg_path(&display) {
+        return crate::onedrive::viewer_file(&display);
+    }
     if folders::is_jpeg_path(&display) {
         if !display.is_file() {
             return Err("File disappeared during open".into());

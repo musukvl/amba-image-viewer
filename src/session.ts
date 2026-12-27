@@ -1,5 +1,5 @@
 import { isFolderAncestor, locationKey, pathsEqual, rebasePath } from "./format";
-import { actionsFor, devicePath } from "./storage";
+import { actionsFor, devicePath, oneDriveRoot } from "./storage";
 import type { OpenFolderResult } from "./backend";
 import {
   emptySelection,
@@ -136,8 +136,12 @@ export function fileTreeRoots(
   }
   for (const item of storage) {
     const phone = devicePath(item.path);
-    add({ ...item, kind: phone ? "phone" : "storage" });
+    add({ ...item, kind: phone ? "phone" : oneDriveRoot(item.path) ? "cloud" : "storage" });
   }
+  // Discovery can finish after the first folder opens. Keep the tree from
+  // walking through /run/user/.../gvfs while the account list is pending.
+  const cloud = oneDriveRoot(current);
+  if (cloud) add({ name: "OneDrive", path: cloud, kind: "cloud" });
   const active = current.match(/^smb:\/\/[^/]+/i)?.[0];
   for (const server of active ? [...servers, active] : servers) {
     const path = server.toLowerCase() === active?.toLowerCase() ? active : server;

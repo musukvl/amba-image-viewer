@@ -7,6 +7,7 @@ import type { GeoPoint } from "./types";
 export type GpsScan = "pending" | "complete" | "failed" | "unavailable";
 
 export function initialGpsScan(snapshot: OpenFolderResult): GpsScan {
+  if (snapshot.location?.provider === "onedrive" && snapshot.geo?.needsScan !== false) return "unavailable";
   // Windows MTP exposes per-photo previews only. Mounted devices with a
   // native geo snapshot can still use the normal folder scan.
   if (snapshot.location?.provider === "portable" && !snapshot.geo) return "unavailable";
@@ -35,9 +36,12 @@ export function useFolderMap() {
 export function useMapScan(snapshot: OpenFolderResult, showHidden: boolean,
   setPoints: ReturnType<typeof useFolderMap>["setPoints"],
   setOperation: (id:string, label:string | null) => void, notify: (message:string,error?:boolean)=>void) {
+  const [requested, requestScan] = useState<string>();
+  const revision = snapshot.location?.revision;
+  const manual = snapshot.location?.provider === "onedrive" && snapshot.geo?.needsScan && snapshot.shots.length > 0;
   useEffect(() => {
     const currentFolder = snapshot.path;
-    const scan = initialGpsScan(snapshot);
+    const scan = requested != null && requested === revision ? "pending" : initialGpsScan(snapshot);
     setPoints({ snapshot, items: snapshot.geo?.points ?? [], scan });
     if (!currentFolder || !snapshot.shots.length || scan !== "pending") return;
     let cancelled = false;
@@ -64,6 +68,7 @@ export function useMapScan(snapshot: OpenFolderResult, showHidden: boolean,
       cancelled = true;
       setOperation("gps", null);
     };
-  }, [snapshot, setOperation, showHidden, notify, setPoints]);
+  }, [snapshot, setOperation, showHidden, notify, setPoints, requested, revision]);
 
+  return manual && requested !== revision ? () => requestScan(revision) : null;
 }

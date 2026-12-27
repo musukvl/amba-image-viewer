@@ -32,6 +32,9 @@ struct TransferUnit {
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
+    if crate::storage::is_onedrive(left) || crate::storage::is_onedrive(right) {
+        return left == right;
+    }
     match (fs::canonicalize(left), fs::canonicalize(right)) {
         (Ok(left), Ok(right)) => left == right,
         _ => left == right,
@@ -246,6 +249,10 @@ fn publish_new(source: &Path, dest: &Path) -> std::io::Result<()> {
 }
 
 fn copy_one(source: &Path, dest: &Path) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if crate::storage::is_onedrive(source) {
+        return crate::onedrive::copy_to(source, dest);
+    }
     if same_path(source, dest) {
         return Err("Cannot copy a file onto itself".into());
     }
@@ -312,7 +319,7 @@ fn trash_existing(path: &Path) -> Result<(), String> {
 }
 
 fn source_inside_dest(source: &Path, dest: &Path) -> bool {
-    let source = fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+    let source = canonical_key(source);
     let dest = fs::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
     source != dest && source.starts_with(&dest)
 }
@@ -476,7 +483,7 @@ fn folder_into_itself(source: &Path, dest_dir: &Path) -> bool {
     if !source.is_dir() {
         return false;
     }
-    let source = fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+    let source = canonical_key(source);
     let dest = fs::canonicalize(dest_dir).unwrap_or_else(|_| dest_dir.to_path_buf());
     dest == source || dest.starts_with(&source)
 }
@@ -574,6 +581,9 @@ fn failures(outcomes: &[Outcome]) -> Option<String> {
 }
 
 fn canonical_key(path: &Path) -> PathBuf {
+    if crate::storage::is_onedrive(path) {
+        return path.to_owned();
+    }
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -599,7 +609,7 @@ fn independent(units: Vec<(String, TransferUnit)>) -> Vec<(String, TransferUnit)
     let mut dirs = Vec::new();
     let mut covered = HashSet::new();
     for (source, unit) in &units {
-        if unit.primary.is_dir() {
+        if crate::folders::entry_from_path(&unit.primary).is_ok_and(|entry| entry.is_dir) {
             dirs.push(canonical_key(&unit.primary));
         }
         let selected = crate::folders::decode_ui_path(source);

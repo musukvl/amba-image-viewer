@@ -3,6 +3,7 @@ import { desktopAvailable, errorMessage, listRoots, loadAppInfo, loadStartupStat
   openDefault, openFolder, openPositionEditor, openWith } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
 import { useFolderMap, useMapScan } from "./useFolderMap";
+import { oneDriveRoot } from "./storage";
 import { useLocations } from "./useLocations";
 import { useFileActions } from "./useFileActions";
 import { AddressBar } from "./components/AddressBar";
@@ -92,11 +93,11 @@ function App() {
     index,
     revision: treeRefreshKey,
   } = session;
-  useMapScan(session.folder, showHidden, setPoints, setOperation, notify);
-  const { treeRoots, rootPaths, discoveryRevision, setFilesystemRoots, refreshTree } =
+  const scanGps = useMapScan(session.folder, showHidden, setPoints, setOperation, notify);
+  const { treeRoots, rootPaths, networkLoading, discoveryRevision, setFilesystemRoots, refreshTree } =
     useLocations(ready, currentFolder, homeFolder, refreshFolder, notify);
   const { paneSizes, setPaneSizes, onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp } =
-    usePaneLayout(ready, currentFolder, notify);
+    usePaneLayout(ready, session.folder.location?.displayPath ?? currentFolder, notify);
   const selected = selectedItems(selection);
   const primary = selected.length === 1 ? selected[0] : null;
   const folderView = centerMode(selection) === "grid";
@@ -268,7 +269,7 @@ function App() {
     );
   }
 
-  const { canSetPosition, canTransfer, canDelete, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
+  const { canSetPosition, canTransfer, canCut, canDelete, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
     renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete } = useFileActions(
     { session, navigateTo, refreshFolder, captureDestination }, rootPaths, notify, setSelection, selectionBlocked,
   );
@@ -430,7 +431,7 @@ function App() {
       selectedPaths.has(path) ? selected.map(item => ({ path: item.rowPath ?? item.path })) : [{ path: source }],
       currentFolder,
     ).map((item) => item.path);
-    if (sources.length) void startTransfer(sources, destination, copy ? "copy" : "cut");
+    if (sources.length) void startTransfer(sources, destination, copy || sources.some(oneDriveRoot) ? "copy" : "cut");
   }
 
   return (
@@ -459,8 +460,10 @@ function App() {
             ready={ready}
             onRefresh={refreshTree}
             roots={treeRoots}
+            networkLoading={networkLoading}
             currentFolder={currentFolder}
-            refreshKey={treeRefreshKey + discoveryRevision}
+            refreshKey={treeRefreshKey}
+            discoveryRevision={discoveryRevision}
             showHidden={showHidden}
             requestedHidden={requestedHidden}
             onShowHiddenChange={setShowHidden}
@@ -575,7 +578,7 @@ function App() {
                 fileName={metadata ? index.files.get(metadata.path)?.name : undefined}
                 selectionCount={selected.length}
                 folderSummary={
-                  details.error ?? (details.loading ? "Reading metadata…" : formatPath(currentFolder))
+                  details.error ?? (details.loading ? "Reading metadata…" : formatPath(session.folder.location?.displayPath ?? currentFolder))
                 }
                 selectedGeoCount={selectedGeoCount}
                 folderItemCount={entries.length}
@@ -585,7 +588,11 @@ function App() {
                 histogramLoading={chart.loading}
               />
             </div>
-            <div className="pane-header">Map</div>
+            <div className="pane-header">
+              Map
+              {scanGps && <button type="button" className="scan-gps" onClick={scanGps}
+                title="Read GPS metadata for all photos in this OneDrive folder">Scan GPS</button>}
+            </div>
             <div className="pane-body map-body">
               <MapPanel
                 points={geoPoints}
@@ -627,6 +634,7 @@ function App() {
           canRename={canRename(menuRename)}
           renameKind={menuRename?.kind}
           canTransfer={canTransfer}
+          canCut={canCut}
           canDelete={canDelete}
           onCopy={() => {
             copySelection("copy");

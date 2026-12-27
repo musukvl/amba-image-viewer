@@ -4,12 +4,16 @@ mod folders;
 mod geo_cache;
 mod gps_codec;
 mod gps_write;
+#[cfg(target_os = "linux")]
+mod gvfs;
 mod histogram;
 mod metadata;
 mod metadata_codec;
 mod metadata_fields;
 mod network;
 mod open_with;
+#[cfg(target_os = "linux")]
+mod onedrive;
 mod operation_plan;
 mod ops;
 mod outcome;
@@ -303,7 +307,11 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             if network::is_smb_server_url(&raw) {
                 return Ok(Value::Bool(network::list_smb_server(&raw).is_ok()));
             }
-            Ok(Value::Bool(folders::decode_ui_path(&raw).exists()))
+            Ok(Value::Bool(
+                storage::Address::parse(&raw)
+                    .native()
+                    .is_ok_and(|path| folders::entry_from_path(&path).is_ok()),
+            ))
         }
         _ => Err(format!("Unknown command: {cmd}")),
     }

@@ -147,6 +147,13 @@ input {
   color: #b6dfff;
 }
 
+.scan-gps {
+  float: right;
+  font-size: 11px;
+  color: #a7cdfa;
+}
+
+.scan-gps,
 .gallery-controls button,
 .gallery-filters button {
   display: flex;
@@ -159,6 +166,7 @@ input {
   cursor: pointer;
 }
 
+.scan-gps:hover,
 .gallery-controls button:hover,
 .gallery-filters button:hover:enabled,
 .gallery-controls button[aria-expanded="true"] {
@@ -439,12 +447,18 @@ input {
   stroke: #dcb67a;
 }
 
+.tree-network,
 .tree-shot {
   border: 0;
   cursor: pointer;
   padding-block: 4px;
 }
 
+.tree-network {
+  padding-left: 8px;
+}
+
+.tree-network + .tree-list,
 .tree-shot + .tree-list {
   padding: 0;
 }

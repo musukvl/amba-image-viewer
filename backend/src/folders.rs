@@ -6,7 +6,7 @@ use std::{
 
 use serde::Serialize;
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderEntry {
     #[serde(skip)]
@@ -290,7 +290,11 @@ pub fn parent_directory(path: &Path) -> Result<PathBuf, String> {
     Ok(parent_of_normalized(&canonical))
 }
 
-fn entry_from_path(path: &Path) -> Result<FolderEntry, String> {
+pub fn entry_from_path(path: &Path) -> Result<FolderEntry, String> {
+    #[cfg(target_os = "linux")]
+    if crate::storage::is_onedrive(path) {
+        return crate::onedrive::info(path);
+    }
     let name = path
         .file_name()
         .map(|value| value.to_string_lossy().into_owned())

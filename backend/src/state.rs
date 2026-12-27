@@ -15,12 +15,14 @@ pub fn home_dir() -> Result<PathBuf, String> {
 
 pub fn resolve_startup_folder(last_folder: Option<&str>, home: &Path) -> (PathBuf, bool) {
     if let Some(path) = last_folder {
-        let candidate = crate::folders::decode_ui_path(path);
-        if candidate.is_dir() {
-            return (candidate, false);
-        }
         if crate::network::is_smb_server_url(path) {
             return (PathBuf::from(path.trim()), false);
+        }
+        let Ok(candidate) = crate::storage::Address::parse(path).native() else {
+            return (home.to_path_buf(), true);
+        };
+        if crate::folders::entry_from_path(&candidate).is_ok_and(|entry| entry.is_dir) {
+            return (candidate, false);
         }
         return (home.to_path_buf(), true);
     }
@@ -33,16 +35,24 @@ fn launch_target(raw: &str) -> Result<(String, Option<String>, bool), String> {
     if crate::network::is_smb_server_url(raw) {
         return Ok((raw.to_string(), None, false));
     }
-    let path = folders::decode_ui_path(raw);
-    let metadata = fs::metadata(&path).map_err(|err| folders::io_error_message(err, &path))?;
+    let path = crate::storage::Address::parse(raw).native()?;
+    let item = folders::entry_from_path(&path)?;
     let hidden = path.components().any(|part| {
         matches!(part, std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.'))
-    }) || folders::is_hidden_entry("", &metadata);
-    if metadata.is_dir() {
+    }) || item.is_hidden;
+    if item.is_dir {
         return Ok((folders::ui_path(&path), None, hidden));
     }
     // Match the listing's canonical directory without following a file symlink.
-    let parent = folders::canonical_directory(path.parent().ok_or("Missing parent folder")?)?;
+    let parent = path.parent().ok_or("Missing parent folder")?;
+    if crate::storage::is_onedrive(&path) {
+        return Ok((
+            folders::ui_path(parent),
+            Some(folders::ui_path(&path)),
+            hidden,
+        ));
+    }
+    let parent = folders::canonical_directory(parent)?;
     let name = path.file_name().ok_or("Missing file name")?;
     Ok((
         folders::ui_path(&parent),

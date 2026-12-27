@@ -87,8 +87,14 @@ try {
   await key("Escape");
   await hidden.waitFor({ state: "hidden" });
   assert(await viewer.isVisible());
+  const network = page.getByRole("button", { name: "Network", exact: true });
+  assert.equal(await network.getAttribute("aria-expanded"), "false");
+  await network.click();
+  assert.equal(await network.getAttribute("aria-expanded"), "true");
+  assert(await viewer.isVisible());
   await options.click();
   await page.getByRole("menuitem", { name: "Collapse all" }).click();
+  assert.equal(await network.getAttribute("aria-expanded"), "false");
   assert.equal(await page.getByLabel("Collapse folder").count(), 0);
   assert(await viewer.isVisible());
   assert.equal(await address.inputValue(), treeFolder);

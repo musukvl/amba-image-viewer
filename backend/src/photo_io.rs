@@ -12,7 +12,14 @@ pub fn change<T>(operation: impl FnOnce() -> T) -> T {
     operation()
 }
 
-pub fn read_with<T>(path: &Path, read: impl FnOnce(&mut fs::File) -> io::Result<T>) -> io::Result<T> {
+pub fn read_with<T>(
+    path: &Path,
+    read: impl FnOnce(&mut dyn Read) -> io::Result<T>,
+) -> io::Result<T> {
+    #[cfg(target_os = "linux")]
+    if crate::storage::is_onedrive(path) {
+        return read(&mut crate::onedrive::reader(path)?);
+    }
     #[cfg(windows)]
     let _guard = ACCESS.read().unwrap_or_else(|e| e.into_inner());
     let mut options = fs::File::options();

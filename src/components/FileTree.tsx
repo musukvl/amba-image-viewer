@@ -1,4 +1,5 @@
 import { MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { oneDriveRoot } from "../storage";
 import type { OpenFolderResult } from "../backend";
 import { AMBA_DRAG_TYPE, formatPath, parentPath, locationKey, pathsEqual, isFolderAncestor as isUnderOrEqual, rebasePath } from "../format";
 import { groupTreeEntries, visibleTreeRows, type TreeEntry } from "../session";
@@ -10,6 +11,7 @@ type FileTreeProps = {
   ready: boolean;
   onRefresh: () => void;
   roots: TreeLocation[];
+  networkLoading: boolean;
   currentFolder: string;
   showHidden: boolean;
   requestedHidden: boolean;
@@ -25,11 +27,14 @@ type FileTreeProps = {
   onDropOnFolder?: (sourcePath: string, destFolder: string, copy: boolean) => void;
   onLoadError: (message: string) => void;
   refreshKey?: number;
+  discoveryRevision?: number;
 };
 
 type TreeNodeState = {
   expanded: boolean;
   loading: boolean;
+  revision?: number;
+  hidden?: boolean;
   children: ReturnType<typeof treeListing> | null;
 };
 
@@ -97,10 +102,12 @@ function TreeIcon({ kind }: { kind: View }) {
   );
 }
 
-function LocationIcon({ kind }: { kind: TreeLocation["kind"] }) {
+function LocationIcon({ kind }: { kind: TreeLocation["kind"] | "network" }) {
   const paths = {
+    network: "M5.5 1.5h5v4h-5zM8 5.5v3M3.5 11V8.5h9V11M1 11h5v3.5H1zM10 11h5v3.5h-5z",
     home: "M1.5 7.5 8 2l6.5 5.5M3 6.5V14h3.5V9.5h3V14H13V6.5",
     server: "M1.5 2.5h13v9h-13zM8 11.5v2M5 14h6",
+    cloud: "M4 12.5a3 3 0 0 1-.2-6 4.5 4.5 0 0 1 8.7.7 2.7 2.7 0 0 1-.2 5.3Z",
     phone: "M4 1.5h8v13H4zM7 12.5h2",
     storage: "M3 5.5h10v9H3zM5 5.5v-4h6v4M6 11.5h4",
     drive: "M1.5 9 4 3.5h8L14.5 9v4h-13zM1.5 9h13M10 11h2",
@@ -112,10 +119,9 @@ function LocationIcon({ kind }: { kind: TreeLocation["kind"] }) {
   );
 }
 
-function rootEntry({ name, path }: TreeLocation): FolderEntry {
+function rootEntry(location: TreeLocation): FolderEntry & TreeLocation {
   return {
-    name,
-    path,
+    ...location,
     isDir: true,
     isJpeg: false,
     isHidden: false,
@@ -129,6 +135,7 @@ export function FileTree({
   ready,
   onRefresh,
   roots,
+  networkLoading,
   currentFolder: folderPath,
   showHidden,
   requestedHidden,
@@ -144,8 +151,17 @@ export function FileTree({
   onDropOnFolder,
   onLoadError,
   refreshKey = 0,
+  discoveryRevision = 0,
 }: FileTreeProps) {
-  const rootPaths = roots.map((root) => root.path);
+  // Network is a disclosure, never a path for selection, file actions or I/O.
+  const [networkExpanded, setNetworkExpanded] = useState(false);
+  useEffect(() => {
+    if (/^smb:\/\//i.test(folderPath)) setNetworkExpanded(true);
+  }, [folderPath]);
+  const rootEntries = roots.filter(root => root.kind !== "server").map(rootEntry);
+  const servers = networkExpanded ? roots.filter(root => root.kind === "server").map(rootEntry) : [];
+  const visibleRoots = [...rootEntries, ...servers];
+  const rootPaths = visibleRoots.map(root => root.path);
   const rootsKey = JSON.stringify(rootPaths);
   const [nodes, setNodes] = useState<Record<string, TreeNodeState>>({});
   const [view, setView] = useState<View>(() =>
@@ -196,6 +212,7 @@ export function FileTree({
     collapsedRef.current = new Set(rootPaths.flatMap(root => ancestorChain(root, folderPath)));
     nodesRef.current = {};
     setNodes(nodesRef.current);
+    setNetworkExpanded(false);
     setOpenedShots(new Set());
     setFoldedSelection(true);
   }
@@ -217,6 +234,11 @@ export function FileTree({
     let cancelled = false;
 
     async function loadPath(path: string, expanded: boolean) {
+      // Changing local folders must not re-enumerate a large remote album.
+      const cloud = oneDriveRoot(path);
+      const node = nodesRef.current[path];
+      if (cloud && path !== folderPath && node?.expanded && node.children && !node.loading &&
+          node.revision === discoveryRevision && node.hidden === showHidden) return;
       const version = nodeRequests.current.get(path);
       setNodes((prev) => ({
         ...prev,
@@ -240,6 +262,8 @@ export function FileTree({
           [path]: {
             expanded: expanded || prev[path]?.expanded || false,
             loading: false,
+            revision: discoveryRevision,
+            hidden: showHidden,
             children,
           },
         }));
@@ -296,7 +320,7 @@ export function FileTree({
     return () => {
       cancelled = true;
     };
-  }, [rootsKey, folderPath, refreshKey, showHidden, loadChildren]);
+  }, [rootsKey, folderPath, refreshKey, discoveryRevision, showHidden, loadChildren]);
 
   async function toggleFolder(path: string) {
     const current = nodesRef.current[path];
@@ -327,7 +351,7 @@ export function FileTree({
       if (stale()) return;
       setNodes((prev) => ({
         ...prev,
-        [path]: { expanded: true, loading: false, children },
+        [path]: { expanded: true, loading: false, revision: discoveryRevision, hidden: showHidden, children },
       }));
     } catch (err: unknown) {
       if (stale()) return;
@@ -339,8 +363,8 @@ export function FileTree({
     }
   }
 
-  function renderEntries(entries: TreeEntry[], depth: number) {
-    return entries.map((entry, index) => {
+  function renderEntries(entries: (TreeEntry | ReturnType<typeof rootEntry>)[], depth: number) {
+    return entries.map((entry) => {
       const rename: RenameTarget = {
         kind: "shotFiles" in entry ? "shot" : entry.isDir ? "folder" : "file",
         path: entry.path,
@@ -443,7 +467,7 @@ export function FileTree({
               type="button"
               className="tree-label"
               onKeyDown={renameKey}
-              title={depth === 0 ? formatPath(entry.path) : entry.name}
+              title={"kind" in entry ? formatPath(entry.path) : entry.name}
               draggable
               onDragStart={(event) => {
                 event.dataTransfer.setData(AMBA_DRAG_TYPE, entry.path);
@@ -474,8 +498,7 @@ export function FileTree({
                 });
               }}
             >
-              {depth === 0 && <LocationIcon kind={roots[index].kind} />}
-              {depth > 0 && entry.isDir && <TreeIcon kind="folders" />}
+              {"kind" in entry ? <LocationIcon kind={entry.kind} /> : entry.isDir && <TreeIcon kind="folders" />}
               {entry.isDir ? (
                 <span className="tree-name">{entry.name}</span>
               ) : (
@@ -495,8 +518,7 @@ export function FileTree({
     });
   }
 
-  const rootEntries = roots.map(rootEntry);
-  const visibleRows = visibleTreeRows(rootEntries, visibleNodes, expandedShots);
+  const visibleRows = visibleTreeRows(visibleRoots, visibleNodes, expandedShots);
 
   return (
     <>
@@ -539,8 +561,33 @@ export function FileTree({
         />
       </div>
       <div className="pane-body">
-        {rootEntries.length === 0 ? <p className="placeholder">No folder loaded.</p> : null}
-        <ul className="tree-list">{renderEntries(rootEntries, 0)}</ul>
+        <ul className="tree-list">
+          {renderEntries(rootEntries, 0)}
+          <li>
+            <button
+              type="button"
+              className="tree-item tree-network"
+              aria-expanded={networkExpanded}
+              onClick={() => setNetworkExpanded(open => !open)}
+              onContextMenu={event => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+            >
+              <span className="tree-twist" aria-hidden="true">{networkExpanded ? "▾" : "▸"}</span>
+              <LocationIcon kind="network" />
+              <span className="tree-name">Network</span>
+            </button>
+            {networkExpanded && (
+              <ul className="tree-list">
+                {renderEntries(servers, 1)}
+                {!servers.length && <li className="placeholder tree-loading" role="status">
+                  {networkLoading ? "Searching for computers…" : "No computers found"}
+                </li>}
+              </ul>
+            )}
+          </li>
+        </ul>
       </div>
     </>
   );

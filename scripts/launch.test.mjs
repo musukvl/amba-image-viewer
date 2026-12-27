@@ -23,3 +23,9 @@ describe("desktop command line", () => {
     expect(parseLaunch(["Amba", "smb://nas/photo"], false).launchPath).toBe("smb://nas/photo");
   });
 });
+
+it("passes OneDrive URIs from Files to GNOME without resolving them as relative paths", () => {
+  const uri = "onedrive://user@example.com/OneDrive/%D0%AF%20here/1.jpg";
+  expect(parseLaunch(["Amba", uri], false).launchPath).toBe(uri);
+  expect(parseLaunch(["electron", ".", "--", uri], true).launchPath).toBe(uri);
+});

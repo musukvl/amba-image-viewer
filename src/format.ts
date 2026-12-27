@@ -15,9 +15,9 @@ export function formatTime(ms: number | null): string {
   return new Date(ms).toLocaleString();
 }
 
-// SMB paths are encoded identifiers. Decode only the path components for display.
+// Remote URIs are encoded identifiers. Decode only the path components for display.
 function readablePath(path: string, editable: boolean): string {
-  if (!/^smb:\/\//i.test(path) || !path.includes("%")) return path;
+  if (!/^(?:smb|onedrive):\/\//i.test(path) || !path.includes("%")) return path;
   return path.split("/").map((part, index) => {
     if (index < 3 || !part.includes("%")) return part;
     try {
@@ -37,7 +37,7 @@ export function formatPath(path: string): string {
 }
 
 export function formatAddress(path: string): string {
-  if (!/^smb:\/\//i.test(path)) return path;
+  if (!/^(?:smb|onedrive):\/\//i.test(path)) return path;
   return readablePath(path, true).replace(/\s+$/, encodeURIComponent);
 }
 
@@ -104,7 +104,7 @@ export function parentPath(path: string): string {
     return uiPathFromBytes(encoded.slice(0, index));
   }
   const trimmed = path.trim();
-  if (/^(smb|device):\/\//i.test(trimmed)) {
+  if (/^(smb|onedrive|device):\/\//i.test(trimmed)) {
     const withoutSlash = trimmed.replace(/\/+$/, "");
     const rest = withoutSlash.slice(withoutSlash.indexOf("://") + 3);
     if (!rest.includes("/")) {

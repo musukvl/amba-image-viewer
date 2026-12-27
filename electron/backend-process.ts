@@ -2,6 +2,7 @@ import { ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { fileURLToPath } from "node:url";
 
 type Pending = {
@@ -27,6 +28,7 @@ export function resolveBackendBinary(): string {
 
 export class BackendProcess extends EventEmitter {
   private child: ChildProcessWithoutNullStreams | null = null;
+  private clearCloudCache?: () => void;
   private nextId = 1;
   private pending = new Map<number, Pending>();
   private buffer = "";
@@ -41,7 +43,22 @@ export class BackendProcess extends EventEmitter {
     }
     const binary = resolveBackendBinary();
     console.info("Starting Amba backend", binary);
+    // The Rust process may be terminated without running destructors.
+    // Keep temporary cloud originals private and remove them on exit.
+    const cache = process.platform === "linux"
+      ? fs.mkdtempSync(path.join(os.tmpdir(), "amba-cloud-")) : undefined;
+    const clearCache = () => {
+      if (!cache || this.clearCloudCache !== clearCache) return;
+      try {
+        fs.rmSync(cache, { force: true, recursive: true });
+        this.clearCloudCache = undefined;
+      } catch (error) {
+        console.warn("Could not remove temporary OneDrive files", error);
+      }
+    };
+    this.clearCloudCache = clearCache;
     this.child = spawn(binary, [], {
+      env: cache ? { ...process.env, AMBA_ONEDRIVE_CACHE: cache } : process.env,
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.child.stdout.setEncoding("utf8");
@@ -51,6 +68,7 @@ export class BackendProcess extends EventEmitter {
       process.stderr.write(chunk);
     });
     this.child.on("exit", (code) => {
+      clearCache();
       const error = new Error(`Amba backend exited${code == null ? "" : ` (${code})`}`);
       for (const pending of this.pending.values()) {
         pending.reject(error);
@@ -82,6 +100,7 @@ export class BackendProcess extends EventEmitter {
 
   stop(): void {
     this.child?.kill();
+    this.clearCloudCache?.();
     this.child = null;
   }
 

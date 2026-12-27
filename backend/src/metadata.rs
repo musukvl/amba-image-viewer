@@ -1,5 +1,4 @@
 use std::{
-    fs,
     io::{BufReader, Cursor},
     path::Path,
 };
@@ -54,12 +53,6 @@ pub struct GeoPoint {
     pub name: String,
     pub latitude: f64,
     pub longitude: f64,
-}
-
-fn system_time_ms(time: std::io::Result<std::time::SystemTime>) -> Option<i64> {
-    time.ok()
-        .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_millis() as i64)
 }
 
 fn field_text(exif: &exif::Exif, tag: Tag) -> Option<String> {
@@ -172,18 +165,15 @@ fn directory_file_size(path: &Path) -> u64 {
 
 pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
     let jpeg_named = is_jpeg_path(path);
-    let metadata = fs::metadata(path).map_err(|err| {
-        if jpeg_named {
-            jpeg_open_error(err, path)
+    let item = crate::folders::entry_from_path(path).map_err(|err| {
+        if jpeg_named && err == "Path not found" {
+            "File disappeared during open".into()
         } else {
-            io_error_message(err, path)
+            err
         }
     })?;
-    let name = path
-        .file_name()
-        .map(|value| value.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.to_string_lossy().into_owned());
-    let is_dir = metadata.is_dir();
+    let name = item.name;
+    let is_dir = item.is_dir;
     let is_jpeg = !is_dir && jpeg_named;
     let mut result = FileMetadata {
         name,
@@ -193,10 +183,10 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
         size: if is_dir {
             directory_file_size(path)
         } else {
-            metadata.len()
+            item.size
         },
-        created_ms: system_time_ms(metadata.created()),
-        modified_ms: system_time_ms(metadata.modified()),
+        created_ms: item.created_ms,
+        modified_ms: item.modified_ms,
         sidecar_path: None,
         width: None,
         height: None,
@@ -255,8 +245,8 @@ pub fn read_metadata(path: &Path) -> Result<FileMetadata, String> {
             return Ok(cached);
         }
         let size: u64 = primary.members()
-            .filter_map(|m| fs::metadata(&m.path).ok())
-            .map(|meta| meta.len())
+            .filter_map(|m| crate::folders::entry_from_path(&m.path).ok())
+            .map(|entry| entry.size)
             .sum();
         if size > 0 {
             result.size = size;
@@ -724,6 +714,7 @@ pub fn folder_geo_points(folder: &Path, show_hidden: bool) -> Result<Vec<GeoPoin
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use super::*;
     use std::path::PathBuf;
 

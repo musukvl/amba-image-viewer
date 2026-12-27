@@ -23,3 +23,14 @@ it("uses the provider's actions for children and protects roots outside the acti
   expect(actionsFor("smb://nas/Share").create).toBe(true);
   expect(actionsFor("device://test/DCIM").openWith).toBe(false);
 });
+
+it("allows only copying out of OneDrive, including inactive tree rows", () => {
+  for (const root of ["onedrive://user@example.com", "/run/user/5/gvfs/onedrive:host=example.com,user=user"]) {
+    expect(actionsFor(root).transfer).toBe(false);
+    expect(actionsFor(root).create).toBe(false);
+    expect(actionsFor(root + "/OneDrive/Я.jpg")).toEqual({
+      transfer: true, create: false, rename: false, remove: false, position: false, openWith: false,
+    });
+  }
+  expect(actionsFor("/home/user/OneDrive/photos").remove).toBe(true);
+});

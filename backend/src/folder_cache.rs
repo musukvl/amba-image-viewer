@@ -69,6 +69,9 @@ fn modified_ms(metadata: &fs::Metadata) -> Option<i64> {
 }
 
 fn file_stamp(path: &Path) -> String {
+    if crate::storage::is_onedrive(path) {
+        return crate::outcome::revision(path);
+    }
     match fs::metadata(path) {
         Ok(metadata) => format!(
             "{}:{}:{}",
@@ -92,6 +95,9 @@ pub fn path_stamp(path: &Path) -> String {
 }
 
 fn canonical_folder(path: &Path) -> Result<PathBuf, String> {
+    if crate::storage::is_onedrive(path) {
+        return Ok(path.to_owned());
+    }
     folders::canonical_directory(path)
 }
 
@@ -133,11 +139,16 @@ fn load_directory(
 ) -> Result<Arc<Directory>, String> {
     let canonical = canonical_folder(path)?;
     let key = (canonical.clone(), show_hidden);
-    let dir_modified = fs::metadata(&canonical).and_then(|m| m.modified()).ok();
+    let cloud = crate::storage::is_onedrive(&canonical);
+    let dir_modified = if cloud {
+        None
+    } else {
+        fs::metadata(&canonical).and_then(|m| m.modified()).ok()
+    };
     let cached = |key: &CacheKey| {
         let mut guard = cache().lock().ok()?;
         let existing = guard.get_mut(key)?;
-        (dir_modified.is_some() && existing.dir_modified == dir_modified).then(|| {
+        (cloud || (dir_modified.is_some() && existing.dir_modified == dir_modified)).then(|| {
             existing.last_used = std::time::Instant::now();
             Arc::clone(&existing.directory)
         })
@@ -151,6 +162,13 @@ fn load_directory(
     let valid = listing_token(&canonical);
     // Listing already reads the attributes of hidden files. Keep the complete
     // index for operation previews without exposing hidden rows in the UI.
+    #[cfg(target_os = "linux")]
+    let entries = if cloud {
+        crate::onedrive::list(&canonical)?
+    } else {
+        folders::list_directory(&canonical, true)?
+    };
+    #[cfg(not(target_os = "linux"))]
     let entries = folders::list_directory(&canonical, true)?;
     let full_key = (canonical.clone(), true);
     let full = indexed_directory(&canonical, entries, cached(&full_key), None);

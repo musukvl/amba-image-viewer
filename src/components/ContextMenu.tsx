@@ -7,6 +7,7 @@ type ContextMenuProps = {
   y: number;
   readOnly: boolean;
   canTransfer: boolean;
+  canCut: boolean;
   canDelete: boolean;
   canRename: boolean;
   renameKind?: RenameTarget["kind"];
@@ -28,6 +29,7 @@ export function ContextMenu({
   y,
   readOnly,
   canTransfer,
+  canCut,
   canDelete,
   canRename,
   renameKind,
@@ -64,7 +66,7 @@ export function ContextMenu({
       <button type="button" disabled={!canTransfer} onClick={onCopy}>
         Copy
       </button>
-      <button type="button" disabled={!canTransfer} onClick={onCut}>
+      <button type="button" disabled={!canCut} onClick={onCut}>
         Cut
       </button>
       <button type="button" disabled={readOnly} onClick={onPaste}>

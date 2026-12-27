@@ -10,7 +10,7 @@ export type LocationInfo = {
   identity: string;
   displayPath: string;
   parent: string;
-  provider: "native" | "mounted" | "smb" | "portable";
+  provider: "native" | "mounted" | "smb" | "portable" | "onedrive";
   revision: string;
   capabilities: Capabilities;
   children: Capabilities;
@@ -18,7 +18,7 @@ export type LocationInfo = {
 
 export type StorageLocation = { name: string; path: string };
 export type TreeLocation = StorageLocation & {
-  kind: "home" | "drive" | "storage" | "phone" | "server";
+  kind: "home" | "drive" | "storage" | "phone" | "server" | "cloud";
 };
 
 export type FolderEntry = {
