@@ -104,6 +104,7 @@ try {
   const treeParent = folder();
   const treeAlbum = path.join(treeParent, "album");
   fs.renameSync(folder("one.jpg", "one.xmp", "two.jpg", "two.xmp"), treeAlbum);
+  for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(treeAlbum, `z${i}.txt`), "");
   await navigate(treeAlbum);
   await page.getByRole("button", { name: "Folders", exact: true }).click();
   const row = name => page.locator(`.tree-label[title="${name}"]`);
@@ -143,14 +144,26 @@ try {
   assert.deepEqual(await highlightedFiles(), ["one.jpg"]);
   await page.getByRole("button", { name: "Folders", exact: true }).click();
   console.log("PASS #126 collapsed shots and expanded members share selection");
-  await row("two.jpg").click();
+  const currentFolderVisible = () => page.locator(".current-folder").evaluate(row => {
+    const pane = row.closest(".pane-body").getBoundingClientRect();
+    const bounds = row.getBoundingClientRect();
+    return bounds.top >= pane.top - 1 && bounds.bottom <= pane.bottom + 1;
+  });
+  await row("z59.txt").click();
+  assert.equal(await currentFolderVisible(), false);
   await key("Backspace");
   await page.waitForFunction(dir => document.querySelector(".address-input").value === dir, treeParent);
+  assert(await currentFolderVisible());
   assert.equal(await page.locator(".tree-label:focus").getAttribute("title"), path.basename(treeParent));
   await key("F2");
   assert.equal(await rename.inputValue(), path.basename(treeParent));
   await key("Escape");
   console.log("PASS #123 F2 follows the remaining row and parent folder");
+  await row("z59.txt").click();
+  await page.waitForFunction(dir => document.querySelector(".address-input").value === dir, treeAlbum);
+  await navigate(treeParent);
+  assert(await currentFolderVisible());
+  console.log("PASS #127 Backspace and Path reveal the current folder in a long tree");
 
   await navigate(folder("alpha.jpg", "alpha.xmp"));
   await cards.first().click();

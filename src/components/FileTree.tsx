@@ -424,10 +424,11 @@ export function FileTree({
       const selected = selectedPaths.has(entry.path);
       const isCurrentFolder =
         entry.isDir && folderPath !== "" && pathsEqual(entry.path, folderPath);
+      const reveal = selectedPaths.size ? entry.path === selectedPath : isCurrentFolder;
       return (
         <li key={entry.path}>
           <div
-            ref={selected && selectedPaths.size === 1 ? revealRow : undefined}
+            ref={reveal ? revealRow : undefined}
             className={`tree-item${selected ? " selected" : ""}${entry.isDir ? " folder" : ""}${
               isCurrentFolder ? " current-folder" : ""
             }`}
