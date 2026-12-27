@@ -142,6 +142,53 @@ try {
   await options.click();
   assert.equal(await hidden.getAttribute("aria-checked"), "true");
   console.log("PASS hidden file preference after reload");
+
+  // Run last. Hold the saved remote folder and discovery replies independently
+  // while exercising the production preload and renderer in this test window.
+  await app.evaluate(({ ipcMain }) => {
+    const pending = new Map(["list_network", "list_storage", "list_roots", "resolve_startup_folder"]
+      .map(cmd => [cmd, Promise.withResolvers()]));
+    globalThis.releaseStartup = (cmd, value) => pending.get(cmd).resolve(value);
+    ipcMain.removeHandler("amba:invoke");
+    ipcMain.handle("amba:invoke", (_, cmd, args) => {
+      switch (cmd) {
+        case "load_shell_settings":
+          return { lastFolder: "smb://nas/photos", paneSizes: { fileTreeWidth: 240, infoPanelWidth: 300 } };
+        case "app_info": return { name: "Amba", version: "test" };
+        case "list_network":
+          if (!args.mappedOnly) return ["smb://nas"];
+          break;
+        case "open_folder":
+          return { path: args.path, entries: [], shots: [], jpegCount: 0, shotCount: 0, itemCount: 0 };
+      }
+      return pending.get(cmd)?.promise ?? null;
+    });
+  });
+  await page.reload();
+  const home = page.getByRole("button", { name: "Home", exact: true });
+  await home.waitFor();
+  const { home: homePath, root: drive } = await page.evaluate(() => ({
+    home: window.amba.home, root: window.amba.root,
+  }));
+  assert(await page.getByRole("button", { name: drive === "/" ? "File System" : drive, exact: true }).isVisible());
+  await home.click();
+  await page.locator(".current-folder").getByText("Home", { exact: true }).waitFor();
+  assert.equal(await address.inputValue(), homePath);
+  assert.equal(await network.getAttribute("aria-expanded"), "false");
+  await network.click();
+  await page.getByText("Searching for computers…").waitFor();
+  await app.evaluate((_, { drive, homePath }) => {
+    globalThis.releaseStartup("resolve_startup_folder", { currentFolder: "smb://nas/photos", homeFolder: homePath });
+    globalThis.releaseStartup("list_roots", [drive]);
+    globalThis.releaseStartup("list_network", []);
+  }, { drive, homePath });
+  await page.getByRole("button", { name: "nas", exact: true }).waitFor();
+  await app.evaluate(() => globalThis.releaseStartup("list_storage", [
+    { name: "OneDrive", path: "/run/user/5/gvfs/onedrive:host=example.com,user=user" },
+  ]));
+  await page.getByRole("button", { name: "OneDrive", exact: true }).waitFor();
+  assert.equal(await address.inputValue(), homePath);
+  console.log("PASS local navigation before discovery and late network restore");
 } finally {
   await app.close();
   fs.rmSync(root, { recursive: true });

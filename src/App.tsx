@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { desktopAvailable, errorMessage, listRoots, loadAppInfo, loadStartupState,
+import { desktopAvailable, errorMessage, loadAppInfo, loadShellSettings, resolveStartupFolder,
   openDefault, openFolder, openPositionEditor, openWith } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
 import { useFolderMap, useMapScan } from "./useFolderMap";
@@ -45,12 +45,10 @@ import "./App.css";
 function App() {
   const [ready, setReady] = useState(false);
   const [appLabel, setAppLabel] = useState("Amba");
-  const [homeFolder, setHomeFolder] = useState("");
+  const [homeFolder, setHomeFolder] = useState(window.amba?.home ?? "");
   const [status, setStatus] = useState("Starting…");
   const [statusKind, setStatusKind] = useState<"info" | "error">("info");
-  const [operations, setOperations] = useState<Record<string, string>>({
-    startup: "starting",
-  });
+  const [operations, setOperations] = useState<Record<string, string>>({});
   const [menu, setMenu] = useState<{ x: number; y: number; rename?: RenameTarget } | null>(null);
   const setOperation = useCallback((id: string, message: string | null) => {
     setOperations((current) => {
@@ -94,8 +92,8 @@ function App() {
     revision: treeRefreshKey,
   } = session;
   const scanGps = useMapScan(session.folder, showHidden, setPoints, setOperation, notify);
-  const { treeRoots, rootPaths, networkLoading, discoveryRevision, setFilesystemRoots, refreshTree } =
-    useLocations(ready, currentFolder, homeFolder, refreshFolder, notify);
+  const { treeRoots, rootPaths, networkStatus, discoveryRevision, refreshTree } =
+    useLocations(currentFolder, homeFolder, refreshFolder, notify);
   const { paneSizes, setPaneSizes, onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp } =
     usePaneLayout(ready, session.folder.location?.displayPath ?? currentFolder, notify);
   const selected = selectedItems(selection);
@@ -158,47 +156,41 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
+    const stillAtStartup = captureDestination("");
     async function boot() {
       if (!desktopAvailable()) {
         setStatusKind("error");
         setStatus("Desktop backend unavailable");
-        setOperation("startup", null);
         setReady(true);
         return;
       }
+      void loadAppInfo().then(info => {
+        if (!cancelled) setAppLabel(`${info.name} ${info.version}`);
+      }).catch(err => console.warn("Could not load app version", err));
       try {
-        const [info, startup, roots] = await Promise.all([
-          loadAppInfo(),
-          loadStartupState(),
-          listRoots(),
-        ]);
-        if (cancelled) {
-          return;
-        }
-        setAppLabel(`${info.name} ${info.version}`);
+        const settings = await loadShellSettings();
+        if (cancelled) return;
+        setPaneSizes(clampPaneSizes(settings.paneSizes, window.innerWidth));
+        setReady(true);
+        const startup = await resolveStartupFolder(settings);
+        // A slow restore must not replace a folder the user already chose.
+        if (cancelled || !stillAtStartup()) return;
         setHomeFolder(startup.homeFolder);
-        setFilesystemRoots(roots);
-        setPaneSizes(clampPaneSizes(startup.paneSizes, window.innerWidth));
-        await navigateTo(
+        const opened = await navigateTo(
           startup.currentFolder,
           startup.selectedPath ? { path: startup.selectedPath, mode: "inspect" } : undefined,
           // A hidden launch target must be visible even when the preference is off.
           startup.showHidden || undefined,
         );
+        if (cancelled || !opened) return;
         if (startup.launchError) {
           notify(startup.launchError, true);
         } else if (startup.lastFolderMissing) {
           setStatus("Last folder is unavailable; opened home folder");
         }
-        setOperation("startup", null);
-        setReady(true);
       } catch (err: unknown) {
-        if (!cancelled) {
-          setStatusKind("error");
-          setStatus(errorMessage(err));
-          setOperation("startup", null);
-          setReady(true);
-        }
+        if (!cancelled && stillAtStartup()) notify(errorMessage(err), true);
+        if (!cancelled) setReady(true);
       }
     }
     void boot();
@@ -209,10 +201,11 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const treeHidden = currentFolder ? showHidden : requestedHidden;
   const loadChildren = useCallback(
     (path: string) =>
-      path === currentFolder ? Promise.resolve(session.folder) : openFolder(path, showHidden),
-    [currentFolder, session.folder, showHidden],
+      path === currentFolder ? Promise.resolve(session.folder) : openFolder(path, treeHidden),
+    [currentFolder, session.folder, treeHidden],
   );
 
   function applySelection(
@@ -460,11 +453,11 @@ function App() {
             ready={ready}
             onRefresh={refreshTree}
             roots={treeRoots}
-            networkLoading={networkLoading}
+            networkStatus={networkStatus}
             currentFolder={currentFolder}
             refreshKey={treeRefreshKey}
             discoveryRevision={discoveryRevision}
-            showHidden={showHidden}
+            showHidden={treeHidden}
             requestedHidden={requestedHidden}
             onShowHiddenChange={setShowHidden}
             selectedPaths={treePaths}

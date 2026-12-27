@@ -11,7 +11,7 @@ type FileTreeProps = {
   ready: boolean;
   onRefresh: () => void;
   roots: TreeLocation[];
-  networkLoading: boolean;
+  networkStatus: string;
   currentFolder: string;
   showHidden: boolean;
   requestedHidden: boolean;
@@ -135,7 +135,7 @@ export function FileTree({
   ready,
   onRefresh,
   roots,
-  networkLoading,
+  networkStatus,
   currentFolder: folderPath,
   showHidden,
   requestedHidden,
@@ -163,6 +163,11 @@ export function FileTree({
   const visibleRoots = [...rootEntries, ...servers];
   const rootPaths = visibleRoots.map(root => root.path);
   const rootsKey = JSON.stringify(rootPaths);
+  // Only a new ancestor (e.g. a mounted volume) changes the active branch.
+  // Discovering an unrelated device must not restart local directory reads.
+  const activeRoot = useMemo(() => rootPaths
+    .filter(path => folderPath && isUnderOrEqual(path, folderPath))
+    .sort((a, b) => b.length - a.length)[0], [rootsKey, folderPath]);
   const [nodes, setNodes] = useState<Record<string, TreeNodeState>>({});
   const [view, setView] = useState<View>(() =>
     localStorage.getItem(VIEW_KEY) === "folders" ? "folders" : "shots",
@@ -296,10 +301,6 @@ export function FileTree({
         previousFolderRef.current = folderPath;
         collapsedRef.current.clear();
       }
-      // Prefer a Home or mounted-volume shortcut over its containing drive.
-      const activeRoot = rootPaths
-        .filter((path) => folderPath && isUnderOrEqual(path, folderPath))
-        .sort((a, b) => b.length - a.length)[0];
       const chain = activeRoot ? ancestorChain(activeRoot, folderPath) : [];
       const expanded = new Set(chain);
       for (const [path, node] of Object.entries(nodesRef.current)) {
@@ -320,7 +321,7 @@ export function FileTree({
     return () => {
       cancelled = true;
     };
-  }, [rootsKey, folderPath, refreshKey, discoveryRevision, showHidden, loadChildren]);
+  }, [activeRoot, folderPath, refreshKey, discoveryRevision, showHidden, loadChildren]);
 
   async function toggleFolder(path: string) {
     const current = nodesRef.current[path];
@@ -581,8 +582,8 @@ export function FileTree({
             {networkExpanded && (
               <ul className="tree-list">
                 {renderEntries(servers, 1)}
-                {!servers.length && <li className="placeholder tree-loading" role="status">
-                  {networkLoading ? "Searching for computers…" : "No computers found"}
+                {(networkStatus || !servers.length) && <li className="placeholder tree-loading" role="status">
+                  {networkStatus || "No computers found"}
                 </li>}
               </ul>
             )}

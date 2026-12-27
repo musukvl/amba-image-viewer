@@ -22,6 +22,12 @@ export type PaneSizes = {
   infoPanelWidth: number;
 };
 
+type ShellSettings = {
+  lastFolder: string | null;
+  launchPath?: string;
+  paneSizes: PaneSizes;
+};
+
 export type StartupState = {
   currentFolder: string;
   homeFolder: string;
@@ -29,7 +35,6 @@ export type StartupState = {
   selectedPath?: string | null;
   showHidden?: boolean;
   launchError?: string | null;
-  paneSizes: PaneSizes;
 };
 
 export type OpenFolderResult = {
@@ -67,8 +72,12 @@ export async function loadAppInfo(): Promise<AppInfo> {
   return invoke<AppInfo>("app_info");
 }
 
-export async function loadStartupState(): Promise<StartupState> {
-  return invoke<StartupState>("load_startup_state");
+export function loadShellSettings(): Promise<ShellSettings> {
+  return invoke<ShellSettings>("load_shell_settings");
+}
+
+export function resolveStartupFolder({ lastFolder, launchPath }: ShellSettings): Promise<StartupState> {
+  return invoke<StartupState>("resolve_startup_folder", { lastFolder, launchPath });
 }
 
 export async function saveShellState(

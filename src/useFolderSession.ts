@@ -151,7 +151,12 @@ export function useFolderSession(
     refreshFolder,
     goUp: () => session.folder.location ? navigateTo(session.folder.location.parent) : load(currentFolder, "parent"),
     setShowHidden: async (value: boolean) => {
-      if (await load(currentFolder, "refresh", value)) {
+      if (!currentFolder && !navigating.current) {
+        // The user can set the preference while the saved location is resolving.
+        pendingHidden.current = hidden.current = value;
+        setRequestedHidden(value);
+        localStorage.setItem(SHOW_HIDDEN_KEY, String(value));
+      } else if (await load(currentFolder, "refresh", value)) {
         localStorage.setItem(SHOW_HIDDEN_KEY, String(value));
       }
     },

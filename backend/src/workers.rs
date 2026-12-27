@@ -66,6 +66,7 @@ pub struct Workers {
     scans: Lane,
     changes: Lane,
     control: Lane,
+    discovery: Lane,
 }
 impl Workers {
     pub fn new() -> Self {
@@ -75,6 +76,7 @@ impl Workers {
             scans: Lane::new(1),
             changes: Lane::new(1),
             control: Lane::new(2),
+            discovery: Lane::new(2),
         }
     }
     pub fn submit(
@@ -87,6 +89,8 @@ impl Workers {
             GENERATION.fetch_add(1, Ordering::AcqRel);
         }
         let (lane, cancel) = match cmd {
+            // A disconnected share or device must leave local navigation available.
+            "list_roots" | "list_network" | "list_storage" => (&self.discovery, false),
             "read_image_path" | "image_histogram" | "read_metadata" | "photo_geo_point" => (&self.foreground, true),
             "load_thumbnail" | "try_embedded_thumbnail" | "read_metadata_fields" => (&self.background, true),
             "folder_geo_points" => (&self.scans, true),
@@ -113,6 +117,30 @@ impl Workers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_discovery_does_not_block_local_navigation() {
+        let workers = Workers::new();
+        let (ready, started) = mpsc::channel();
+        let mut releases = Vec::new();
+        for cmd in ["list_storage", "list_network"] {
+            let (release, wait) = mpsc::channel::<()>();
+            releases.push(release);
+            let ready = ready.clone();
+            workers.submit(cmd, false, move |_| {
+                ready.send(()).unwrap();
+                let _ = wait.recv();
+            });
+        }
+        let timeout = std::time::Duration::from_secs(3);
+        started.recv_timeout(timeout).unwrap();
+        started.recv_timeout(timeout).unwrap();
+        workers.submit("open_folder", false, move |_| ready.send(()).unwrap());
+        let opened = started.recv_timeout(timeout);
+        drop(releases);
+        opened.unwrap();
+    }
+
     #[test]
     fn navigation_settles_obsolete_reads_but_keeps_writes() {
         let workers = Workers::new();

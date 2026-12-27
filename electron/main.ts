@@ -117,13 +117,8 @@ app.whenReady().then(() => {
   backend.on("folder-watch-error", (payload) => broadcast("folder-watch-error", payload));
 
   ipcMain.handle("amba:invoke", async (_event, cmd: string, args: Record<string, unknown>) => {
-    if (cmd === "load_startup_state") {
-      const { lastFolder, paneSizes } = await settings.load();
-      const resolved = await backend.invoke("resolve_startup_folder", {
-        lastFolder,
-        launchPath: launch.launchPath,
-      });
-      return { ...(resolved as object), paneSizes };
+    if (cmd === "load_shell_settings") {
+      return { ...await settings.load(), launchPath: launch.launchPath };
     }
     if (cmd === "save_shell_state") {
       return settings.save(args);
