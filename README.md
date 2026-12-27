@@ -199,6 +199,8 @@ npm test
 npm run backend:test
 ```
 
+Run all [local release checks](docs/local-release.md) with `npm run verify:release`. On Linux install Xvfb and xauth first. Keep the desktop session available for installed-package checks.
+
 Measure backend performance on a folder:
 
 ```bash

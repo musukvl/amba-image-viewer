@@ -20,15 +20,20 @@ const env = { ...process.env, HOME: root, AMBA_CONFIG_DIR: path.join(root, "sett
   XDG_CACHE_HOME: root + "/cache", XDG_DATA_HOME: root + "/data" };
 delete env.VITE_DEV_SERVER_URL;
 delete env.WAYLAND_DISPLAY;
+const packaged = process.env.AMBA_GUI_EXECUTABLE;
+const flags = process.platform === "linux" ? ["--ozone-platform=x11"] : [];
+if (!packaged || process.env.AMBA_TEST_NO_SANDBOX === "1") flags.push("--no-sandbox");
 const app = await _electron.launch({
-  executablePath: electron, args: ["--no-sandbox", "--ozone-platform=x11", "--user-data-dir=" + path.join(root, "profile"), "."], env,
+  executablePath: packaged || electron,
+  args: [...flags, "--user-data-dir=" + path.join(root, "profile"), ...(packaged ? [] : ["."])], env,
 });
+let page;
 try {
   let offline = false;
   await app.context().route("https://tile.openstreetmap.org/**", route => offline
     ? route.abort("internetdisconnected")
     : route.fulfill({ path: fileURLToPath(new URL("./fixtures/alpha.jpg", import.meta.url)), contentType: "image/jpeg" }));
-  const page = await app.firstWindow();
+  page = await app.firstWindow();
   page.setDefaultTimeout(10000);
   const address = page.locator(".address-input");
   const cards = page.locator(".thumb-card");
@@ -484,6 +489,19 @@ try {
     assert.equal(await address.inputValue(), "smb://nas/photos/slow");
   }
   console.log("PASS #121 delayed success and failure preserve newer Path edits and caret");
+} catch (error) {
+  if (page && !page.isClosed()) {
+    console.error("Window and Path dimensions", await page.evaluate(() => {
+      const field = document.querySelector(".address-input");
+      return { width: innerWidth, height: innerHeight, field: field?.clientWidth,
+        content: field?.scrollWidth, offset: field?.scrollLeft };
+    }).catch(() => "unavailable"));
+    if (process.env.AMBA_TEST_REPORT_DIR) {
+      await page.screenshot({ path: path.join(process.env.AMBA_TEST_REPORT_DIR, "gui-failure.png"),
+        timeout: 5000 }).catch(e => console.warn(e.message));
+    }
+  }
+  throw error;
 } finally {
   await app.close();
   fs.rmSync(root, { recursive: true });

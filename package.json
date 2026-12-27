@@ -23,6 +23,7 @@
     "test": "vitest run",
     "smoke": "node scripts/smoke-release.mjs",
     "perf": "node scripts/perf-backend.mjs",
+    "verify:release": "node scripts/verify-release.mjs",
     "test:gui": "node scripts/gui-regressions.mjs"
   },
   "build": {
