@@ -285,6 +285,43 @@ try {
   await main.dispose();
   console.log("PASS #146 long conflict paths scroll independently of visible actions at minimum size");
 
+  const batchSource = folder("a.jpg", "b.jpg"), batchDest = folder("a.jpg", "b.jpg");
+  for (const name of fs.readdirSync(batchDest)) fs.appendFileSync(path.join(batchDest, name), " ");
+  const batchBefore = [contents(batchSource), contents(batchDest)];
+  await navigate(batchSource);
+  await key("Control+a");
+  await key("Control+c");
+  await page.getByText("2 items ready to copy").waitFor();
+  await navigate(batchDest);
+  await cards.first().click();
+  const review = name => page.getByRole("dialog", { name: "File conflict for " + name });
+  const cancelFocused = () => conflict.getByRole("button", { name: "Cancel" })
+    .evaluate(button => document.activeElement === button);
+  await key("Control+v");
+  await review("a.jpg").waitFor();
+  assert(await cancelFocused());
+  for (const direction of ["Tab", "Shift+Tab"]) {
+    await key(direction);
+    assert(await conflict.evaluate(dialog => dialog.contains(document.activeElement)));
+  }
+  await key("Delete");
+  assert.equal(await page.locator(".delete-dialog").count(), 0);
+  await conflict.getByRole("button", { name: "Replace" }).click();
+  await review("b.jpg").waitFor();
+  assert(await cancelFocused());
+  await key("Escape");
+  await conflict.waitFor({ state: "hidden" });
+  await page.getByText(/Transfer cancelled/).waitFor();
+  assert(await cards.first().evaluate(card => document.activeElement === card));
+  assert.deepEqual([contents(batchSource), contents(batchDest)], batchBefore);
+  await key("Control+v");
+  await review("a.jpg").waitFor();
+  await conflict.getByRole("button", { name: "Cancel" }).click();
+  await conflict.waitFor({ state: "hidden" });
+  assert(await cards.first().evaluate(card => document.activeElement === card));
+  assert.deepEqual([contents(batchSource), contents(batchDest)], batchBefore);
+  console.log("PASS #147 modal conflict keyboard focus, batch cancellation and fresh paste");
+
   await navigate(folder("alpha.jpg", "alpha.xmp"));
   await cards.first().click();
   await key("Control+c");

@@ -934,16 +934,6 @@ input {
   }
 }
 
-.dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.45);
-  z-index: 20;
-}
-
 .dialog {
   width: min(420px, calc(100% - 32px));
   padding: 16px;
@@ -951,7 +941,7 @@ input {
   border: 1px solid #3c3c3c;
 }
 
-.conflict-dialog {
+.conflict-dialog[open] {
   display: flex;
   flex-direction: column;
   max-height: calc(100% - 32px);
@@ -981,6 +971,7 @@ input {
   padding: 5px;
 }
 
+.conflict-dialog::backdrop,
 .rename-dialog::backdrop,
 .delete-dialog::backdrop {
   background: rgba(0, 0, 0, 0.55);
