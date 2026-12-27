@@ -83,6 +83,10 @@ function createWindow(): BrowserWindow {
     },
   });
 
+  mainWindow = window;
+  window.once("closed", () => {
+    if (mainWindow === window) mainWindow = null;
+  });
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (!url.startsWith("https://www.google.com/maps/search/?api=1&query=")) {
       return { action: "allow" };
@@ -198,7 +202,10 @@ app.whenReady().then(() => {
         positionWindow.focus();
         return null;
       }
-      positionWindow = new BrowserWindow({
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents !== _event.sender) {
+        throw new Error("The viewer window has closed");
+      }
+      const editor = new BrowserWindow({
         title: "Set position",
         width: 900,
         height: 680,
@@ -206,7 +213,7 @@ app.whenReady().then(() => {
         minHeight: 420,
         backgroundColor: "#1b1b1b",
         autoHideMenuBar: true,
-        parent: mainWindow ?? undefined,
+        parent: mainWindow,
         icon: appIcon(),
         webPreferences: {
           preload: path.join(here, "preload.js"),
@@ -216,6 +223,7 @@ app.whenReady().then(() => {
           webgl: true,
         },
       });
+      positionWindow = editor;
       const params = {
         editor: "position",
         paths: JSON.stringify(paths),
@@ -235,8 +243,8 @@ app.whenReady().then(() => {
           query: params,
         });
       }
-      positionWindow.on("closed", () => {
-        positionWindow = null;
+      editor.once("closed", () => {
+        if (positionWindow === editor) positionWindow = null;
       });
       return null;
     }
@@ -273,7 +281,6 @@ app.whenReady().then(() => {
 
   Menu.setApplicationMenu(null);
   const window = createWindow();
-  mainWindow = window;
   window.webContents.once("did-finish-load", () => {
     console.log("Amba GPU status", app.getGPUFeatureStatus());
     console.log(
