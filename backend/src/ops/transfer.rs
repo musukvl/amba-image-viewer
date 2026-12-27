@@ -2,63 +2,7 @@ use super::*;
 use crate::outcome::Review;
 use std::{collections::HashMap, sync::Arc};
 
-// An XMP can change an existing JPEG even when no file name collides.
-// Reserve the possible full-name, stem and processed-RAW fallback names.
-#[derive(Default)]
-struct DestinationReaders(HashMap<OsString, Vec<PathBuf>>);
-
-impl DestinationReaders {
-    fn new(dir: &crate::folder_cache::Directory) -> Self {
-        let mut readers = Self::default();
-        for entry in dir.entries.iter().filter(|e| e.is_jpeg) {
-            let path = &entry.native;
-            for stem in [
-                path.file_name().unwrap(),
-                path.file_stem().unwrap(),
-                crate::photoshot::capture(path),
-            ] {
-                let paths = readers.0.entry(Self::key(stem)).or_default();
-                if paths.last() != Some(path) {
-                    paths.push(path.clone());
-                }
-            }
-        }
-        readers
-    }
-
-    fn key(stem: &OsStr) -> OsString {
-        if cfg!(windows) {
-            stem.to_ascii_lowercase()
-        } else {
-            stem.to_owned()
-        }
-    }
-
-    fn users(&self, name: &OsStr) -> &[PathBuf] {
-        let path = Path::new(name);
-        if !path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("xmp"))
-        {
-            return &[];
-        }
-        self.0
-            .get(&Self::key(path.file_stem().unwrap()))
-            .map_or(&[], Vec::as_slice)
-    }
-
-    fn shared_outside(&self, name: &OsStr, unit: &TransferUnit) -> bool {
-        self.users(name).iter().any(|reader| {
-            !std::iter::once(&unit.primary)
-                .chain(&unit.extras)
-                .any(|member| {
-                    let source = member.file_name().unwrap();
-                    let target = reader.file_name().unwrap();
-                    source == target || (cfg!(windows) && source.eq_ignore_ascii_case(target))
-                })
-        })
-    }
-}
+use super::sidecars::{DestinationReaders, SourceSidecars};
 
 // The client returns these observations, never executable paths. Rebuild the
 // native plan from the authorized inputs before applying any decisions.
@@ -86,8 +30,7 @@ struct Planned {
 
 pub(super) struct Sources {
     pub units: Vec<(String, TransferUnit)>,
-    pub retained: HashSet<PathBuf>,
-    readers: HashMap<PathBuf, Vec<PathBuf>>,
+    pub sidecars: SourceSidecars,
 }
 
 pub(super) fn source_units(sources: &[String]) -> Result<Sources, String> {
@@ -126,34 +69,15 @@ pub(super) fn source_units(sources: &[String]) -> Result<Sources, String> {
             groups.push((raw, unit));
         }
     }
-    let mut retained = HashSet::new();
-    let mut readers: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-    if !owners.is_empty() {
-        let selected: HashSet<&Path> = groups
-            .iter()
-            .flat_map(|(_, unit)| {
-                std::iter::once(&unit.primary)
-                    .chain(&unit.extras)
-                    .map(PathBuf::as_path)
-            })
-            .collect();
-        for dir in parents.values() {
-            for (sidecar, reader) in dir.sidecar_readers() {
-                if selected.contains(reader) {
-                    readers
-                        .entry(sidecar.to_owned())
-                        .or_default()
-                        .push(reader.to_owned());
-                } else {
-                    retained.insert(sidecar.to_owned());
-                }
-            }
-        }
-    }
+    let sidecars = if owners.is_empty() {
+        SourceSidecars::default()
+    } else {
+        let selected = groups.iter().flat_map(|(_, unit)| unit.members()).collect();
+        SourceSidecars::new(parents.values().map(AsRef::as_ref), &selected)
+    };
     Ok(Sources {
         units: groups,
-        retained,
-        readers,
+        sidecars,
     })
 }
 
@@ -169,8 +93,7 @@ pub(super) fn source_paths(sources: &[String]) -> Result<Vec<String>, String> {
 fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
     let Sources {
         units,
-        retained,
-        mut readers,
+        mut sidecars,
     } = source_units(sources)?;
     let directory = crate::folder_cache::open_directory(dest, true)?;
     let destination_readers = Arc::new(DestinationReaders::new(&directory));
@@ -190,7 +113,7 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
             let mut destinations = vec![];
             let mut conflict = false;
             let mut replace_blocked = None;
-            for member in std::iter::once(&unit.primary).chain(&unit.extras) {
+            for member in unit.members() {
                 let target = dest.join(member.file_name().ok_or("Missing source name")?);
                 let mut observed = Review::new(&target);
                 let mut incoming = Review::new(member);
@@ -201,7 +124,9 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
                     conflict = true;
                     // Keep the ordinary source stamp for Keep Both if the provider
                     // cannot snapshot a whole tree. Never authorize Replace with it.
-                    for (review, path) in [(&mut incoming, member), (&mut observed, &target)] {
+                    for (review, path) in
+                        [(&mut incoming, member), (&mut observed, target.as_path())]
+                    {
                         match crate::outcome::replacement_revision(path) {
                             Ok(stamp) => review.revision = stamp,
                             Err(_) => {
@@ -231,14 +156,8 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
             // prepare runs again just before execution, including new readers.
             previous.retain(|p| !destination_readers.shared_outside(p.file_name().unwrap(), &unit));
             let obsolete = previous.iter().map(|p| Review::new(p)).collect();
-            let copy_only = unit
-                .extras
-                .iter()
-                .enumerate()
-                .filter_map(|(i, path)| retained.contains(path).then_some(i + 1))
-                .collect();
             let review = TransferReview {
-                copy_only,
+                copy_only: sidecars.copy_only(&unit),
                 replace_blocked,
                 source,
                 conflict,
@@ -246,15 +165,7 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
                 destinations,
                 obsolete,
             };
-            let mut other_readers = HashMap::new();
-            for extra in &unit.extras {
-                if let Some(mut paths) = readers.remove(extra) {
-                    paths.retain(|p| p != path && !unit.extras.contains(p));
-                    if !paths.is_empty() {
-                        other_readers.insert(extra.clone(), paths);
-                    }
-                }
-            }
+            let other_readers = sidecars.take_other_readers(&unit);
             Ok(Planned {
                 unit,
                 previous,
@@ -317,10 +228,7 @@ fn execute(
             return Err(reason.clone());
         }
         let unit = &planned.unit;
-        for (i, source) in std::iter::once(&unit.primary)
-            .chain(&unit.extras)
-            .enumerate()
-        {
+        for (i, source) in unit.members().enumerate() {
             let target = dest_dir.join(source.file_name().unwrap());
             let observed = &planned.review.destinations[i].revision;
             if observed == "NotFound" {
@@ -376,9 +284,9 @@ fn execute(
         let primary_dest = dest_dir.join(&dest_name);
         // A prior unit in this batch may have claimed this name. Never
         // apply an earlier Replace decision to a newly published file.
-        let reserved = |name: &OsStr| !destination_readers.users(name).is_empty();
-        let overlap = std::iter::once(&unit.primary)
-            .chain(&unit.extras)
+        let reserved = |name: &OsStr| destination_readers.reserved(name);
+        let overlap = unit
+            .members()
             .any(|p| used.contains(&dest_dir.join(p.file_name().unwrap())))
             || (!review.conflict && unit.extras.iter().any(|p| reserved(p.file_name().unwrap())));
         let decision = transfer_choice(
@@ -392,7 +300,7 @@ fn execute(
             },
         );
         let mut skip = || {
-            for path in std::iter::once(&unit.primary).chain(&unit.extras) {
+            for path in unit.members() {
                 let mut o = Outcome::new(path, "skip");
                 o.status = Status::Skipped;
                 outcomes.push(o);

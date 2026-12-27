@@ -1,7 +1,7 @@
 //! In-memory folder snapshots for listings, photoshot groups, metadata, and GPS.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -38,13 +38,6 @@ impl Directory {
                     .flatten()
                     .map(move |i| (self.entries[i].native.as_path(), e.native.as_path()))
             })
-    }
-
-    pub fn sidecars_in_use(&self, selected: &HashSet<&Path>) -> HashSet<PathBuf> {
-        self.sidecar_readers()
-            .filter(|(_, reader)| !selected.contains(reader))
-            .map(|(sidecar, _)| sidecar.to_owned())
-            .collect()
     }
 
     pub fn shot_for_member(&self, path: &Path) -> Option<&Photoshot> {

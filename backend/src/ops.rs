@@ -12,6 +12,7 @@ use crate::operation_plan::*;
 use crate::outcome::{Outcome, Status, matches_revision, revision};
 use crate::photo_io::change;
 mod move_guard;
+mod sidecars;
 mod transfer;
 use move_guard::MoveGuard;
 #[cfg(test)]
@@ -29,6 +30,12 @@ pub struct FileOpResult {
 struct TransferUnit {
     primary: PathBuf,
     extras: Vec<PathBuf>,
+}
+
+impl TransferUnit {
+    fn members(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.primary.as_path()).chain(self.extras.iter().map(PathBuf::as_path))
+    }
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
@@ -529,14 +536,14 @@ fn rename_shot(path: &Path, new_stem: &str) -> Result<Vec<(String, String)>, Str
         .ok_or("The photoshot changed. Select it again.")?;
     let mut moves = rename_members(shot, new_stem)?;
     let selected = moves.iter().map(|(from, _)| from.as_path()).collect();
-    let shared = dir.sidecars_in_use(&selected);
+    let sidecars = sidecars::SourceSidecars::new([dir.as_ref()], &selected);
 
     // Stage private copies of shared XMP files. A failed rename rolls these
     // back into the temporary directory, never over the original sidecar.
     let mut staging = None;
     let mut copies = Vec::new();
     for (i, (from, to)) in moves.iter_mut().enumerate() {
-        if !shared.contains(from) || same_file(from, to) {
+        if !sidecars.retains(from) || same_file(from, to) {
             continue;
         }
         if staging.is_none() {
@@ -693,7 +700,7 @@ fn selection_files(paths: &[String], deleting: bool) -> Result<Vec<(PathBuf, fs:
     let mut seen = HashSet::new();
     for (_, unit) in sources.units {
         let extras = unit.extras.into_iter()
-            .filter(|path| !deleting || !sources.retained.contains(path));
+            .filter(|path| !deleting || !sources.sidecars.retains(path));
         for target in std::iter::once(unit.primary).chain(extras) {
             if seen.insert(target.clone()) {
                 let info =
