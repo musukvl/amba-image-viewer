@@ -134,6 +134,15 @@ try {
     await key("Escape");
   }
   console.log("PASS #125 Enter opens the focused file after Tab and Shift+Tab");
+  await key("Control+a");
+  await page.getByRole("button", { name: "Shots", exact: true }).click();
+  const selectedGroups = page.locator(".tree-shot.selected");
+  assert.equal(await selectedGroups.count(), 2);
+  await selectedGroups.first().click();
+  assert.equal(await selectedGroups.count(), 1);
+  assert.deepEqual(await highlightedFiles(), ["one.jpg"]);
+  await page.getByRole("button", { name: "Folders", exact: true }).click();
+  console.log("PASS #126 collapsed shots and expanded members share selection");
   await row("two.jpg").click();
   await key("Backspace");
   await page.waitForFunction(dir => document.querySelector(".address-input").value === dir, treeParent);

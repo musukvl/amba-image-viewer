@@ -386,11 +386,13 @@ export function FileTree({
       }
       if ("shotFiles" in entry) {
         const expanded = expandedShots.has(entry.path);
+        const selected = !expanded && selectedPaths.size > 0 &&
+          entry.shotFiles.some(file => selectedPaths.has(file.path));
         return (
           <li key={`shot:${entry.path}`}>
             <button
               type="button"
-              className={`tree-item tree-shot${!expanded && entry.path === selectedShot ? " selected" : ""}`}
+              className={`tree-item tree-shot${selected ? " selected" : ""}`}
               style={{ paddingLeft: 8 + depth * 12 }}
               aria-expanded={expanded}
               title={entry.name}
