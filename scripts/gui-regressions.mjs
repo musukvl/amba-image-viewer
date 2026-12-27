@@ -422,15 +422,11 @@ try {
       console.log("PASS #141 manual offline tile retry preserves cache URLs");
     }
     const closed = editor.waitForEvent("close", { timeout: 10000 });
-    const cancel = editor.getByRole("button", { name: "Cancel" });
-    if (attempt === 0) {
-      await cancel.click();
-    } else {
-      // Playwright may wait for a rejected navigation on subsequent locator actions.
-      const button = await cancel.elementHandle();
-      await checkNavigation(editor);
-      await button.evaluate(node => node.click());
-    }
+    const cancel = await editor.getByRole("button", { name: "Cancel" }).elementHandle();
+    if (attempt === 1) await checkNavigation(editor);
+    // The click destroys the renderer. Let Playwright finish its evaluation
+    // first and use the actual close event as the acknowledgement.
+    await cancel.evaluate(button => { setTimeout(() => button.click(), 0); });
     await closed;
   }
   console.log("PASS #140 restricted windows and #143 repeated position editor open and close");
