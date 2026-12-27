@@ -1,7 +1,14 @@
 import type { ConflictChoice, FileOutcome, FileOpResult, TransferReview } from "./types";
 
 export type Decision = { choice: ConflictChoice; remaining: boolean };
-export type TransferRequest = { sources: string[]; destDir: string; mode: "copy" | "cut" };
+export type TransferSelection = { sources: string[]; mode: "copy" | "cut" };
+type TransferRequest = TransferSelection & { destDir: string };
+export type TransferResult = {
+  outcomes: FileOutcome[];
+  cancelled: boolean;
+  // null leaves the clipboard alone. An empty list finishes an active cut.
+  retryPaths: string[] | null;
+};
 type Dependencies = {
   isCurrent?: () => boolean;
   plan: (sources: string[], destDir: string) => Promise<TransferReview[]>;
@@ -11,34 +18,43 @@ type Dependencies = {
     plan: TransferReview[], choices: ConflictChoice[]) => Promise<FileOpResult | { reviewChanged: true }>;
 };
 
-// Collect decisions before the first write. The backend checks the entire
-// review again, including companions and originally absent destinations.
-export async function transfer({ sources, destDir, mode }: TransferRequest, io: Dependencies) {
+// Each review starts with fresh decisions, even if a previous review
+// applied one choice to all remaining conflicts.
+async function collectChoices(plan: TransferReview[], decide: Dependencies["decide"]) {
+  const choices: ConflictChoice[] = [];
+  let remaining: ConflictChoice | undefined;
+  for (const unit of plan) {
+    if (!unit.conflict) {
+      choices.push("keepBoth");
+    } else if (remaining && !(remaining === "replace" && unit.replaceBlocked)) {
+      choices.push(remaining);
+    } else {
+      const decision = await decide(unit);
+      if (!decision) return null;
+      choices.push(decision.choice);
+      if (decision.remaining) remaining = decision.choice;
+    }
+  }
+  return choices;
+}
+
+export async function transfer({ sources, destDir, mode }: TransferRequest, io: Dependencies): Promise<TransferResult> {
+  const cancelled: TransferResult = { outcomes: [], cancelled: true, retryPaths: null };
   for (;;) {
     const plan = await io.plan(sources, destDir);
-    if (io.isCurrent && !io.isCurrent()) return { outcomes: [], cancelled: true };
-    const choices: ConflictChoice[] = [];
-    let remaining: ConflictChoice | undefined;
-    for (const unit of plan) {
-      if (!unit.conflict) {
-        choices.push("keepBoth");
-      } else if (remaining && !(remaining === "replace" && unit.replaceBlocked)) {
-        choices.push(remaining);
-      } else {
-        const decision = await io.decide(unit);
-        if (!decision) return { outcomes: [], cancelled: true };
-        choices.push(decision.choice);
-        if (decision.remaining) remaining = decision.choice;
-      }
-    }
-    if (io.isCurrent && !io.isCurrent()) return { outcomes: [], cancelled: true };
+    if (io.isCurrent && !io.isCurrent()) return cancelled;
+    const choices = await collectChoices(plan, io.decide);
+    if (!choices || (io.isCurrent && !io.isCurrent())) return cancelled;
+
     const result = await io.execute(mode, sources, destDir, plan, choices);
     if (!("reviewChanged" in result)) {
-      return { outcomes: result.outcomes, cancelled: false, plan };
+      const { outcomes } = result;
+      const retryPaths = mode === "cut" ? remainingCutPaths(outcomes, plan) : null;
+      return { outcomes, cancelled: false, retryPaths };
     }
     // Only an explicit preflight rejection is safe to repeat. A transport
     // error could mean the backend has already applied some changes.
-    if (!io.reviewAgain?.()) return { outcomes: [], cancelled: true };
+    if (!io.reviewAgain?.()) return cancelled;
   }
 }
 

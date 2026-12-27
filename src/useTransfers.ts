@@ -1,0 +1,94 @@
+import { useRef, useState } from "react";
+import { errorMessage, executeTransfer, planTransfer, readClipboardFiles, writeClipboardFiles } from "./backend";
+import { createFileClipboard } from "./fileClipboard";
+import { fileName, transferNotice } from "./transfer";
+import { transfer, type Decision, type TransferSelection } from "./transferController";
+import type { Capabilities, ConflictChoice } from "./types";
+import type { useFolderSession } from "./useFolderSession";
+
+export function useTransfers(
+  { session, refreshFolder, captureDestination }: Pick<ReturnType<typeof useFolderSession>, "session" | "refreshFolder" | "captureDestination">,
+  actions: (path: string) => Capabilities,
+  notify: (message: string, error?: boolean) => void,
+) {
+  const { path: currentFolder, entries } = session.folder;
+  const [clipboard] = useState(() => createFileClipboard({ read: readClipboardFiles, write: writeClipboardFiles }));
+  const transferRef = useRef(false);
+  const [conflict, setConflict] = useState<{
+    name: string;
+    targets: string[];
+    replaceBlocked?: string;
+    resolve: (value: Decision | null) => void;
+  } | null>(null);
+  const [applyToRest, setApplyToRest] = useState(false);
+
+  async function startTransfer(selection: TransferSelection, destDir: string, isCurrent?: () => boolean) {
+    const { sources, mode } = selection;
+    if (!actions(destDir).create || sources.some(p => !actions(p).transfer || (mode === "cut" && !actions(p).remove))) {
+      return notify("Transfer unavailable for this location", true);
+    }
+    if (!sources.length || transferRef.current) return;
+    transferRef.current = true;
+    try {
+      const result = await transfer({ sources, destDir, mode }, {
+        isCurrent,
+        plan: planTransfer,
+        execute: executeTransfer,
+        reviewAgain: () => window.confirm(
+          "Files changed during review. No files were transferred. Start a new review and discard previous choices?",
+        ),
+        decide: item => new Promise(resolve => {
+          setApplyToRest(false);
+          const targets = [...new Set([...item.destinations, ...item.obsolete]
+            .filter(file => file.revision !== "NotFound").map(file => file.path))];
+          setConflict({ name: fileName(item.source), targets, replaceBlocked: item.replaceBlocked, resolve });
+        }),
+      });
+
+      const updatedCut = clipboard.completeCut(selection, result.retryPaths);
+      const notice = transferNotice(mode, result, updatedCut);
+      notify(notice.message, notice.error);
+    } catch (err) {
+      notify(errorMessage(err), true);
+    } finally {
+      transferRef.current = false;
+      await refreshFolder(currentFolder, true);
+    }
+  }
+
+  const conflictDialog = conflict && {
+    name: conflict.name,
+    targets: conflict.targets,
+    replaceBlocked: conflict.replaceBlocked,
+    isDir: entries.some(entry => entry.name === conflict.name && entry.isDir),
+    applyToRest,
+    onApplyToRestChange: setApplyToRest,
+    onChoice: (choice: ConflictChoice) => {
+      conflict.resolve({ choice, remaining: applyToRest });
+      setConflict(null);
+    },
+    onCancel: () => { conflict.resolve(null); setConflict(null); },
+  };
+
+  function stage(selection: TransferSelection) {
+    const count = selection.sources.length === 1 ? "1 item" : selection.sources.length + " items";
+    notify(count + " ready to " + (selection.mode === "copy" ? "copy" : "move"));
+    clipboard.stage(selection, () => notify(count + " ready to copy within Amba only"));
+  }
+
+  async function pasteInto(destDir: string) {
+    if (!actions(destDir).create || transferRef.current) return;
+    try {
+      const isCurrent = captureDestination(destDir);
+      if (!isCurrent()) return notify("Wait for the folder to open before pasting", true);
+      const selection = await clipboard.read();
+      if (!isCurrent()) return notify("Paste cancelled because the folder changed");
+      if (!selection.sources.length) return notify("No files on the clipboard");
+      await startTransfer(selection, destDir, isCurrent);
+    } catch (err) {
+      notify(errorMessage(err), true);
+    }
+  }
+
+  return { stage, pasteInto, startTransfer, conflictDialog };
+}

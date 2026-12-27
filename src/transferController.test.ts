@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { transferNotice } from "./transfer";
 import { remainingCutPaths, transfer } from "./transferController";
 import type { FileOutcome } from "./types";
 
@@ -118,4 +119,26 @@ it("never retries a companion as a cut after a partial move", () => {
   expect(remainingCutPaths([failed], [unit])).toEqual([]);
   expect(remainingCutPaths([failed], [{ ...unit, copyOnly: [] }])).toEqual([]);
   expect(remainingCutPaths([failed, { ...failed, path: "a" }], [unit])).toEqual(["a"]);
+});
+
+it("reports copied companions separately and omits cleanup from the transfer count", async () => {
+  const moved: FileOutcome = {
+    path: "a", destination: "/dest/a", status: "completed", step: "move",
+    code: null, error: null, recoveryPaths: [], affectedFolders: [],
+  };
+  const outcomes: FileOutcome[] = [
+    moved, { ...moved, path: "a.xmp", step: "copy" },
+    { ...moved, path: "old.xmp", step: "trash", destination: null },
+    { ...moved, path: "b", status: "skipped", step: "skip" },
+    { ...moved, path: "c", status: "failed", error: "busy", recoveryPaths: ["backup"] },
+  ];
+  const result = await transfer(request, {
+    plan, decide: async () => ({ choice: "replace", remaining: true }),
+    execute: async () => ({ ...empty, outcomes }),
+  });
+  expect(result.retryPaths).toEqual([]);
+  expect(transferNotice("cut", result, true)).toEqual({
+    message: "Moved 1 item, skipped 1 · Copied 1 item · c · move · busy · backup · Review failed files before selecting them again.",
+    error: true,
+  });
 });

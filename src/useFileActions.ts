@@ -1,104 +1,35 @@
-import { actionsFor, oneDriveRoot } from "./storage";
+import { actionsFor } from "./storage";
 import { useState, useRef, useEffect } from "react";
-import { type DeleteTarget, executeTransfer, createFolder, errorMessage, listDir, planTransfer,
-  readClipboardFiles, renamePath, previewDelete, deletePaths, watchFolder, writeClipboardFiles } from "./backend";
+import { type DeleteTarget, createFolder, errorMessage, listDir, renamePath,
+  previewDelete, deletePaths, watchFolder } from "./backend";
 import type { SelectionTargets } from "./selectionTargets";
 import { navigationAfterRename, renameSelection, toSelection } from "./session";
 import { selectionFromItems, type SelectionState } from "./selection";
-import type { ConflictChoice, RenameTarget } from "./types";
-import { formatPath, isFolderAncestor, parentPath, rebasePath } from "./format";
-import { fileName, nextUntitledName, transferSummary } from "./transfer";
-import { remainingCutPaths, transfer, type Decision } from "./transferController";
+import type { RenameTarget } from "./types";
+import { isFolderAncestor, parentPath, rebasePath } from "./format";
+import { fileName, nextUntitledName } from "./transfer";
+import { useTransfers } from "./useTransfers";
 import type { useFolderSession } from "./useFolderSession";
-type ClipboardState = {
-  mode: "copy" | "cut";
-  paths: string[];
-} | null;
-
 
 export function useFileActions(
-  { session, navigateTo, refreshFolder, captureDestination }: Pick<ReturnType<typeof useFolderSession>, "session" | "navigateTo" | "refreshFolder" | "captureDestination">,
+  folders: Pick<ReturnType<typeof useFolderSession>, "session" | "navigateTo" | "refreshFolder" | "captureDestination">,
   targets: SelectionTargets,
   rootPaths: Set<string>, notify: (message:string,error?:boolean)=>void,
   setSelection: (selection: SelectionState)=>void,
   selectionBlocked: boolean,
 ) {
-  const { index, folder: { path: currentFolder, entries } } = session;
+  const { session, navigateTo, refreshFolder } = folders;
+  const { index, folder: { path: currentFolder } } = session;
   const { selected, primary, filePaths, positionPaths } = targets;
-  const clipboard = useRef<ClipboardState>(null);
-  const clipboardWrite = useRef(Promise.resolve());
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   const [folderMove, setFolderMove] = useState<[string, string] | null>(null);
   const [deleteTargets, setDeleteTargets] = useState<{
     paths: string[];
     confirmed: DeleteTarget[];
   } | null>(null);
-  const transferRef = useRef(false);
-  const [conflict, setConflict] = useState<{
-    name: string;
-    targets: string[];
-    replaceBlocked?: string;
-    resolve: (value: Decision | null) => void;
-  } | null>(null);
-  const [applyToRest, setApplyToRest] = useState(false);
-
-  async function startTransfer(sources: string[], destDir: string, mode: "copy" | "cut", isCurrent?: () => boolean) {
-    if (!actions(destDir).create || sources.some(p => !actions(p).transfer || (mode === "cut" && !actions(p).remove))) {
-      return notify("Transfer unavailable for this location", true);
-    }
-    if (!sources.length || transferRef.current) return;
-    transferRef.current = true;
-    try {
-      const { outcomes, cancelled, plan } = await transfer({ sources, destDir, mode }, {
-        isCurrent,
-        plan: planTransfer,
-        execute: executeTransfer,
-        reviewAgain: () => window.confirm(
-          "Files changed during review. No files were transferred. Start a new review and discard previous choices?",
-        ),
-        decide: item => new Promise(resolve => {
-          setApplyToRest(false);
-          const targets = [...new Set([...item.destinations, ...item.obsolete]
-            .filter(file => file.revision !== "NotFound").map(file => file.path))];
-          setConflict({name: fileName(item.source), targets, replaceBlocked: item.replaceBlocked, resolve});
-        }),
-      });
-      const done = outcomes.filter(o => o.status === "completed" && o.step !== "trash").length;
-      const skipped = outcomes.filter(o => o.status === "skipped").length;
-      const errors = outcomes.filter(o => o.status === "failed").map(o =>
-        [formatPath(o.path), o.step, o.error, ...o.recoveryPaths.map(formatPath)].join(" · "));
-      const copied = mode === "cut" ? outcomes.filter(o => o.status === "completed" && o.step === "copy").length : 0;
-      const summary = transferSummary(mode, done - copied, skipped) +
-        (copied ? " · " + transferSummary("copy", copied, 0) : "");
-      if (plan && mode === "cut" && clipboard.current?.paths === sources) {
-        const paths = remainingCutPaths(outcomes, plan);
-        clipboard.current = paths.length ? { mode: "cut", paths } : null;
-        if (errors.length > paths.length) errors.push("Review failed files before selecting them again.");
-      }
-      notify([cancelled && "Transfer cancelled", summary, ...errors].filter(Boolean).join(" · "), !!errors.length);
-    } catch (err) {
-      notify(errorMessage(err),true);
-    } finally {
-      transferRef.current = false;
-      await refreshFolder(currentFolder, true);
-    }
-  }
-
-  const conflictDialog = conflict && {
-    name: conflict.name,
-    targets: conflict.targets,
-    replaceBlocked: conflict.replaceBlocked,
-    isDir: entries.some(entry => entry.name === conflict.name && entry.isDir),
-    applyToRest,
-    onApplyToRestChange: setApplyToRest,
-    onChoice: (choice: ConflictChoice) => {
-      conflict.resolve({choice, remaining: applyToRest});
-      setConflict(null);
-    },
-    onCancel: () => { conflict.resolve(null); setConflict(null); },
-  };
 
   const actions = (path: string) => actionsFor(path, session.folder.location, index, rootPaths);
+  const { stage, pasteInto, startTransfer, conflictDialog } = useTransfers(folders, actions, notify);
   const complete = !selectionBlocked && filePaths.length > 0 && filePaths.length === selected.length;
   const canTransfer = complete && filePaths.every(path => actions(path).transfer);
   const canDelete = complete && filePaths.every(path => actions(path).remove);
@@ -107,43 +38,7 @@ export function useFileActions(
 
   function copySelection(mode: "copy" | "cut") {
     if (!canTransfer || (mode === "cut" && !canCut)) return;
-    const paths = [...filePaths];
-    const selection = { mode, paths };
-    clipboard.current = selection;
-    const count = paths.length === 1 ? "1 item" : `${paths.length} items`;
-    notify(`${count} ready to ${mode === "copy" ? "copy" : "move"}`);
-    // GNOME clipboard owners may stat every source through a busy FUSE mount.
-    if (mode === "cut" || paths.some(oneDriveRoot)) return;
-
-    // Serialize writes so a quick second copy or paste cannot race the first one.
-    clipboardWrite.current = clipboardWrite.current.then(async () => {
-      if (clipboard.current !== selection) return;
-      try {
-        await writeClipboardFiles(paths);
-        if (clipboard.current === selection) clipboard.current = null;
-      } catch {
-        if (clipboard.current === selection) notify(`${count} ready to copy within Amba only`);
-      }
-    });
-  }
-
-  async function pasteInto(destDir: string) {
-    if (!actions(destDir).create || transferRef.current) return;
-    try {
-      const isCurrent = captureDestination(destDir);
-      if (!isCurrent()) return notify("Wait for the folder to open before pasting", true);
-      await clipboardWrite.current;
-      const local = clipboard.current;
-      const paths = local?.paths ?? (await readClipboardFiles());
-      if (!isCurrent()) return notify("Paste cancelled because the folder changed");
-      if (!paths.length) {
-        notify("No files on the clipboard");
-        return;
-      }
-      await startTransfer(paths, destDir, local?.mode ?? "copy", isCurrent);
-    } catch (err) {
-      notify(errorMessage(err), true);
-    }
+    stage({ mode, sources: filePaths });
   }
 
   const deleteRequest = useRef(0);

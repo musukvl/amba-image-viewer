@@ -419,7 +419,8 @@ function App() {
     const path = index.cards.get(source)?.path ?? source;
     if (selectionBlocked && selectedPaths.has(path)) return;
     const sources = selectedPaths.has(path) ? targets.filePaths : actionablePaths([source], currentFolder);
-    if (sources.length) void startTransfer(sources, destination, copy || sources.some(oneDriveRoot) ? "copy" : "cut");
+    const mode = copy || sources.some(oneDriveRoot) ? "copy" : "cut";
+    if (sources.length) void startTransfer({ sources, mode }, destination);
   }
 
   return (
