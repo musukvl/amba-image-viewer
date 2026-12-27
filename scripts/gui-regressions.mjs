@@ -139,6 +139,13 @@ try {
   const highlightedFiles = () => page.locator(".tree-item.selected .tree-label")
     .evaluateAll(rows => rows.map(row => row.title));
   await row("one.xmp").click();
+  await key("ArrowDown");
+  assert.deepEqual(await highlightedFiles(), ["two.jpg"]);
+  assert.equal(await page.locator(".tree-label:focus").getAttribute("title"), "two.jpg");
+  await key("ArrowUp");
+  assert.deepEqual(await highlightedFiles(), ["one.xmp"]);
+  assert.equal(await page.locator(".tree-label:focus").getAttribute("title"), "one.xmp");
+  console.log("PASS tree arrows move selection and focus between physical rows");
   await row("two.xmp").click(ctrl);
   assert.deepEqual(await highlightedFiles(), ["one.xmp", "two.xmp"]);
   assert.equal(await page.locator(".thumb-card.selected").count(), 2);

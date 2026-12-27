@@ -45,6 +45,24 @@ function revealRow(row: HTMLDivElement | null) {
   row?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+function moveTreeFocus(event: React.KeyboardEvent<HTMLDivElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  if (!(event.target instanceof HTMLButtonElement)) return;
+  const rows = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(
+    ".tree-label, .tree-shot, .tree-network",
+  ));
+  const index = rows.indexOf(event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = rows[index + (event.key === "ArrowDown" ? 1 : -1)];
+  if (!next) return;
+  next.focus({ preventScroll: true });
+  next.scrollIntoView({ block: "nearest", inline: "nearest" });
+  // Group and network headers take focus without toggling their contents.
+  if (next.matches(".tree-label")) next.click();
+}
+
 function ancestorChain(treeRoot: string, current: string): string[] {
   if (!treeRoot || !current || !isUnderOrEqual(treeRoot, current)) {
     return treeRoot ? [treeRoot] : [];
@@ -547,7 +565,7 @@ export function FileTree({
           onCollapseAll={collapseAll}
         />
       </div>
-      <div className="pane-body">
+      <div className="pane-body" onKeyDown={moveTreeFocus}>
         <ul className="tree-list">
           {renderEntries(rootEntries, 0)}
           <li>
