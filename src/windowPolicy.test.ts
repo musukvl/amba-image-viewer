@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { acceptsCommand, externalMapLink, viewerEntry } from "../electron/window-policy";
+import { EventEmitter } from "node:events";
+import { acceptsCommand, externalMapLink, LiveWindow, viewerEntry } from "../electron/window-policy";
 
 it("always uses the bundled page in production and only local HTTP in development", () => {
   const local = "file:///app/index.html";
@@ -27,4 +28,21 @@ it("limits external navigation to attribution and map coordinates", () => {
   for (const url of [maps + "99,2", maps + "text", maps + "1,2&other=3", "https://example.invalid/", "file:///"]) {
     expect(externalMapLink(url)).toBe(false);
   }
+});
+
+it("keeps the replacement registered when a destroyed viewer closes late", () => {
+  class Window extends EventEmitter {
+    destroyed = false;
+    isDestroyed() { return this.destroyed; }
+  }
+  const viewer = new LiveWindow<Window>();
+  const first = new Window(), replacement = new Window();
+  viewer.register(first);
+  first.destroyed = true;
+  expect(viewer.current).toBeNull();
+  viewer.register(replacement);
+  first.emit("closed");
+  expect(viewer.current).toBe(replacement);
+  replacement.emit("closed");
+  expect(viewer.current).toBeNull();
 });

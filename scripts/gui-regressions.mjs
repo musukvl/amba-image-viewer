@@ -347,6 +347,33 @@ try {
 
   // Exercise the real sandboxed preload and window ownership before IPC stubbing.
   const viewerUrl = page.url();
+  async function checkCsp(target) {
+    const blocked = await target.evaluate(() => new Promise(resolve => {
+      const probe = document.createElement("script");
+      probe.textContent = "document.documentElement.dataset.ambaInline = 'allowed'";
+      document.addEventListener("securitypolicyviolation", event => {
+        if (event.blockedURI === "inline") resolve(event.effectiveDirective);
+      }, { once: true });
+      document.head.append(probe);
+      probe.remove();
+      if (document.documentElement.dataset.ambaInline) resolve("allowed");
+      setTimeout(() => resolve("no policy event"), 2000);
+    }));
+    assert.match(blocked, /^script-src/);
+  }
+  async function checkNavigation(target) {
+    const original = target.url();
+    const window = await app.browserWindow(target);
+    const prevented = await window.evaluate(win => new Promise(resolve => {
+      win.webContents.once("will-frame-navigate", event => resolve(event.defaultPrevented));
+      setTimeout(() => resolve("no navigation event"), 3000);
+      void win.webContents.executeJavaScript('location.assign("index.html?unexpected=1")');
+    }));
+    assert.equal(prevented, true);
+    assert.equal(target.url(), original);
+    await window.dispose();
+  }
+  await checkCsp(page);
   await app.evaluate(({ shell }) => {
     globalThis.mapLinks = [];
     shell.openExternal = async url => { globalThis.mapLinks.push(url); };
@@ -367,6 +394,7 @@ try {
     }), filtered);
     const editor = await opened;
     await editor.getByText(/Files affected by Save/).waitFor({ timeout: 10000 });
+    await checkCsp(editor);
     assert.equal(await editor.evaluate(() => window.amba.invoke("list_storage")
       .then(() => false, () => true)), true);
     assert(await app.evaluate(({ BrowserWindow }) => {
@@ -387,7 +415,15 @@ try {
       console.log("PASS #141 manual offline tile retry preserves cache URLs");
     }
     const closed = editor.waitForEvent("close", { timeout: 10000 });
-    await editor.getByRole("button", { name: "Cancel" }).click();
+    const cancel = editor.getByRole("button", { name: "Cancel" });
+    if (attempt === 0) {
+      await cancel.click();
+    } else {
+      // Playwright may wait for a rejected navigation on subsequent locator actions.
+      const button = await cancel.elementHandle();
+      await checkNavigation(editor);
+      await button.evaluate(node => node.click());
+    }
     await closed;
   }
   console.log("PASS #140 restricted windows and #143 repeated position editor open and close");
@@ -513,6 +549,8 @@ try {
     assert.equal(await address.inputValue(), "smb://nas/photos/slow");
   }
   console.log("PASS #121 delayed success and failure preserve newer Path edits and caret");
+  await checkNavigation(page);
+  console.log("PASS #140 CSP and document navigation restrictions in viewer and editor");
 } catch (error) {
   if (page && !page.isClosed()) {
     console.error("Window and Path dimensions", await page.evaluate(() => {

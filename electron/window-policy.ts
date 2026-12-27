@@ -44,3 +44,20 @@ export function externalMapLink(raw: string): boolean {
     return false;
   }
 }
+
+// A window can be destroyed before its close handler runs. A late event must
+// never unregister a replacement created during activation.
+export class LiveWindow<T extends { isDestroyed(): boolean; once(event: "closed", listener: () => void): unknown }> {
+  private window: T | null = null;
+
+  register(window: T) {
+    this.window = window;
+    window.once("closed", () => {
+      if (this.window === window) this.window = null;
+    });
+  }
+
+  get current() {
+    return this.window?.isDestroyed() ? null : this.window;
+  }
+}

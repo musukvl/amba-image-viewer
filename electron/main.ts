@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu, ipcMain, nativeImage, shell } from "electron";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { acceptsCommand, commands, externalMapLink, viewerEntry, type Role } from "./window-policy.js";
+import { acceptsCommand, commands, externalMapLink, LiveWindow, viewerEntry, type Role } from "./window-policy.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { shellSettings } from "./settings.js";
 import { BackendProcess } from "./backend-process.js";
@@ -61,8 +61,8 @@ function appIcon(): Electron.NativeImage | undefined {
   return icon.isEmpty() ? undefined : icon;
 }
 
-let mainWindow: BrowserWindow | null = null;
-let positionWindow: BrowserWindow | null = null;
+const viewer = new LiveWindow<BrowserWindow>();
+const positionEditor = new LiveWindow<BrowserWindow>();
 
 const entry = viewerEntry(
   app.isPackaged,
@@ -110,10 +110,7 @@ function createWindow(): BrowserWindow {
     webPreferences: preferences("viewer"),
   });
 
-  mainWindow = window;
-  window.once("closed", () => {
-    if (mainWindow === window) mainWindow = null;
-  });
+  viewer.register(window);
   restrictWindow(window);
   void window.loadURL(entry);
   return window;
@@ -136,7 +133,7 @@ app.whenReady().then(() => {
 
   ipcMain.handle("amba:invoke", async (_event, cmd: string, args: Record<string, unknown>) => {
     const sender = BrowserWindow.fromWebContents(_event.sender);
-    const role = sender && (sender === mainWindow ? "viewer" : sender === positionWindow ? "editor" : null);
+    const role = sender && (sender === viewer.current ? "viewer" : sender === positionEditor.current ? "editor" : null);
     const frame = _event.senderFrame;
     if (!role || !frame || frame !== _event.sender.mainFrame ||
         !acceptsCommand(role, frame.url, entry, cmd) ||
@@ -200,7 +197,7 @@ app.whenReady().then(() => {
       const points = listing ? listing.geo?.points : result;
       const update = canonical === folder ? accept : positions.startScan(canonical, showHidden);
       if (Array.isArray(points) && update(points, listing?.geo?.needsScan)) {
-        positionWindow?.webContents.send("amba:nearby-positions", { folder: canonical, showHidden, points });
+        positionEditor.current?.webContents.send("amba:nearby-positions", { folder: canonical, showHidden, points });
       }
       return result;
     }
@@ -221,11 +218,13 @@ app.whenReady().then(() => {
       const showHidden = String(args.showHidden === true);
       const photo = args.photo as { path: string; name: string; latitude: number; longitude: number } | undefined;
       const { center, selected, picked, needsScan } = positions.view(folder, args.showHidden === true, paths, photo);
-      if (positionWindow && !positionWindow.isDestroyed()) {
+      const positionWindow = positionEditor.current;
+      if (positionWindow) {
         positionWindow.focus();
         return null;
       }
-      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents !== _event.sender) {
+      const mainWindow = viewer.current;
+      if (!mainWindow || mainWindow.webContents !== _event.sender) {
         throw new Error("The viewer window has closed");
       }
       const editor = new BrowserWindow({
@@ -240,7 +239,7 @@ app.whenReady().then(() => {
         icon: appIcon(),
         webPreferences: preferences("editor"),
       });
-      positionWindow = editor;
+      positionEditor.register(editor);
       restrictWindow(editor);
       const params = {
         editor: "position",
@@ -254,9 +253,6 @@ app.whenReady().then(() => {
         folderPick: JSON.stringify(picked ?? null),
       };
       void editor.loadURL(entry + "?" + new URLSearchParams(params));
-      editor.once("closed", () => {
-        if (positionWindow === editor) positionWindow = null;
-      });
       return null;
     }
     if (cmd === "position_editor_done" || cmd === "position_editor_progress") {
@@ -271,8 +267,8 @@ app.whenReady().then(() => {
           longitude: typeof args.longitude === "number" ? args.longitude : null,
         });
       }
-      if (cmd === "position_editor_done" && positionWindow && !positionWindow.isDestroyed()) {
-        positionWindow.close();
+      if (cmd === "position_editor_done" && sender === positionEditor.current) {
+        positionEditor.current?.close();
       }
       return null;
     }
