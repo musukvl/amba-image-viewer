@@ -124,14 +124,13 @@ pub fn decode_ui_path(raw: &str) -> PathBuf {
 }
 
 pub fn expand_user_path(raw: &str, home: &Path) -> PathBuf {
-    let trimmed = raw.trim();
-    if trimmed == "~" {
+    if raw == "~" {
         return home.to_path_buf();
     }
-    if let Some(rest) = trimmed.strip_prefix("~/") {
+    if let Some(rest) = raw.strip_prefix("~/") {
         return home.join(rest);
     }
-    PathBuf::from(trimmed)
+    PathBuf::from(raw)
 }
 
 pub fn is_jpeg_name(name: &str) -> bool {
@@ -417,6 +416,14 @@ mod tests {
             metadata_sidecars: Vec::new(),
             native: Default::default(),
         }
+    }
+
+    #[test]
+    fn home_expansion_preserves_significant_whitespace() {
+        let home = Path::new("home");
+        assert_eq!(expand_user_path("~", home), home);
+        assert_eq!(expand_user_path("~/Summer ", home), home.join("Summer "));
+        assert_eq!(expand_user_path(" Summer ", home), Path::new(" Summer "));
     }
 
     #[test]

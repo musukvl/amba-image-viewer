@@ -26,7 +26,7 @@ export function AddressBar({
           if (event.key === "Enter") {
             event.preventDefault();
             const input = event.currentTarget;
-            if (await onSubmit(value.trim())) input.blur();
+            if (await onSubmit(value)) input.blur();
           }
           if (event.key === "Escape") {
             onReset();

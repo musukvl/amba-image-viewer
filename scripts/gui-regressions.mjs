@@ -135,6 +135,27 @@ try {
   assert.equal(await address.inputValue(), active);
   console.log("PASS #119 leaving Path restores the actual paste destination");
 
+  if (process.platform === "linux") {
+    const plain = path.join(root, "Лето");
+    const spaced = plain + " ";
+    fs.mkdirSync(plain);
+    fs.mkdirSync(spaced);
+    fs.copyFileSync(new URL("./fixtures/alpha.jpg", import.meta.url), path.join(spaced, "space.jpg"));
+    await navigate(plain);
+    await navigate(spaced, false);
+    await page.waitForFunction(() => document.querySelector(".thumb-name")?.textContent === "space.jpg");
+    await address.click();
+    await key("Enter");
+    await page.waitForFunction(() => !document.querySelector(".address-input:focus"));
+    assert.equal(await address.inputValue(), spaced);
+    await navigate(plain);
+    await address.fill("~/Лето ");
+    await address.press("Enter");
+    await page.waitForFunction(dir => document.querySelector(".address-input").value === dir, spaced);
+    assert.equal(await cards.count(), 1);
+    console.log("PASS #120 local and home-relative paths retain a trailing space");
+  }
+
   const click = name => page.getByRole("button", { name, exact: true }).click();
   const filtered = folder("a.jpg", "a.xmp", "b.jpg");
   await navigate(filtered);
