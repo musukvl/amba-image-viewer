@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu, ipcMain, nativeImage, shell } from "electron";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { acceptsCommand, commands, externalMapLink, type Role } from "./window-policy.js";
+import { acceptsCommand, commands, externalMapLink, viewerEntry, type Role } from "./window-policy.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { shellSettings } from "./settings.js";
 import { BackendProcess } from "./backend-process.js";
@@ -64,10 +64,11 @@ function appIcon(): Electron.NativeImage | undefined {
 let mainWindow: BrowserWindow | null = null;
 let positionWindow: BrowserWindow | null = null;
 
-const devServer = !app.isPackaged && process.env.VITE_DEV_SERVER_URL;
-const entry = devServer
-  ? new URL(devServer).href
-  : pathToFileURL(path.join(here, "../dist/index.html")).href;
+const entry = viewerEntry(
+  app.isPackaged,
+  pathToFileURL(path.join(here, "../dist/index.html")).href,
+  process.env.VITE_DEV_SERVER_URL,
+);
 
 function preferences(role: Role): Electron.WebPreferences {
   const home = app.getPath("home");

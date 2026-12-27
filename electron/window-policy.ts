@@ -16,6 +16,16 @@ export type DesktopCommand = typeof viewer[number] | typeof editor[number];
 export type Role = "viewer" | "editor";
 export const commands: Record<Role, readonly DesktopCommand[]> = { viewer, editor };
 
+export function viewerEntry(packaged: boolean, localFile: string, developmentUrl?: string) {
+  if (packaged || !developmentUrl) return localFile;
+  const url = new URL(developmentUrl);
+  if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
+      url.username || url.password || url.search || url.hash) {
+    throw new Error("The development server must use a local HTTP address");
+  }
+  return url.href;
+}
+
 export function acceptsCommand(role: Role, url: string, entry: string, command: string) {
   return url.split(/[?#]/, 1)[0] === entry && commands[role].some(name => name === command);
 }

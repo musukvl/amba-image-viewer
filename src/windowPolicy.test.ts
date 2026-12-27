@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { acceptsCommand, externalMapLink } from "../electron/window-policy";
+import { acceptsCommand, externalMapLink, viewerEntry } from "../electron/window-policy";
+
+it("always uses the bundled page in production and only local HTTP in development", () => {
+  const local = "file:///app/index.html";
+  expect(viewerEntry(true, local, "https://example.invalid/")).toBe(local);
+  expect(viewerEntry(false, local, "http://127.0.0.1:1420")).toBe("http://127.0.0.1:1420/");
+  expect(() => viewerEntry(false, local, "https://example.invalid/")).toThrow();
+});
 
 it("keeps viewer and editor commands bound to the application document", () => {
   const entry = "file:///app/index.html";

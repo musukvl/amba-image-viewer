@@ -25,6 +25,7 @@ const flags = process.platform === "linux" ? ["--ozone-platform=x11"] : [];
 if (!packaged || process.env.AMBA_TEST_NO_SANDBOX === "1") flags.push("--no-sandbox");
 const app = await _electron.launch({
   executablePath: packaged || electron,
+  chromiumSandbox: Boolean(packaged) && process.env.AMBA_TEST_NO_SANDBOX !== "1",
   args: [...flags, "--user-data-dir=" + path.join(root, "profile"), ...(packaged ? [] : ["."])], env,
 });
 let page;
@@ -34,6 +35,22 @@ try {
     ? route.abort("internetdisconnected")
     : route.fulfill({ path: fileURLToPath(new URL("./fixtures/alpha.jpg", import.meta.url)), contentType: "image/jpeg" }));
   page = await app.firstWindow();
+  // Model Dock reactivation on a Linux test display. Let the real window
+  // shutdown handler stop the backend, but keep this test process alive.
+  if (process.platform === "linux") {
+    await page.waitForFunction(() => document.querySelector(".address-input")?.value);
+    const reopened = app.waitForEvent("window", { timeout: 10000 });
+    await app.evaluate(({ app, BrowserWindow }) => {
+      app.once("before-quit", event => {
+        event.preventDefault();
+        setImmediate(() => app.emit("activate"));
+      });
+      BrowserWindow.getAllWindows()[0].close();
+    });
+    page = await reopened;
+    await page.waitForFunction(() => document.querySelector(".address-input")?.value);
+    console.log("PASS #138 #143 viewer reactivation after the last window closes (simulated on Linux)");
+  }
   page.setDefaultTimeout(10000);
   const address = page.locator(".address-input");
   const cards = page.locator(".thumb-card");
@@ -330,6 +347,13 @@ try {
 
   // Exercise the real sandboxed preload and window ownership before IPC stubbing.
   const viewerUrl = page.url();
+  await app.evaluate(({ shell }) => {
+    globalThis.mapLinks = [];
+    shell.openExternal = async url => { globalThis.mapLinks.push(url); };
+  });
+  const links = ["https://www.openstreetmap.org/copyright", "https://www.google.com/maps/search/?api=1&query=55%2C39"];
+  for (const link of links) await page.evaluate(url => { window.open(url); }, link);
+  assert.deepEqual(await app.evaluate(() => globalThis.mapLinks), links);
   assert.equal(await page.evaluate(() => window.open("https://example.invalid/") === null), true);
   assert.equal(page.url(), viewerUrl);
   assert.equal(app.windows().length, 1);
