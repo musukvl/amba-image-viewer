@@ -33,16 +33,19 @@ export async function transfer({ sources, destDir, mode }: TransferRequest, io: 
     }
     if (io.isCurrent && !io.isCurrent()) return { outcomes: [], cancelled: true };
     const result = await io.execute(mode, sources, destDir, plan, choices);
-    if (!("reviewChanged" in result)) return { outcomes: result.outcomes, cancelled: false };
+    if (!("reviewChanged" in result)) {
+      return { outcomes: result.outcomes, cancelled: false, plan };
+    }
     // Only an explicit preflight rejection is safe to repeat. A transport
     // error could mean the backend has already applied some changes.
     if (!io.reviewAgain?.()) return { outcomes: [], cancelled: true };
   }
 }
 
-// A subsequent Paste starts a fresh review. Never replay a completed move,
-// a cleanup error, or disposal of an obsolete destination companion.
-export function remainingCutPaths(outcomes: FileOutcome[]) {
-  return outcomes.filter(o => o.status === "failed" && o.destination != null &&
-    o.step !== "cleanup" && !o.recoveryPaths.length).map(o => o.path);
+// Re-plan only original units. Companions may have been copy-only, including
+// after another move failed. Never promote one to an independent cut.
+export function remainingCutPaths(outcomes: FileOutcome[], plan: TransferReview[]) {
+  const failed = new Set(outcomes.filter(o => o.status === "failed" && o.destination != null &&
+    o.step !== "cleanup" && !o.recoveryPaths.length).map(o => o.path));
+  return plan.filter(unit => failed.has(unit.members[0]?.path)).map(unit => unit.source);
 }

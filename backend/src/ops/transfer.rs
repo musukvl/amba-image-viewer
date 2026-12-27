@@ -469,9 +469,9 @@ fn execute(
                 // Keep metadata at the source if another JPEG stays behind.
                 let moving = move_items
                     && !review.copy_only.contains(&(i + 1))
-                    && !other_readers.get(extra).is_some_and(|paths| paths.iter().any(|path| {
-                        !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-                    }))
+                    && !other_readers
+                        .get(extra)
+                        .is_some_and(|paths| paths.iter().any(|path| !name_available(path)))
                     && (complete
                         || !extra
                             .extension()
@@ -535,6 +535,26 @@ pub(super) fn transfer_paths(
 mod tests {
     use super::*;
     use crate::folders::ui_path;
+
+    #[cfg(unix)]
+    #[test]
+    fn keep_both_reserves_dangling_links_for_all_members() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        for name in ["b.jpg", "b.jpeg", "b.xmp"] {
+            fs::write(src.path().join(name), name).unwrap();
+        }
+        for name in ["b.xmp", "b (1).jpg"] {
+            std::os::unix::fs::symlink("missing", dst.path().join(name)).unwrap();
+        }
+        let paths = [ui_path(&src.path().join("b.jpg"))];
+        let result = transfer_paths(&paths, dst.path(), ConflictChoice::KeepBoth, true).unwrap();
+        assert!(result.partial_failure.is_none());
+        assert_eq!(fs::read(dst.path().join("b (2).jpg")).unwrap(), b"b.jpg");
+        assert_eq!(fs::read(dst.path().join("b (2).xmp")).unwrap(), b"b.xmp");
+        assert_eq!(fs::read(src.path().join("b.xmp")).unwrap(), b"b.xmp");
+        assert!(dst.path().join("b.xmp").is_symlink());
+    }
 
     #[test]
     fn replacing_a_jpeg_keeps_metadata_of_a_destination_sibling() {

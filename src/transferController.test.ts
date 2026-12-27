@@ -4,7 +4,7 @@ import type { FileOutcome } from "./types";
 
 const request = { sources: ["a","b","c"], destDir: "/dest", mode: "cut" as const };
 const units = request.sources.map(source => ({
-  source, conflict: source !== "b", members: [], destinations: [], obsolete: [],
+  source, conflict: source !== "b", members: [{ path: source, revision: "1" }], destinations: [], obsolete: [],
 }));
 const plan = async () => units;
 const empty = { message: "", partialFailure: null, outcomes: [] };
@@ -94,5 +94,17 @@ it("limits the next cut review to unsuccessful sources", () => {
     { ...failed, path: "a", status: "completed" }, failed,
     { ...failed, path: "old.xmp", destination: null, step: "trash" },
     { ...failed, path: "c", step: "cleanup", recoveryPaths: ["c"] },
-  ])).toEqual(["b"]);
+  ], units)).toEqual(["b"]);
+});
+
+it("never retries a companion as a cut after a partial move", () => {
+  const member = (path: string) => ({ path, revision: "1" });
+  const unit = { ...units[0], members: [member("a"), member("a.xmp")], copyOnly: [1] };
+  const failed: FileOutcome = {
+    path: "a.xmp", destination: "/dest/a.xmp", status: "failed", step: "validate",
+    code: "changed", error: "changed", recoveryPaths: [], affectedFolders: [],
+  };
+  expect(remainingCutPaths([failed], [unit])).toEqual([]);
+  expect(remainingCutPaths([failed], [{ ...unit, copyOnly: [] }])).toEqual([]);
+  expect(remainingCutPaths([failed, { ...failed, path: "a" }], [unit])).toEqual(["a"]);
 });

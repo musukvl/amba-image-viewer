@@ -144,8 +144,13 @@ fn unit_for(path: &Path) -> TransferUnit {
     }
 }
 
+fn name_available(path: &Path) -> bool {
+    // A dangling symlink still occupies a directory entry.
+    matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 pub fn keep_both_path(dest: &Path) -> PathBuf {
-    if !dest.exists() {
+    if name_available(dest) {
         return dest.to_path_buf();
     }
     let parent = dest.parent().unwrap_or_else(|| Path::new(""));
@@ -153,7 +158,7 @@ pub fn keep_both_path(dest: &Path) -> PathBuf {
     let is_dir = dest.is_dir();
     for index in 1..10_000 {
         let candidate = parent.join(numbered_name_for(original, index, is_dir));
-        if !candidate.exists() {
+        if name_available(&candidate) {
             return candidate;
         }
     }
@@ -172,8 +177,8 @@ fn keep_both_primary_name(
         let primary_dest = dest_dir.join(&candidate_name);
         let extra_busy = extra_names_for_primary(&candidate_name)
             .into_iter()
-            .any(|extra_name| reserved(&extra_name) || dest_dir.join(extra_name).exists());
-        if !primary_dest.exists() && !extra_busy {
+            .any(|extra_name| reserved(&extra_name) || !name_available(&dest_dir.join(extra_name)));
+        if name_available(&primary_dest) && !extra_busy {
             return Some(candidate_name);
         }
     }

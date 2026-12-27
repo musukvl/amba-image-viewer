@@ -43,7 +43,7 @@ export function useFileActions(
     if (!sources.length || transferRef.current) return;
     transferRef.current = true;
     try {
-      const { outcomes, cancelled } = await transfer({ sources, destDir, mode }, {
+      const { outcomes, cancelled, plan } = await transfer({ sources, destDir, mode }, {
         isCurrent,
         plan: planTransfer,
         execute: executeTransfer,
@@ -64,11 +64,12 @@ export function useFileActions(
       const copied = mode === "cut" ? outcomes.filter(o => o.status === "completed" && o.step === "copy").length : 0;
       const summary = transferSummary(mode, done - copied, skipped) +
         (copied ? " · " + transferSummary("copy", copied, 0) : "");
-      notify([cancelled && "Transfer cancelled", summary, ...errors].filter(Boolean).join(" · "), !!errors.length);
-      if (!cancelled && mode === "cut" && clipboard.current?.paths === sources) {
-        const paths = remainingCutPaths(outcomes);
+      if (plan && mode === "cut" && clipboard.current?.paths === sources) {
+        const paths = remainingCutPaths(outcomes, plan);
         clipboard.current = paths.length ? { mode: "cut", paths } : null;
+        if (errors.length > paths.length) errors.push("Review failed files before selecting them again.");
       }
+      notify([cancelled && "Transfer cancelled", summary, ...errors].filter(Boolean).join(" · "), !!errors.length);
     } catch (err) {
       notify(errorMessage(err),true);
     } finally {
