@@ -108,9 +108,15 @@ try {
   await page.getByRole("button", { name: "Folders", exact: true }).click();
   const row = name => page.locator(`.tree-label[title="${name}"]`);
   const ctrl = { modifiers: ["Control"] };
+  const highlightedFiles = () => page.locator(".tree-item.selected .tree-label")
+    .evaluateAll(rows => rows.map(row => row.title));
   await row("one.xmp").click();
   await row("two.xmp").click(ctrl);
+  assert.deepEqual(await highlightedFiles(), ["one.xmp", "two.xmp"]);
+  assert.equal(await page.locator(".thumb-card.selected").count(), 2);
   await row("two.xmp").click(ctrl);
+  assert.deepEqual(await highlightedFiles(), ["one.xmp"]);
+  console.log("PASS #124 Ctrl-selection keeps physical sidecars highlighted");
   await key("F2");
   const rename = page.locator("#rename-input");
   assert.equal(await rename.inputValue(), "one.xmp");

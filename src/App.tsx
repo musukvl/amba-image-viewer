@@ -378,11 +378,13 @@ function App() {
   const selectedGeoCount = selected.filter((item) =>
     geoPoints.some((point) => point.path === item.path),
   ).length;
-  const treePaths = new Set(selectedPaths);
-  if (session.focus) {
-    const card = index.cards.get(session.focus);
-    if (card && treePaths.delete(card.path)) treePaths.add(session.focus);
-  }
+  const treePaths = useMemo(() => {
+    const focus = session.focus;
+    const focusedCard = focus ? index.cards.get(focus) : null;
+    return new Set(selected.map(item =>
+      item.rowPath ?? (focus && focusedCard?.path === item.path ? focus : item.path),
+    ));
+  }, [selected, index, session.focus]);
 
   async function selectTreeRow(
     row: SelectionItem,
