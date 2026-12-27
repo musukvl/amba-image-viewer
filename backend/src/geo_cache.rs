@@ -113,9 +113,8 @@ fn recent(folder: &Path) -> Option<Arc<Files>> {
 pub fn inspect(path: &Path) -> Option<Coordinates> {
     if let Some(files) = path.parent().and_then(recent) {
         if let Some(file) = files.0.get(path) {
-            let meta = std::fs::metadata(path).ok()?;
-            let ms = crate::folders::system_time_ms;
-            if file.matches((meta.len(), ms(meta.modified()), ms(meta.created()))) {
+            let item = crate::folders::entry_from_path(path).ok()?;
+            if file.matches((item.size, item.modified_ms, item.created_ms)) {
                 return file.read(path);
             }
         }

@@ -19,6 +19,17 @@ impl Review {
 }
 
 pub fn revision(path: &Path) -> String {
+    #[cfg(target_os = "linux")]
+    if crate::storage::is_onedrive(path) {
+        return crate::onedrive::info(path)
+            .map(|item| {
+                format!(
+                    "onedrive:{}:{:?}:{}",
+                    item.is_dir, item.modified_ms, item.size
+                )
+            })
+            .unwrap_or_else(|_| "Unavailable".into());
+    }
     let m = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) => return format!("{:?}", e.kind()),
@@ -46,6 +57,13 @@ fn metadata_revision(m: &fs::Metadata) -> String {
 // replacement reviews compact and independent of the backup root's name.
 pub fn replacement_revision(path: &Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
+    if crate::storage::is_onedrive(path) {
+        let stamp = revision(path);
+        if stamp.starts_with("onedrive:false:") {
+            return Ok(stamp);
+        }
+        return Err(std::io::ErrorKind::Unsupported.into());
+    }
     let root = fs::symlink_metadata(path)?;
     if !root.is_dir() {
         return Ok(metadata_revision(&root));

@@ -17,6 +17,13 @@ jobs:
         with:
           node-version: 20
           cache: npm
+      - name: Install GIO development files
+        if: runner.os == 'Linux'
+        run: |
+          if ! pkg-config --exists gio-2.0; then
+            sudo apt-get update
+            sudo apt-get install -y pkg-config libglib2.0-dev
+          fi
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
       - run: npm run backend:test

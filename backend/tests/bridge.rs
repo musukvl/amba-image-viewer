@@ -296,3 +296,80 @@ fn viewer_releases_original_for_independent_replace() {
     drop(backend.stdin.take());
     assert!(backend.wait().unwrap().success());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn onedrive_is_copy_only_even_via_aliases() {
+    let runtime = tempfile::tempdir().unwrap();
+    let root = runtime
+        .path()
+        .join("gvfs/onedrive:host=example.com,user=user");
+    let folder = root.join("OneDrive/Я тут");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("1.jpg");
+    std::fs::write(&file, b"photo").unwrap();
+    let link = runtime.path().join("alias");
+    std::os::unix::fs::symlink(&folder, &link).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_amba-backend"))
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("GIO_USE_VFS", "local")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut request = |cmd: &str, args: Value| {
+        writeln!(
+            child.stdin.as_mut().unwrap(),
+            "{}",
+            json!({"cmd":cmd,"args":args,"id":1})
+        )
+        .unwrap();
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()
+    };
+    for path in [
+        json!(folder),
+        json!(link),
+        json!("onedrive://user@example.com/OneDrive/%D0%AF%20%D1%82%D1%83%D1%82"),
+    ] {
+        for (cmd, args) in [
+            ("create_folder", json!({"parent":path,"name":"new"})),
+            (
+                "rename_path",
+                json!({"path":path,"newName":"x","kind":"folder"}),
+            ),
+            ("delete_paths", json!({"paths":[path]})),
+            ("set_photo_positions", json!({"paths":[path]})),
+            (
+                "move_paths",
+                json!({"destDir":runtime.path(),"sources":[path]}),
+            ),
+            ("copy_paths", json!({"destDir":path,"sources":[file]})),
+        ] {
+            let response = request(cmd, args);
+            assert!(
+                response["error"].as_str().unwrap().contains("read-only"),
+                "{cmd}: {response}"
+            );
+        }
+    }
+    assert_eq!(
+        request("parent_folder", json!({"path":root}))["result"],
+        json!(root)
+    );
+    assert_eq!(
+        request("parent_folder", json!({"path":folder}))["result"],
+        json!(folder.parent())
+    );
+    assert!(
+        request("open_folder", json!({"path":folder}))["error"]
+            .as_str()
+            .unwrap()
+            .contains("Online Accounts")
+    );
+    assert_eq!(std::fs::read(file).unwrap(), b"photo");
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+}

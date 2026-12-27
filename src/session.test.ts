@@ -116,6 +116,14 @@ describe("folder session", () => {
     ]);
     expect(paths([], "smb://nas/album")).toEqual([...local, "smb://nas"]);
   });
+  it("keeps the active OneDrive account as a root while discovery is pending", () => {
+    const path = "/run/user/5/gvfs/onedrive:host=example.com,user=user";
+    const current = path + "/OneDrive/Фото";
+    const account = { path, name: "OneDrive — user@example.com" };
+    expect(fileTreeRoots(["/"], [], current, "", [])[1]).toEqual({ path, name: "OneDrive", kind: "cloud" });
+    expect(fileTreeRoots(["/"], [], current, "", [account]).slice(1)).toEqual([{ ...account, kind: "cloud" }]);
+  });
+
   it("puts Home first, then disks and attached devices, then network hosts", () => {
     const storage = [
       { name: "Pixel", path: "device://123" },

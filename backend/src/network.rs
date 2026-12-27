@@ -418,6 +418,13 @@ fn smb_mounts() -> Vec<(String, String)> {
         .into_iter()
         .map(|(server, share, _)| (server, share))
         .collect();
+    #[cfg(target_os = "linux")]
+    mounts.extend(
+        crate::gvfs::mounts()
+            .iter()
+            .filter_map(|path| parse_gvfs_smb_name(path.file_name()?.to_str()?)),
+    );
+    #[cfg(not(target_os = "linux"))]
     if let Some(reader) = gvfs_root().and_then(|root| fs::read_dir(root).ok()) {
         mounts.extend(reader.flatten().filter_map(|entry| {
             parse_gvfs_smb_name(&entry.file_name().to_string_lossy())
@@ -443,14 +450,9 @@ fn mounted_shares(host: &str) -> Vec<String> {
     shares
 }
 
-fn gvfs_root() -> Option<PathBuf> {
-    if let Ok(runtime) = env::var("XDG_RUNTIME_DIR") {
-        let path = PathBuf::from(runtime).join("gvfs");
-        if path.is_dir() {
-            return Some(path);
-        }
-    }
-    None
+pub(crate) fn gvfs_root() -> Option<PathBuf> {
+    // Path conversion must not stat the GVfs mount for every local file.
+    env::var_os("XDG_RUNTIME_DIR").map(|runtime| PathBuf::from(runtime).join("gvfs"))
 }
 
 fn parse_gvfs_smb_name(name: &str) -> Option<(String, String)> {

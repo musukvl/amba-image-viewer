@@ -26,6 +26,12 @@ The workflow does not configure Apple notarization or Windows publisher signing.
 
 Install the `.deb` from the [latest release](https://github.com/musukvl/amba-image-viewer/releases/latest) on Debian or Ubuntu. In Files, right-click a folder, JPEG or Sony ARW and choose **Open With → Amba**. The AppImage also includes a desktop entry for use with an AppImage integration tool.
 
+### OneDrive on Ubuntu
+
+In **Settings → Online Accounts**, connect **Microsoft 365** and enable Files. Open the account in **Files**, then refresh Amba’s file tree. Select **OneDrive** or paste a folder address such as `onedrive://user@example.com/OneDrive/Camera%20Roll` into Amba. The same address works on the command line. This requires GNOME’s OneDrive backend and the `gvfs-fuse` package.
+
+Amba uses the current GNOME session. OneDrive is read-only. To save photos locally, copy them in Amba, open a local folder in Amba and paste. Refresh the tree to see remote changes. Large folders can take time to open. Amba requests thumbnails for the visible area and may read original photos when previews are unavailable. **Scan GPS** in the Map header and the GPS and rating filters can read metadata across the folder.
+
 ### Open a folder or select a file
 
 On Windows, right-click a folder, drive or the background of an open folder and choose **Open with Amba**. On Windows 11, look under **Show more options**. For JPEG, ARW and XMP files, choose **Open with → Amba**.
@@ -141,7 +147,7 @@ flowchart TB
 - [Node.js](https://nodejs.org/) 20 or newer, with npm
 - [Rust](https://rustup.rs/) stable
 
-On Ubuntu, Electron needs the usual desktop libraries such as GTK and NSS. The Chromium sandbox helper may also need:
+On Ubuntu, building the backend requires `pkg-config` and `libglib2.0-dev` for GIO. Electron needs the usual desktop libraries such as GTK and NSS. The Chromium sandbox helper may also need:
 
 ```bash
 sudo chown root node_modules/electron/dist/chrome-sandbox

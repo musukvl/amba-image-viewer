@@ -1,4 +1,4 @@
-import { actionsFor } from "./storage";
+import { actionsFor, oneDriveRoot } from "./storage";
 import { useState, useRef, useEffect } from "react";
 import { type DeleteTarget, executeTransfer, createFolder, errorMessage, listDir, planTransfer,
   readClipboardFiles, renamePath, previewDelete, deletePaths, watchFolder, writeClipboardFiles } from "./backend";
@@ -37,7 +37,7 @@ export function useFileActions(
   const [applyToRest, setApplyToRest] = useState(false);
 
   async function startTransfer(sources: string[], destDir: string, mode: "copy" | "cut", isCurrent?: () => boolean) {
-    if (!actions(destDir).create || sources.some(p => !actions(p).transfer)) {
+    if (!actions(destDir).create || sources.some(p => !actions(p).transfer || (mode === "cut" && !actions(p).remove))) {
       return notify("Transfer unavailable for this location", true);
     }
     if (!sources.length || transferRef.current) return;
@@ -95,18 +95,20 @@ export function useFileActions(
   const complete = !selectionBlocked && items.length > 0 && items.length === selected.length;
   const canTransfer = complete && items.every(item => actions(item.path).transfer);
   const canDelete = complete && items.every(item => actions(item.path).remove);
+  const canCut = canTransfer && canDelete;
   const photos = selected.filter(item => item.isJpeg);
   const canSetPosition = !selectionBlocked && photos.length > 0 && photos.every(item => actions(item.path).position);
 
   function copySelection(mode: "copy" | "cut") {
-    if (!canTransfer) return;
+    if (!canTransfer || (mode === "cut" && !canCut)) return;
     const paths = items.map((item) => item.path);
     if (!paths.length) return;
     const selection = { mode, paths };
     clipboard.current = selection;
     const count = paths.length === 1 ? "1 item" : `${paths.length} items`;
     notify(`${count} ready to ${mode === "copy" ? "copy" : "move"}`);
-    if (mode === "cut") return;
+    // GNOME clipboard owners may stat every source through a busy FUSE mount.
+    if (mode === "cut" || paths.some(oneDriveRoot)) return;
 
     // Serialize writes so a quick second copy or paste cannot race the first one.
     clipboardWrite.current = clipboardWrite.current.then(async () => {
@@ -240,6 +242,6 @@ export function useFileActions(
   }
 
 
-  return { canSetPosition, canDelete, canTransfer, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
+  return { canSetPosition, canDelete, canTransfer, canCut, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
     renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete };
 }

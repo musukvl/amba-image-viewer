@@ -90,7 +90,7 @@ export async function loadThumbnail(
   backend: BackendProcess,
   filePath: string,
 ): Promise<ThumbnailResult> {
-  if (!electronThumbnailsAvailable() || /^(device:\/\/|amba-bytes:)|\.arw$/i.test(filePath)) {
+  if (!electronThumbnailsAvailable() || /\/gvfs\/onedrive:/.test(filePath) || /^(onedrive:\/\/|device:\/\/|amba-bytes:)|\.arw$/i.test(filePath)) {
     return toRendererThumbnail(
       (await backend.invoke("load_thumbnail", { path: filePath })) as BackendThumbnail,
     );

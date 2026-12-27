@@ -71,3 +71,12 @@ describe("parentPath", () => {
     expect(parentPath("smb://musukbox.local")).toBe("smb://musukbox.local");
   });
 });
+
+it("preserves OneDrive accounts and decodes each folder component only once", () => {
+  const root = "onedrive://user+photos@example.com";
+  const uri = root + "/OneDrive/%D0%AF%20%D1%82%D1%83%D1%82/%2520";
+  expect(formatAddress(uri)).toBe(root + "/OneDrive/Я тут/%2520");
+  expect(formatPath(uri)).toBe(root + "/OneDrive/Я тут/%20");
+  expect(parentPath(root + "/OneDrive")).toBe(root);
+  expect(parentPath(root)).toBe(root);
+});

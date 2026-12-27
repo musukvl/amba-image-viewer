@@ -31,7 +31,7 @@ pub(super) fn source_units(sources: &[String]) -> Result<Sources, String> {
     let mut parents = HashMap::new();
     let mut units = Vec::new();
     for raw in sources {
-        let path = crate::folders::decode_ui_path(raw);
+        let path = crate::storage::Address::parse(raw).native()?;
         let parent = path.parent().ok_or("Cannot transfer a root")?;
         if !parents.contains_key(parent) {
             parents.insert(
@@ -99,9 +99,11 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
         .into_iter()
         .map(|(source, unit)| {
             let path = &unit.primary;
-            fs::symlink_metadata(path).map_err(|e| io_error_message(e, path))?;
-            if folder_into_itself(path, dest) {
-                return Err("Cannot move or copy a folder into itself".into());
+            if !crate::storage::is_onedrive(path) {
+                fs::symlink_metadata(path).map_err(|e| io_error_message(e, path))?;
+                if folder_into_itself(path, dest) {
+                    return Err("Cannot move or copy a folder into itself".into());
+                }
             }
             let name = unit.primary.file_name().ok_or("Path not found")?;
             let primary_dest = dest.join(name);
@@ -112,6 +114,9 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
                 let target = dest.join(member.file_name().ok_or("Missing source name")?);
                 let mut observed = Review::new(&target);
                 let mut incoming = Review::new(member);
+                if incoming.revision == "Unavailable" {
+                    return Err("OneDrive file unavailable. Refresh and retry.".into());
+                }
                 if observed.revision != "NotFound" && !same_path(member, &target) {
                     conflict = true;
                     // Incomplete snapshots can still be skipped. They must

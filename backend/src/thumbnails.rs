@@ -28,6 +28,9 @@ fn thumbnail_dir() -> PathBuf {
 }
 
 fn absolute_path(path: &Path) -> PathBuf {
+    if crate::storage::is_onedrive(path) {
+        return path.to_owned();
+    }
     crate::folders::simplify_path(
         fs::canonicalize(path)
             .or_else(|_| std::path::absolute(path))
@@ -305,6 +308,10 @@ fn percent_encode_file_path(path: &str) -> String {
 }
 
 fn linux_file_uri(path: &Path) -> String {
+    #[cfg(target_os = "linux")]
+    if let Some(uri) = crate::onedrive::uri(path) {
+        return uri;
+    }
     let absolute = absolute_path(path);
     format!("file://{}", percent_encode_file_path(&absolute.to_string_lossy()))
 }
@@ -330,6 +337,13 @@ fn linux_thumbnail_root() -> Option<PathBuf> {
 }
 
 fn file_mtime_secs(path: &Path) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    if crate::storage::is_onedrive(path) {
+        return crate::onedrive::info(path)
+            .ok()?
+            .modified_ms
+            .map(|ms| ms as u64 / 1000);
+    }
     fs::metadata(path)
         .ok()?
         .modified()
@@ -433,8 +447,15 @@ fn os_thumbnail_is_fresh(path: &Path, candidate: &Path, uri: &str) -> bool {
     if file_mtime_secs(path) != Some(mtime) {
         return false;
     }
-    if let Some(size) = texts.get("Thumb::Size").and_then(|value| value.parse::<u64>().ok()) {
-        if fs::metadata(path).map(|metadata| metadata.len()).ok() != Some(size) {
+    if let Some(size) = texts
+        .get("Thumb::Size")
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        if crate::folders::entry_from_path(path)
+            .map(|item| item.size)
+            .ok()
+            != Some(size)
+        {
             return false;
         }
     }
@@ -488,7 +509,7 @@ fn store_linux_os_thumbnail(path: &Path, bytes: &[u8]) -> Option<PathBuf> {
             .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
             .ok()?;
         let mtime = file_mtime_secs(path)?.to_string();
-        let size = fs::metadata(path).ok()?.len().to_string();
+        let size = crate::folders::entry_from_path(path).ok()?.size.to_string();
         let png = insert_png_text(
             &png,
             &[
@@ -676,7 +697,69 @@ fn generated_thumbnail(
     }
 }
 
+#[cfg(target_os = "linux")]
+fn cloud_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
+    let source = crate::photoshot::display_image_path(path);
+    let item = crate::onedrive::info(&source)?;
+    let cache = cache_path_for(&source, item.modified_ms.unwrap_or_default(), item.size);
+    if cache.is_file() {
+        return Ok(thumbnail_file_result(
+            path,
+            &cache,
+            "image/jpeg",
+            "generated",
+        ));
+    }
+    if let Some(file) = os_thumbnail(&source) {
+        return Ok(thumbnail_file_result(path, &file, "image/png", "os"));
+    }
+    if let Some(bytes) = crate::onedrive::preview(&source, THUMB_SIZE as i32) {
+        let thumb = generated_thumbnail(path, &bytes, &cache)?;
+        if thumb.file_path.is_some() {
+            return Ok(thumb);
+        }
+    }
+    crate::workers::checkpoint()?;
+    if item.is_jpeg {
+        // Keep the stream open so a JPEG without EXIF does not need a second download.
+        let stream = crate::onedrive::reader(&source).map_err(|e| e.to_string())?;
+        let mut reader = std::io::BufReader::with_capacity(128 * 1024, stream);
+        let mut original = Vec::new();
+        reader
+            .by_ref()
+            .take(128 * 1024)
+            .read_to_end(&mut original)
+            .map_err(|e| e.to_string())?;
+        if let Some(bytes) = embedded_jpeg_thumbnail(&original) {
+            fs::create_dir_all(thumbnail_dir()).map_err(|e| e.to_string())?;
+            crate::photo_io::publish(&cache, &bytes).map_err(|e| e.to_string())?;
+            return Ok(thumbnail_file_result(
+                path,
+                &cache,
+                "image/jpeg",
+                "embedded",
+            ));
+        }
+        crate::workers::checkpoint()?;
+        reader
+            .read_to_end(&mut original)
+            .map_err(|e| e.to_string())?;
+        if original.len() as u64 != item.size {
+            return Err("Incomplete OneDrive download. Refresh and retry.".into());
+        }
+        return generated_thumbnail(path, &original, &cache);
+    }
+    crate::workers::checkpoint()?;
+    let viewable = crate::photoshot::resolve_viewable_path(&source)?;
+    let bytes = crate::photo_io::bytes(&viewable).map_err(|e| e.to_string())?;
+    generated_thumbnail(path, &bytes, &cache)
+}
+
 pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
+    #[cfg(target_os = "linux")]
+    if crate::storage::is_onedrive(path) {
+        return cloud_thumbnail(path);
+    }
     let viewable = match crate::photoshot::resolve_viewable_path(path) {
         Ok(viewable) => viewable,
         Err(err) => return Ok(missing_thumbnail(path, err)),
@@ -725,6 +808,10 @@ fn load_jpeg_thumbnail(request_path: &Path, path: &Path) -> Result<ThumbnailResu
 }
 
 pub fn try_embedded_thumbnail(path: &Path) -> Result<Option<ThumbnailResult>, String> {
+    if crate::storage::is_onedrive(path) {
+        // load_thumbnail checks remote previews before opening the original.
+        return Ok(None);
+    }
     let display = crate::photoshot::display_image_path(path);
     if crate::photoshot::is_arw_path(&display) {
         return Ok(None);
@@ -746,7 +833,7 @@ pub fn try_embedded_thumbnail(path: &Path) -> Result<Option<ThumbnailResult>, St
 }
 
 pub fn read_image_path(path: &Path) -> Result<String, String> {
-    if !path.is_file() {
+    if !crate::storage::is_onedrive(path) && !path.is_file() {
         return Err("File disappeared during open".into());
     }
     let viewable = crate::photoshot::resolve_viewable_path(path)?;

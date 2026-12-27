@@ -94,3 +94,15 @@ describe("Gallery filters", () => {
     expect(filterSummaries(shots, new Set(), filter, summaries).entries).toEqual([pair, plain]);
   });
 });
+
+it("does not start a folder-wide OneDrive scan on navigation", () => {
+  const capabilities = actionsFor("onedrive://user@example.com/OneDrive");
+  const folder = {
+    path: "/run/user/5/gvfs/onedrive:host=example.com,user=user/OneDrive",
+    entries: [], shots: [], itemCount: 0, shotCount: 0, jpegCount: 0,
+    location: { provider: "onedrive" as const, displayPath: "", identity: "", parent: "",
+      revision: "a", capabilities, children: capabilities },
+  };
+  expect(initialGpsScan({ ...folder, geo: { points: [], needsScan: true } })).toBe("unavailable");
+  expect(initialGpsScan({ ...folder, geo: { points: [], needsScan: false } })).toBe("complete");
+});

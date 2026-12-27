@@ -12,6 +12,14 @@ pub fn locations() -> Result<Vec<Location>, String> {
 }
 
 #[cfg(not(windows))]
+fn storage_name(name: &str) -> String {
+    name.strip_prefix("mtp:host=").map_or_else(
+        || name.to_owned(),
+        |host| host.replace("%20", " ").replace('_', " "),
+    )
+}
+
+#[cfg(not(windows))]
 pub fn locations() -> Result<Vec<Location>, String> {
     use std::{env, fs, path::PathBuf};
     let mut locations = Vec::new();
@@ -24,8 +32,18 @@ pub fn locations() -> Result<Vec<Location>, String> {
             volumes.push(PathBuf::from("/media").join(&user));
             volumes.push(PathBuf::from("/run/media").join(user));
         }
-        if let Some(runtime) = env::var_os("XDG_RUNTIME_DIR") {
-            volumes.push(PathBuf::from(runtime).join("gvfs"));
+        for path in crate::gvfs::mounts() {
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if name.starts_with("smb-share:") {
+                continue;
+            }
+            let name = crate::onedrive::label(&path).unwrap_or_else(|| storage_name(name));
+            locations.push(Location {
+                name,
+                path: crate::folders::local_fs_ui_path(&path),
+            });
         }
     }
     for root in volumes {
@@ -45,10 +63,7 @@ pub fn locations() -> Result<Vec<Location>, String> {
             }
             let path = crate::folders::local_fs_ui_path(&path);
             if !locations.iter().any(|item: &Location| item.path == path) {
-                let name = name.strip_prefix("mtp:host=").map_or_else(
-                    || name.clone(),
-                    |host| host.replace("%20", " ").replace('_', " "),
-                );
+                let name = storage_name(&name);
                 locations.push(Location { name, path });
             }
         }
@@ -66,6 +81,7 @@ use std::path::{Path, PathBuf};
 enum Provider {
     Native,
     Mounted,
+    Onedrive,
     Smb,
     Portable,
 }
@@ -100,6 +116,16 @@ pub struct Address {
     provider: Provider,
     root: bool,
     server: bool,
+}
+
+pub fn is_onedrive(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::onedrive::mount_root(path).is_some();
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 fn volume_root(path: &Path) -> bool {
@@ -140,7 +166,9 @@ impl Address {
         self.server
     }
     pub fn watchable(&self) -> bool {
-        !self.server && self.provider != Provider::Portable && !self.path.is_empty()
+        !self.server
+            && !matches!(self.provider, Provider::Portable | Provider::Onedrive)
+            && !self.path.is_empty()
     }
 
     pub fn parse(raw: &str) -> Self {
@@ -157,6 +185,19 @@ impl Address {
         } else {
             PathBuf::from(raw)
         };
+        #[cfg(target_os = "linux")]
+        {
+            let mount = crate::onedrive::mount_root(&decoded);
+            if mount.is_some() || crate::onedrive::is_uri(raw) {
+                return Self {
+                    path: raw.into(),
+                    provider: Provider::Onedrive,
+                    root: mount
+                        .map_or_else(|| crate::onedrive::is_root_uri(raw), |root| root == decoded),
+                    server: false,
+                };
+            }
+        }
         let local = decoded.to_string_lossy();
         let device = raw.starts_with("device://")
             || local.contains("/gvfs/mtp:")
@@ -190,12 +231,13 @@ impl Address {
         self.capabilities(self.root, self.server)
     }
     fn capabilities(&self, root: bool, server: bool) -> Capabilities {
-        let accessible = self.provider != Provider::Portable && !server;
+        let cloud = self.provider == Provider::Onedrive;
+        let accessible = self.provider != Provider::Portable && !cloud && !server;
         let item = accessible && !root;
         Capabilities {
             rename: item,
             remove: item,
-            transfer: item,
+            transfer: item || (cloud && !root),
             create: accessible,
             position: item,
             open_with: item,
@@ -204,6 +246,10 @@ impl Address {
     pub fn native(&self) -> Result<PathBuf, String> {
         if self.shell() {
             return Err("Portable devices are read-only".into());
+        }
+        #[cfg(target_os = "linux")]
+        if crate::onedrive::is_uri(&self.path) {
+            return crate::onedrive::resolve(&self.path);
         }
         if self.provider == Provider::Smb {
             return network::resolve_local_path(&self.path);
@@ -217,6 +263,14 @@ impl Address {
         Ok(folders::decode_ui_path(&self.path))
     }
     pub fn parent(&self) -> Result<String, String> {
+        if self.provider == Provider::Onedrive {
+            let path = self.native()?;
+            return Ok(folders::local_fs_ui_path(if self.root {
+                &path
+            } else {
+                path.parent().unwrap_or(&path)
+            }));
+        }
         if self.shell() {
             return Ok(self
                 .path
@@ -241,7 +295,9 @@ impl Address {
         } else {
             self.path.clone()
         };
-        let revision = if self.provider == Provider::Portable || self.server {
+        let revision = if matches!(self.provider, Provider::Portable | Provider::Onedrive)
+            || self.server
+        {
             // Shell and MTP streams may expose neither timestamps nor stable file IDs.
             static ENUMERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
             ENUMERATION
@@ -250,10 +306,13 @@ impl Address {
         } else {
             crate::outcome::revision(&self.native()?)
         };
+        let display_path = self.path.clone();
+        #[cfg(target_os = "linux")]
+        let display_path = crate::onedrive::uri(Path::new(&self.path)).unwrap_or(display_path);
         Ok(Descriptor {
             provider: self.provider,
             identity,
-            display_path: self.path.clone(),
+            display_path,
             parent: self.parent()?,
             revision,
             capabilities: self.actions(),
@@ -343,6 +402,8 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
                     "delete_paths" | "preview_delete" => actions.remove,
                     "preview_positions" | "set_photo_positions" => actions.position,
                     "open_with" => actions.open_with,
+                    "move_paths" => actions.transfer && actions.remove,
+                    "write_clipboard_files" => actions.transfer && a.provider != Provider::Onedrive,
                     _ => actions.transfer,
                 }
             }
@@ -351,6 +412,10 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
             || format!("Action unavailable on a read-only device or protected root: {raw}");
         if !allowed(&address) {
             return Err(denied());
+        }
+        if address.provider == Provider::Onedrive {
+            // Copy-only sources have no writable aliases to authorize.
+            return Ok(());
         }
         if !allowed_native(&address.native()?, allowed) {
             return Err(denied());

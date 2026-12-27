@@ -14,7 +14,7 @@ export function parseLaunch(argv: string[], defaultApp: boolean) {
     if (!arg || (options && arg.startsWith("-"))) continue;
     const launchPath = /^file:/i.test(arg)
       ? fileURLToPath(arg)
-      : /^smb:\/\//i.test(arg) ? arg : path.resolve(arg);
+      : /^(?:smb|onedrive):\/\//i.test(arg) ? arg : path.resolve(arg);
     return { version: false, launchPath } as const;
   }
   return { version: false, launchPath: undefined } as const;
