@@ -1150,3 +1150,53 @@ input {
     display: none;
   }
 }
+
+.status-results {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  cursor: pointer;
+}
+
+.results-dialog {
+  width: min(680px, calc(100% - 48px));
+  color: #eee;
+}
+
+.results-body {
+  max-height: 65vh;
+  overflow: auto;
+  padding-right: 8px;
+}
+
+.results-body h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.results-dialog .dialog-actions {
+  margin-top: 16px;
+}
+
+.operation-results {
+  list-style: none;
+  user-select: text;
+  padding: 0;
+  margin: 8px 0 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.operation-results li {
+  padding: 8px;
+  border-top: 1px solid #494949;
+}
+
+.operation-results li[data-status="failed"] {
+  color: #ffb9ab;
+  background: #472e2c;
+}

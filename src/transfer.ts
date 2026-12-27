@@ -35,15 +35,13 @@ function transferSummary(
 
 export function transferNotice(
   mode: "copy" | "cut",
-  { outcomes, cancelled, retryPaths }: TransferResult,
-  updatedCut: boolean,
+  { outcomes, cancelled }: TransferResult,
 ) {
   let done = 0, skipped = 0, copied = 0;
-  const errors: string[] = [];
+  let failed = 0;
   for (const outcome of outcomes) {
     if (outcome.status === "failed") {
-      errors.push([formatPath(outcome.path), outcome.step, outcome.error,
-        ...outcome.recoveryPaths.map(formatPath)].join(" · "));
+      failed++;
     } else if (outcome.status === "skipped") {
       skipped++;
     } else if (mode === "cut" && outcome.step === "copy") {
@@ -52,14 +50,11 @@ export function transferNotice(
       done++;
     }
   }
-  if (updatedCut && retryPaths && errors.length > retryPaths.length) {
-    errors.push("Review failed files before selecting them again.");
-  }
   const message = [
     cancelled && "Transfer cancelled",
     transferSummary(mode, done, skipped),
     copied && transferSummary("copy", copied, 0),
-    ...errors,
+    failed && `Failed ${failed} · View results`,
   ].filter(Boolean).join(" · ");
-  return { message, error: errors.length > 0 };
+  return { message, error: failed > 0 };
 }

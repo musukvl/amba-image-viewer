@@ -1,3 +1,4 @@
+import type { OperationReport } from "./components/OperationResults";
 import { actionsFor } from "./storage";
 import { useState, useRef, useEffect } from "react";
 import { type DeleteTarget, createFolder, errorMessage, listDir, renamePath,
@@ -17,6 +18,7 @@ export function useFileActions(
   rootPaths: Set<string>, notify: (message:string,error?:boolean)=>void,
   setSelection: (selection: SelectionState)=>void,
   selectionBlocked: boolean,
+  showFailure: (report: OperationReport) => void,
 ) {
   const { session, navigateTo, refreshFolder } = folders;
   const { index, folder: { path: currentFolder } } = session;
@@ -29,7 +31,7 @@ export function useFileActions(
   } | null>(null);
 
   const actions = (path: string) => actionsFor(path, session.folder.location, index, rootPaths);
-  const { stage, pasteInto, startTransfer, conflictDialog } = useTransfers(folders, actions, notify);
+  const { stage, pasteInto, startTransfer, conflictDialog } = useTransfers(folders, actions, notify, showFailure);
   const complete = !selectionBlocked && filePaths.length > 0 && filePaths.length === selected.length;
   const canTransfer = complete && filePaths.every(path => actions(path).transfer);
   const canDelete = complete && filePaths.every(path => actions(path).remove);
@@ -68,7 +70,16 @@ export function useFileActions(
     setDeleteTargets(null);
     try {
       const result = await deletePaths(paths, confirmed);
-      notify(result.partialFailure ?? result.message, Boolean(result.partialFailure));
+      if (result.outcomes.some(row => row.status === "failed")) {
+        showFailure({
+          title: "Deletion incomplete",
+          outcomes: result.outcomes,
+          instructions: "Review the files that remain before starting another deletion.",
+        });
+        notify("Deletion incomplete · View results", true);
+      } else {
+        notify(result.message);
+      }
       await refreshFolder(currentFolder, false);
     } catch (err) {
       notify(errorMessage(err), true);

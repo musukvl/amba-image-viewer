@@ -346,6 +346,54 @@ try {
   }
   console.log("PASS #140 restricted windows and #143 repeated position editor open and close");
 
+  // Drive a partial move through the keyboard with injected physical outcomes.
+  const source = folder("partial.jpg", "partial.xmp");
+  const destination = folder();
+  await navigate(source);
+  await cards.first().click();
+  await key("Control+x");
+  await navigate(destination);
+  const reportWindow = await app.browserWindow(page);
+  await reportWindow.evaluate(win => win.setSize(860, 650));
+  await app.evaluate(({ ipcMain }, { source, destination }) => {
+    const row = (name, status, step, error = null, recoveryPaths = []) => ({
+      path: source + "/" + name, destination: destination + "/" + name, status, step,
+      error, code: error ? "busy" : null, recoveryPaths, affectedFolders: [],
+    });
+    ipcMain.removeHandler("amba:invoke");
+    ipcMain.handle("amba:invoke", (_, cmd, args) => {
+      if (cmd === "plan_transfer") return [{ source: args.sources[0], members: [{ path: args.sources[0] }], conflict: false }];
+      if (cmd === "move_paths") return { outcomes: [
+        row("partial.jpg", "completed", "move"),
+        row("shared.xmp", "completed", "copy"),
+        row("partial.xmp", "failed", "move", "File locked"),
+        row("previous.jpg", "failed", "rollback", "Restore failed", [destination + "/recovery/previous.jpg"]),
+      ] };
+      if (cmd === "open_folder") return { path: args.path, entries: [], shots: [], jpegCount: 0, shotCount: 0, itemCount: 0 };
+      if (cmd === "list_dir") return [];
+      return null;
+    });
+  }, { source, destination });
+  await key("Control+v");
+  const report = page.getByRole("dialog", { name: "File operation results" });
+  await report.waitFor();
+  assert.equal(await report.locator("li").count(), 4);
+  assert.match(await report.innerText(), /Copied .*shared\.xmp/);
+  assert.match(await report.innerText(), /Moved .*partial\.jpg/);
+  await report.getByText("Hide", { exact: true }).click();
+  await navigate(source, false);
+  await page.getByRole("button", { name: "View results (1)" }).click();
+  assert.match(await report.innerText(), /File locked/);
+  assert.match(await report.innerText(), /recovery\/previous.jpg/);
+  await report.getByText("Copy results").click();
+  await report.getByText("Copied", { exact: true }).waitFor();
+  assert.match(await app.evaluate(({ clipboard }) => clipboard.readText()), /recovery\/previous.jpg/);
+  await report.getByText("Dismiss all results").click();
+  assert.equal(await page.locator(".status-results").count(), 0);
+  await reportWindow.evaluate((win, size) => win.setSize(...size), size);
+  await reportWindow.dispose();
+  console.log("PASS #136 partial move outcomes survive navigation at minimum width");
+
   // Run last. Hold the saved remote folder and discovery replies independently
   // while exercising the production preload and renderer in this test window.
   await app.evaluate(({ ipcMain }) => {

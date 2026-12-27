@@ -137,8 +137,8 @@ it("reports copied companions separately and omits cleanup from the transfer cou
     execute: async () => ({ ...empty, outcomes }),
   });
   expect(result.retryPaths).toEqual([]);
-  expect(transferNotice("cut", result, true)).toEqual({
-    message: "Moved 1 item, skipped 1 · Copied 1 item · c · move · busy · backup · Review failed files before selecting them again.",
+  expect(transferNotice("cut", result)).toEqual({
+    message: "Moved 1 item, skipped 1 · Copied 1 item · Failed 1 · View results",
     error: true,
   });
 });

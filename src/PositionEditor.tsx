@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { OperationResults } from "./components/OperationResults";
 import { formatPath } from "./format";
 import {
   errorMessage,
@@ -152,9 +153,7 @@ export function PositionEditor() {
       </header>
       <details className="position-editor-status" open={!!results.length || targets.length <= 4}>
         <summary>{checking ? "Checking files…" : `Files affected by Save (${results.length || targets.length})`}</summary>
-        {results.length ? results.map(r => <div key={r.path}>
-          {r.status} · {formatPath(r.path)} {r.error && `(${r.step}) ${r.error}`} {r.recoveryPaths.map(formatPath).join(", ")}
-        </div>) : targets.map(({path}) => <div key={path}>{formatPath(path)}</div>)}
+        {results.length ? <OperationResults outcomes={results} /> : targets.map(({path}) => <div key={path}>{formatPath(path)}</div>)}
       </details>
       <div className="position-editor-map">
         <OsmMap

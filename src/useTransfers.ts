@@ -1,3 +1,4 @@
+import type { OperationReport } from "./components/OperationResults";
 import { useRef, useState } from "react";
 import { errorMessage, executeTransfer, planTransfer, readClipboardFiles, writeClipboardFiles } from "./backend";
 import { createFileClipboard } from "./fileClipboard";
@@ -10,6 +11,7 @@ export function useTransfers(
   { session, refreshFolder, captureDestination }: Pick<ReturnType<typeof useFolderSession>, "session" | "refreshFolder" | "captureDestination">,
   actions: (path: string) => Capabilities,
   notify: (message: string, error?: boolean) => void,
+  showFailure: (report: OperationReport) => void,
 ) {
   const { path: currentFolder, entries } = session.folder;
   const [clipboard] = useState(() => createFileClipboard({ read: readClipboardFiles, write: writeClipboardFiles }));
@@ -46,7 +48,17 @@ export function useTransfers(
       });
 
       const updatedCut = clipboard.completeCut(selection, result.retryPaths);
-      const notice = transferNotice(mode, result, updatedCut);
+      const notice = transferNotice(mode, result);
+      if (notice.error) {
+        const retry = updatedCut && result.retryPaths?.length
+          ? "Paste again to review only the failed source items. Check any remaining companions separately."
+          : "Check the source and destination before selecting failed files again.";
+        showFailure({
+          title: mode === "cut" ? "Move incomplete" : "Copy incomplete",
+          instructions: retry + " If a recovery path is listed, preserve that file until you verify the result.",
+          outcomes: result.outcomes,
+        });
+      }
       notify(notice.message, notice.error);
     } catch (err) {
       notify(errorMessage(err), true);

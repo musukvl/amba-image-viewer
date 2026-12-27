@@ -28,6 +28,7 @@ import { MapPanel } from "./components/MapPanel";
 import { MetadataPanel } from "./components/MetadataPanel";
 import { RenameDialog } from "./components/RenameDialog";
 import { StatusBar } from "./components/StatusBar";
+import { ResultsDialog, type OperationReport } from "./components/OperationResults";
 import { DeleteDialog } from "./components/DeleteDialog";
 import { AMBA_DRAG_TYPE, formatPath, parentPath } from "./format";
 import { fileShortcut } from "./shortcuts";
@@ -265,9 +266,16 @@ function App() {
     );
   }
 
+  const [reports, setReports] = useState<OperationReport[]>([]);
+  const [resultsOpen, setResultsOpen] = useState(false);
+  function showFailure(report: OperationReport) {
+    setReports(current => [report, ...current]);
+    setResultsOpen(true);
+  }
+
   const { canSetPosition, canTransfer, canCut, canDelete, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
     renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete } = useFileActions(
-    { session, navigateTo, refreshFolder, captureDestination }, targets, rootPaths, notify, setSelection, selectionBlocked,
+    { session, navigateTo, refreshFolder, captureDestination }, targets, rootPaths, notify, setSelection, selectionBlocked, showFailure,
   );
   const menuRename = menu ? menu.rename ?? defaultRename() : null;
   const menuFile = selectionBlocked ? null : menu && openWithTarget(primary, menu.rename?.kind === "file" ? menu.rename.path : undefined, index);
@@ -292,7 +300,7 @@ function App() {
       ) {
         return;
       }
-      const dialogOpen = renameTarget != null || conflictDialog != null || deleteTargets != null;
+      const dialogOpen = resultsOpen || renameTarget != null || conflictDialog != null || deleteTargets != null;
       if (event.key === "Escape") {
         setMenu(null);
         deleteRequest.current++;
@@ -595,7 +603,11 @@ function App() {
         </aside>
       </div>
 
+      {resultsOpen && <ResultsDialog reports={reports} onHide={() => setResultsOpen(false)}
+        onDismiss={() => { setReports([]); setResultsOpen(false); }} />}
       <StatusBar
+        reportCount={reports.length}
+        onResults={() => setResultsOpen(true)}
         status={
           statusKind === "error"
             ? status
