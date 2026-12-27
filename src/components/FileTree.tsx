@@ -2,7 +2,7 @@ import { MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { oneDriveRoot } from "../storage";
 import type { OpenFolderResult } from "../backend";
 import { AMBA_DRAG_TYPE, formatPath, parentPath, locationKey, pathsEqual, isFolderAncestor as isUnderOrEqual, rebasePath } from "../format";
-import { groupTreeEntries, visibleTreeRows, type TreeEntry } from "../session";
+import { groupTreeEntries, toSelection, visibleTreeRows, type TreeEntry } from "../session";
 import type { FolderEntry, RenameTarget, SelectionItem, TreeLocation } from "../types";
 import { FileName } from "./FileName";
 import { FileTreeOptions } from "./FileTreeOptions";
@@ -23,8 +23,7 @@ type FileTreeProps = {
   onContextSelect: (item: SelectionItem, event: MouseEvent, rename: RenameTarget) => void;
   onRename: (target: RenameTarget) => void;
   folderMove: [string, string] | null;
-  onOpenFolder: (path: string) => void;
-  onOpenItem?: (item: SelectionItem) => void;
+  onOpenItem: (item: SelectionItem) => void;
   onDropOnFolder?: (sourcePath: string, destFolder: string, copy: boolean) => void;
   onLoadError: (message: string) => void;
   refreshKey?: number;
@@ -148,7 +147,6 @@ export function FileTree({
   onContextSelect,
   onRename,
   folderMove,
-  onOpenFolder,
   onOpenItem,
   onDropOnFolder,
   onLoadError,
@@ -420,6 +418,7 @@ export function FileTree({
         );
       }
       const node = visibleNodes[entry.path];
+      const openRow = () => onOpenItem(toSelection(entry));
       const selected = selectedPaths.has(entry.path);
       const isCurrentFolder =
         entry.isDir && folderPath !== "" && pathsEqual(entry.path, folderPath);
@@ -450,16 +449,7 @@ export function FileTree({
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
-              onContextSelect(
-                {
-                  path: entry.path,
-                  name: entry.name,
-                  isDir: entry.isDir,
-                  isJpeg: entry.isJpeg,
-                },
-                event,
-                rename,
-              );
+              onContextSelect(toSelection(entry), event, rename);
             }}
           >
             {entry.isDir ? (
@@ -478,37 +468,19 @@ export function FileTree({
               type="button"
               className="tree-label"
               ref={(selectedPaths.size ? entry.path === focusPath : isCurrentFolder) ? focusRow : undefined}
-              onKeyDown={renameKey}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return renameKey(event);
+                event.preventDefault();
+                if (!event.repeat) openRow();
+              }}
               title={"kind" in entry ? formatPath(entry.path) : entry.name}
               draggable
               onDragStart={(event) => {
                 event.dataTransfer.setData(AMBA_DRAG_TYPE, entry.path);
                 event.dataTransfer.effectAllowed = "copyMove";
               }}
-              onClick={(event) =>
-                onSelect(
-                  {
-                    path: entry.path,
-                    name: entry.name,
-                    isDir: entry.isDir,
-                    isJpeg: entry.isJpeg,
-                  },
-                  event,
-                  visibleRows,
-                )
-              }
-              onDoubleClick={() => {
-                if (entry.isDir) {
-                  onOpenFolder(entry.path);
-                  return;
-                }
-                onOpenItem?.({
-                  path: entry.path,
-                  name: entry.name,
-                  isDir: entry.isDir,
-                  isJpeg: entry.isJpeg,
-                });
-              }}
+              onClick={(event) => onSelect(toSelection(entry), event, visibleRows)}
+              onDoubleClick={openRow}
             >
               {"kind" in entry ? <LocationIcon kind={entry.kind} /> : entry.isDir && <TreeIcon kind="folders" />}
               {entry.isDir ? (

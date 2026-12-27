@@ -340,7 +340,7 @@ function App() {
         editPosition();
       } else if (event.key === "Enter" && primary) {
         if (target?.closest("a[href]")) return;
-        if (target?.closest("button") && !target.closest(".tree-label, .thumb-card")) return;
+        if (target?.closest("button") && !target.closest(".thumb-card")) return;
         event.preventDefault();
         const focused =
           session.focus && index.cards.get(session.focus)?.path === primary.path
@@ -469,7 +469,6 @@ function App() {
             onContextSelect={(item, event, target) => void selectTreeRow(item, event, [], target)}
             onRename={beginRename}
             folderMove={folderMove}
-            onOpenFolder={(path) => void navigateTo(path)}
             onOpenItem={(item) => void openItem(item)}
             onLoadError={(message) => notify(message, true)}
             onDropOnFolder={drop}

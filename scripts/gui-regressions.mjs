@@ -121,6 +121,19 @@ try {
   const rename = page.locator("#rename-input");
   assert.equal(await rename.inputValue(), "one.xmp");
   await key("Escape");
+  for (const [from, tab, target, preview] of [
+    ["one.xmp", "Tab", "two.jpg", "two.jpg"],
+    ["two.jpg", "Shift+Tab", "one.xmp", "one.jpg"],
+  ]) {
+    await row(from).click();
+    await key(tab);
+    assert.equal(await page.locator(".tree-label:focus").getAttribute("title"), target);
+    await key("Enter");
+    assert.equal(await page.locator(".viewer-filename").textContent(), preview);
+    assert.deepEqual(await highlightedFiles(), [target]);
+    await key("Escape");
+  }
+  console.log("PASS #125 Enter opens the focused file after Tab and Shift+Tab");
   await row("two.jpg").click();
   await key("Backspace");
   await page.waitForFunction(dir => document.querySelector(".address-input").value === dir, treeParent);
