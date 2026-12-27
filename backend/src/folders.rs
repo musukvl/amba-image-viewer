@@ -376,15 +376,6 @@ pub fn folder_result(local: &Path, show_hidden: bool) -> Result<OpenFolderResult
     })
 }
 
-/// Prefer `name.jpg.xmp` over `name.xmp`. Matching follows platform case rules and
-/// returns the actual on-disk path.
-#[cfg(test)]
-fn find_sidecar(jpeg_path: &Path) -> Option<PathBuf> {
-    let directory = crate::folder_cache::snapshot(jpeg_path.parent()?, true).ok()?;
-    let index = directory.names.jpeg_sidecar(jpeg_path)?;
-    Some(directory.entries[index].native.clone())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,54 +492,6 @@ mod tests {
             list_directory(&file, false).unwrap_err(),
             "Path is not a directory"
         );
-    }
-
-    #[test]
-    fn prefers_jpg_xmp_sidecar() {
-        let dir = temp_dir("sidecar");
-        let jpeg = dir.join("photo.jpg");
-        File::create(&jpeg).unwrap();
-        File::create(dir.join("photo.xmp")).unwrap();
-        File::create(dir.join("photo.jpg.xmp")).unwrap();
-        let sidecar = find_sidecar(&jpeg).unwrap();
-        assert_eq!(sidecar.file_name().unwrap(), "photo.jpg.xmp");
-    }
-
-    #[test]
-    fn falls_back_to_stem_sidecar() {
-        let dir = temp_dir("sidecar-stem");
-        let jpeg = dir.join("photo.jpg");
-        File::create(&jpeg).unwrap();
-        File::create(dir.join("photo.xmp")).unwrap();
-        let sidecar = find_sidecar(&jpeg).unwrap();
-        assert_eq!(sidecar.file_name().unwrap(), "photo.xmp");
-    }
-
-    #[test]
-    fn sidecar_matching_is_case_sensitive_on_unix() {
-        if cfg!(windows) {
-            return;
-        }
-        let dir = temp_dir("sidecar-case");
-        let jpeg = dir.join("photo.jpg");
-        File::create(&jpeg).unwrap();
-        File::create(dir.join("PHOTO.XMP")).unwrap();
-        assert!(find_sidecar(&jpeg).is_none());
-    }
-
-    #[test]
-    fn sidecar_discovery_returns_actual_on_disk_name() {
-        let dir = temp_dir("sidecar-ondisk");
-        let jpeg = dir.join("photo.jpg");
-        File::create(&jpeg).unwrap();
-        let on_disk = if cfg!(windows) {
-            dir.join("PHOTO.JPG.XMP")
-        } else {
-            dir.join("photo.jpg.xmp")
-        };
-        File::create(&on_disk).unwrap();
-        let sidecar = find_sidecar(&jpeg).unwrap();
-        assert_eq!(sidecar.file_name().unwrap(), on_disk.file_name().unwrap());
     }
 
     #[test]

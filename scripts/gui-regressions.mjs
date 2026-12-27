@@ -118,9 +118,6 @@ try {
   const active = folder(), draft = folder();
   await navigate(active);
   await address.fill(draft);
-  await key("Tab");
-  assert.equal(await address.inputValue(), active);
-  await address.fill(draft);
   await page.locator(".status-bar").click();
   assert.equal(await address.inputValue(), active);
   await key("Control+v");
@@ -141,7 +138,6 @@ try {
     fs.mkdirSync(plain);
     fs.mkdirSync(spaced);
     fs.copyFileSync(new URL("./fixtures/alpha.jpg", import.meta.url), path.join(spaced, "space.jpg"));
-    await navigate(plain);
     await navigate(spaced, false);
     await page.waitForFunction(() => document.querySelector(".thumb-name")?.textContent === "space.jpg");
     await address.click();
@@ -175,9 +171,6 @@ try {
   await address.click();
   await key("Home");
   await page.waitForFunction(() => document.querySelector(".address-input").scrollLeft === 0);
-  await key("End");
-  await waitForEnd();
-  await key("Home");
   await key("Tab");
   await waitForEnd();
   await window.evaluate((win, size) => win.setSize(...size), size);

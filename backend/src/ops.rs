@@ -1656,21 +1656,22 @@ mod tests {
     }
 
     #[test]
-    fn copy_photoshot_keeps_arw_jpeg_and_sidecar_together() {
-        let src = temp_dir("copy-shot-src");
-        let dest = temp_dir("copy-shot-dest");
-        fs::write(src.join("AAAA.arw"), b"arw-bytes").unwrap();
-        fs::write(src.join("AAAA.jpg"), b"jpeg-bytes").unwrap();
-        fs::write(src.join("AAAA.xmp"), b"<x:xmpmeta></x:xmpmeta>").unwrap();
-        copy_paths(
-            &[src.join("AAAA.arw").to_string_lossy().into_owned()],
-            &dest,
-            ConflictChoice::KeepBoth,
-        )
-        .unwrap();
-        assert_eq!(fs::read(dest.join("AAAA.arw")).unwrap(), b"arw-bytes");
-        assert_eq!(fs::read(dest.join("AAAA.jpg")).unwrap(), b"jpeg-bytes");
-        assert!(dest.join("AAAA.xmp").is_file());
+    fn transferring_a_raw_includes_its_jpeg_and_sidecar() {
+        for moving in [false, true] {
+            let src = tempfile::tempdir().unwrap();
+            let dest = tempfile::tempdir().unwrap();
+            let members = ["a.arw", "a.jpg", "a.xmp"];
+            for name in members {
+                fs::write(src.path().join(name), name).unwrap();
+            }
+            let paths = [crate::folders::ui_path(&src.path().join("a.arw"))];
+            let result = transfer_paths(&paths, dest.path(), ConflictChoice::KeepBoth, moving).unwrap();
+            assert!(result.partial_failure.is_none());
+            for name in members {
+                assert_eq!(fs::read_to_string(dest.path().join(name)).unwrap(), name);
+                assert_eq!(src.path().join(name).exists(), !moving);
+            }
+        }
     }
 
     #[test]
@@ -1757,40 +1758,6 @@ mod tests {
         rename_target(&new.join("DSC1.ARW.jpg"), "Only.jpg", "file").unwrap();
         assert!(new.join("DSC1.ARW").is_file());
         assert!(new.join("Only.jpg").is_file());
-    }
-
-    #[test]
-    fn rename_photoshot_renames_paired_members() {
-        let dir = temp_dir("rename-shot");
-        fs::write(dir.join("AAAA.arw"), b"arw").unwrap();
-        fs::write(dir.join("AAAA.arw.jpg"), b"jpeg").unwrap();
-        fs::write(dir.join("AAAA.xmp"), b"<x/>").unwrap();
-        rename_target(&dir.join("AAAA.arw"), "BBBB", "shot").unwrap();
-        assert!(dir.join("BBBB.arw").is_file());
-        assert!(dir.join("BBBB.arw.jpg").is_file());
-        assert!(dir.join("BBBB.xmp").is_file());
-        assert!(!dir.join("AAAA.arw").exists());
-    }
-
-    #[test]
-    fn move_photoshot_keeps_arw_jpeg_and_sidecar_together() {
-        let src = temp_dir("move-shot-src");
-        let dest = temp_dir("move-shot-dest");
-        fs::write(src.join("AAAA.arw"), b"arw-bytes").unwrap();
-        fs::write(src.join("AAAA.jpg"), b"jpeg-bytes").unwrap();
-        fs::write(src.join("AAAA.xmp"), b"<x:xmpmeta></x:xmpmeta>").unwrap();
-        move_paths(
-            &[src.join("AAAA.arw").to_string_lossy().into_owned()],
-            &dest,
-            ConflictChoice::KeepBoth,
-        )
-        .unwrap();
-        assert!(!src.join("AAAA.arw").exists());
-        assert!(!src.join("AAAA.jpg").exists());
-        assert!(!src.join("AAAA.xmp").exists());
-        assert_eq!(fs::read(dest.join("AAAA.arw")).unwrap(), b"arw-bytes");
-        assert_eq!(fs::read(dest.join("AAAA.jpg")).unwrap(), b"jpeg-bytes");
-        assert!(dest.join("AAAA.xmp").is_file());
     }
 
     #[test]

@@ -299,6 +299,32 @@ fn viewer_releases_original_for_independent_replace() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn smb_folder_and_entries_round_trip_through_gvfs() {
+    // Only the child sees the synthetic mount. Disable external mount commands.
+    let runtime = tempfile::tempdir().unwrap();
+    let folder = runtime.path().join("gvfs/smb-share:server=nas.invalid,share=photo/album 1");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("test.jpg"), b"fixture").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_amba-backend"))
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("PATH", runtime.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let uri = "smb://nas.invalid/photo/album%201";
+    let request = json!({"id":1, "cmd":"open_folder", "args":{"path":uri, "showHidden":false}});
+    writeln!(child.stdin.take().unwrap(), "{request}").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["result"]["path"], uri);
+    assert_eq!(reply["result"]["entries"][0]["path"], format!("{uri}/test.jpg"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn onedrive_is_copy_only_even_via_aliases() {
     let runtime = tempfile::tempdir().unwrap();
     let runtime_alias = runtime.path().join("session");

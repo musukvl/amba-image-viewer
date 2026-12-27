@@ -559,37 +559,22 @@ mod tests {
     }
 
     #[test]
-    fn arw_and_plain_jpeg_form_one_shot() {
-        let dir = temp_dir("arw-jpg");
-        touch(&dir, "AAAA.arw");
-        touch(&dir, "AAAA.jpg");
-        touch(&dir, "AAAA.xmp");
-        let entries = folders::list_directory(&dir, false).unwrap();
-        let items = folder_view_items(&dir, &entries);
-        assert_eq!(items.len(), 1);
-        assert!(items[0].is_photoshot);
-        assert_eq!(items[0].name, "AAAA");
-        assert!(
-            items[0]
-                .display_path
-                .as_deref()
-                .unwrap()
-                .ends_with("AAAA.jpg")
-        );
-        assert_eq!(shot_count(&items), 1);
-    }
-
-    #[test]
-    fn arw_and_arw_jpeg_use_processed_preview() {
-        let dir = temp_dir("arw-arwjpg");
-        touch(&dir, "AAAA.ARW");
-        touch(&dir, "AAAA.ARW.jpg");
-        touch(&dir, "AAAA.xmp");
-        let entries = folders::list_directory(&dir, false).unwrap();
-        let items = folder_view_items(&dir, &entries);
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].name, "AAAA");
-        assert!(items[0].path.ends_with("AAAA.ARW"));
+    fn raw_and_its_only_jpeg_form_one_shot_with_a_preview() {
+        for (raw, jpeg) in [("a.arw", "a.jpg"), ("a.ARW", "a.ARW.jpg")] {
+            let folder = tempfile::tempdir().unwrap();
+            let dir = folder.path();
+            for name in [raw, jpeg, "a.xmp"] {
+                touch(dir, name);
+            }
+            let entries = folders::list_directory(dir, false).unwrap();
+            let items = folder_view_items(dir, &entries);
+            assert_eq!(items.len(), 1);
+            assert_eq!(shot_count(&items), 1);
+            assert!(items[0].is_photoshot);
+            assert_eq!(items[0].name, "a");
+            assert!(items[0].path.ends_with(raw));
+            assert!(items[0].display_path.as_deref().unwrap().ends_with(jpeg));
+        }
     }
 
     #[test]
@@ -733,7 +718,7 @@ mod tests {
 
     #[test]
     fn mixed_case_xmp_extensions_preserve_native_paths_and_metadata() {
-        for name in ["a.XMP", "a.XmP", "a.JPG.XmP"] {
+        for name in ["a.xmp", "a.XMP", "a.XmP", "a.JPG.XmP"] {
             let folder = tempfile::tempdir().unwrap();
             let dir = folders::canonical_directory(folder.path()).unwrap();
             let photo = dir.join("a.JPG");
@@ -745,6 +730,31 @@ mod tests {
             let point = crate::metadata::photo_geo_point(&photo, false).unwrap().unwrap();
             assert_eq!((point.latitude, point.longitude), (30., 40.));
         }
+    }
+
+    #[test]
+    fn jpeg_sidecars_prefer_the_full_name_and_preserve_native_case() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folders::canonical_directory(folder.path()).unwrap();
+        let photo = dir.join("photo.jpg");
+        let direct = if cfg!(windows) { "PHOTO.JPG.XMP" } else { "photo.jpg.xmp" };
+        for name in ["photo.jpg", "photo.xmp", direct] {
+            touch(&dir, name);
+        }
+        let entries = folders::list_directory(&dir, true).unwrap();
+        let (_, _, names) = project(&entries);
+        assert_eq!(entries[names.jpeg_sidecar(&photo).unwrap()].name, direct);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn jpeg_sidecars_require_an_exact_stem() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
+        touch(dir, "photo.jpg");
+        touch(dir, "PHOTO.XMP");
+        let (_, _, names) = project(&folders::list_directory(dir, true).unwrap());
+        assert_eq!(names.jpeg_sidecar(&dir.join("photo.jpg")), None);
     }
 
     #[cfg(target_os = "linux")]
@@ -803,7 +813,7 @@ mod tests {
         image::RgbImage::new(16, 12)
             .write_to(&mut bytes, image::ImageFormat::Jpeg)
             .unwrap();
-        fs::write(&raw, bytes.get_ref()).unwrap();
+        fs::write(&raw, [b"II*\0".as_slice(), bytes.get_ref().as_slice()].concat()).unwrap();
         std::thread::scope(|s| {
             let thumb = s.spawn(|| crate::thumbnails::load_thumbnail(&raw).unwrap());
             let chart = s.spawn(|| crate::histogram::image_histogram(&raw).unwrap());
@@ -812,17 +822,5 @@ mod tests {
             assert!(thumb.join().unwrap().file_path.is_some());
             assert_eq!(chart.join().unwrap().red.iter().sum::<u32>(), 192);
         });
-    }
-
-    #[test]
-    fn sample_arw_renders_embedded_preview() {
-        let path = PathBuf::from("/home/musuk/Pictures/2026-12-13-lennusadam/DSC01260.ARW");
-        if !path.is_file() {
-            return;
-        }
-        let preview = render_arw_preview(&path).expect("sample ARW should render");
-        assert!(preview.is_file());
-        let (width, height) = image::image_dimensions(&preview).unwrap();
-        assert!(width > 0 && height > 0);
     }
 }

@@ -802,26 +802,4 @@ mod tests {
             Some("smb://musukbox.local")
         );
     }
-
-    #[test]
-    fn maps_gvfs_paths_to_smb_urls() {
-        let Some(root) = gvfs_root() else {
-            return;
-        };
-        let path = root.join("smb-share:server=musukbox.local,share=photo/raw/2025-08-17");
-        assert_eq!(
-            gvfs_smb_url(&path).as_deref(),
-            Some("smb://musukbox.local/photo/raw/2025-08-17")
-        );
-    }
-
-    #[test]
-    fn mounted_photo_share_resolves_when_present() {
-        let url = "smb://musukbox.local/photo/raw/2025-08-17";
-        let Ok(local) = resolve_local_path(url) else {
-            return;
-        };
-        assert!(local.is_dir(), "{}", local.display());
-        assert_eq!(network_ui_path(&local).as_deref(), Some(url));
-    }
 }

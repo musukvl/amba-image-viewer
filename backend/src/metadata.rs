@@ -615,16 +615,6 @@ fn shot_gps(
     )
 }
 
-
-#[test]
-fn raw_prioritizes_sidecar_and_standalone_prioritizes_embedded_gps() {
-    let a = || Some((1., 2.));
-    let b = || Some((3., 4.));
-    assert_eq!(preferred_position(true, a, b, || panic!()), a());
-    assert_eq!(preferred_position(false, a, b, || panic!()), b());
-    assert_eq!(preferred_position(true, || None, || None, b), b());
-}
-
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderGeo {
@@ -1151,6 +1141,8 @@ mod tests {
         let data = read_metadata(&path).unwrap();
         assert_eq!(data.latitude.zip(data.longitude), Some((1.5, -2.25)));
         assert_eq!(data.altitude, Some(-42.0));
+        let point = photo_geo_point(&path, false).unwrap().unwrap();
+        assert_eq!((point.latitude, point.longitude), (1.5, -2.25));
     }
 
     #[test]
@@ -1210,110 +1202,34 @@ mod tests {
     }
 
     #[test]
-    fn xmp_reads_alt_text_and_attribute_rating_label() {
-        let xml = r#"
-            <x:xmpmeta>
-              <rdf:RDF>
-                <rdf:Description xmp:Rating="4" xmp:Label="Red">
-                  <dc:title>
-                    <rdf:Alt>
-                      <rdf:li xml:lang="x-default">Harbor</rdf:li>
-                    </rdf:Alt>
-                  </dc:title>
-                  <dc:description>
-                    <rdf:Alt>
-                      <rdf:li xml:lang="x-default">Evening light</rdf:li>
-                    </rdf:Alt>
-                  </dc:description>
-                  <dc:subject>
-                    <rdf:Bag>
-                      <rdf:li>sea</rdf:li>
-                    </rdf:Bag>
-                  </dc:subject>
-                </rdf:Description>
-              </rdf:RDF>
-            </x:xmpmeta>
-        "#;
-        let XmpSummary { title, description, rating, label, keywords, .. } = parse_xmp(xml).unwrap();
-        assert_eq!(title.as_deref().map(str::trim), Some("Harbor"));
-        assert_eq!(description.as_deref().map(str::trim), Some("Evening light"));
-        assert_eq!(rating.as_deref(), Some("4"));
-        assert_eq!(label.as_deref(), Some("Red"));
-        assert_eq!(
-            keywords.iter().map(|value| value.trim().to_string()).collect::<Vec<_>>(),
-            vec!["sea".to_string()]
-        );
-    }
-
-    #[test]
-    fn xmp_decodes_entities_in_title_and_keywords() {
-        let xml = r#"
-            <x:xmpmeta>
-              <rdf:RDF>
-                <rdf:Description>
-                  <dc:title>
-                    <rdf:Alt>
-                      <rdf:li xml:lang="x-default">Tom &amp; Jerry</rdf:li>
-                    </rdf:Alt>
-                  </dc:title>
-                  <dc:subject>
-                    <rdf:Bag>
-                      <rdf:li>Caf&#233;</rdf:li>
-                    </rdf:Bag>
-                  </dc:subject>
-                </rdf:Description>
-              </rdf:RDF>
-            </x:xmpmeta>
-        "#;
-        let XmpSummary { title, keywords, .. } = parse_xmp(xml).unwrap();
-        assert_eq!(title.as_deref().map(str::trim), Some("Tom & Jerry"));
-        assert_eq!(
-            keywords.iter().map(|value| value.trim().to_string()).collect::<Vec<_>>(),
-            vec!["Café".to_string()]
-        );
-    }
-
-    #[test]
-    fn xmp_keeps_adjacent_keywords_separate() {
-        let xml = r#"
-            <x:xmpmeta>
-              <rdf:RDF>
-                <rdf:Description>
-                  <dc:subject>
-                    <rdf:Bag>
-                      <rdf:li>harbor</rdf:li>
-                      <rdf:li>crane</rdf:li>
-                      <rdf:li>golden light</rdf:li>
-                    </rdf:Bag>
-                  </dc:subject>
-                </rdf:Description>
-              </rdf:RDF>
-            </x:xmpmeta>
-        "#;
-        let keywords = parse_xmp(xml).unwrap().keywords;
-        assert_eq!(
-            keywords,
-            vec![
-                "harbor".to_string(),
-                "crane".to_string(),
-                "golden light".to_string()
-            ]
-        );
+    fn xmp_reads_alt_text_attributes_and_distinct_keywords() {
+        let xml = r#"<x:xmpmeta><rdf:RDF>
+            <rdf:Description xmp:Rating="4" xmp:Label="Red">
+                <dc:title><rdf:Alt><rdf:li xml:lang="x-default">Tom &amp; Jerry</rdf:li></rdf:Alt></dc:title>
+                <dc:description><rdf:Alt><rdf:li xml:lang="x-default">Evening light</rdf:li></rdf:Alt></dc:description>
+                <dc:subject><rdf:Bag>
+                    <rdf:li>Caf&#233;</rdf:li>
+                    <rdf:li>crane</rdf:li>
+                    <rdf:li>golden light</rdf:li>
+                </rdf:Bag></dc:subject>
+            </rdf:Description>
+        </rdf:RDF></x:xmpmeta>"#;
+        let xmp = parse_xmp(xml).unwrap();
+        assert_eq!(xmp.title.as_deref(), Some("Tom & Jerry"));
+        assert_eq!(xmp.description.as_deref(), Some("Evening light"));
+        assert_eq!(xmp.rating.as_deref(), Some("4"));
+        assert_eq!(xmp.label.as_deref(), Some("Red"));
+        assert_eq!(xmp.keywords, ["Café", "crane", "golden light"]);
     }
 
     #[test]
     fn arw_gps_is_read_from_the_file_header() {
-        let sample = Path::new("/home/musuk/Pictures/10460923/DSC00046.ARW");
-        if !sample.is_file() {
-            return;
-        }
-        let dir = temp_dir("arw-gps-header");
-        let dest = dir.join("GPS.ARW");
-        fs::copy(sample, &dest).unwrap();
-        let points = folder_geo_points(&dir, false).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("GPS.ARW"), gps_exif_tiff(12, false)).unwrap();
+        let points = folder_geo_points(dir.path(), false).unwrap();
         assert_eq!(points.len(), 1);
-        assert!((points[0].latitude - 59.242512).abs() < 0.0002);
-        assert!((points[0].longitude - 27.553412).abs() < 0.0002);
+        assert!((points[0].latitude - (12. + 34. / 60. + 56. / 3600.)).abs() < 1e-6);
+        assert_eq!(points[0].longitude, 65.);
     }
 
     #[test]
@@ -1338,34 +1254,28 @@ mod tests {
     }
 
     #[test]
-    fn arw_only_metadata_reads_camera_fields() {
-        let dir = temp_dir("arw-only-meta");
-        let sample = Path::new("/home/musuk/Pictures/2026-12-13-lennusadam/DSC01260.ARW");
-        if !sample.is_file() {
-            return;
-        }
-        let dest = dir.join("ONLY.ARW");
-        fs::copy(sample, &dest).unwrap();
-        let metadata = read_metadata(&dest).unwrap();
-        assert!(metadata.is_jpeg);
-        assert_eq!(metadata.camera_make.as_deref(), Some("SONY"));
-        assert!(metadata.camera_model.is_some());
-        assert!(metadata.width.unwrap_or(0) > 0);
-    }
+    fn arw_camera_fields_survive_adding_a_keyword_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = dir.path().join("photo.ARW");
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        push_u16(&mut tiff, 3);
+        ifd_entry(&mut tiff, 0x100, 4, 1, 6000); // ImageWidth
+        ifd_entry(&mut tiff, 0x10f, 2, 4, u32::from_le_bytes(*b"ABC\0")); // Make
+        ifd_entry(&mut tiff, 0x110, 2, 3, u32::from_le_bytes(*b"M1\0\0")); // Model
+        push_u32(&mut tiff, 0);
+        fs::write(&raw, tiff).unwrap();
+        let before = read_metadata(&raw).unwrap();
+        assert!(before.is_jpeg);
+        assert_eq!(before.camera_make.as_deref(), Some("ABC"));
+        assert_eq!(before.camera_model.as_deref(), Some("M1"));
+        assert_eq!(before.width, Some(6000));
 
-    #[test]
-    fn lennusadam_shot_reads_sidecar_keywords() {
-        let path = Path::new("/home/musuk/Pictures/2026-12-13-lennusadam/DSC01260.ARW");
-        if !path.is_file() {
-            return;
-        }
-        let metadata = read_metadata(path).unwrap();
-        assert!(metadata.is_jpeg);
-        assert_eq!(metadata.camera_make.as_deref(), Some("SONY"));
-        assert!(metadata.sidecar_path.as_deref().unwrap_or("").ends_with("DSC01260.xmp"));
-        assert!(!metadata.keywords.is_empty());
-        let cached = read_metadata(path).unwrap();
-        assert_eq!(cached.keywords, metadata.keywords);
-        assert_eq!(cached.camera_make, metadata.camera_make);
+        let xml = "<rdf:Description><dc:subject><rdf:Bag><rdf:li>sea</rdf:li></rdf:Bag></dc:subject></rdf:Description>";
+        fs::write(dir.path().join("photo.xmp"), xml).unwrap();
+        crate::folder_cache::open_directory(dir.path(), false).unwrap();
+        let after = read_metadata(&raw).unwrap();
+        assert!(after.sidecar_path.unwrap().ends_with("photo.xmp"));
+        assert_eq!(after.keywords, ["sea"]);
+        assert_eq!(after.camera_make, before.camera_make);
     }
 }

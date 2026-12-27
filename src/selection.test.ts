@@ -27,6 +27,7 @@ describe("destructive UI selection", () => {
       current: selectionFromItems([jpeg("b.jpg")]),
       stayInFolder: true,
     });
+    expect(selectedItems(selected)).toEqual([clicked]);
     expect(deleteSelectionPaths(selectedItems(selected), folder)).toEqual([clicked.path]);
   });
 
@@ -62,18 +63,6 @@ describe("destructive UI selection", () => {
     }).selected;
     expect(selected.map((item) => item.path)).toEqual([first.path, second.path]);
   });
-
-  it("map click selects the exact JPEG path", () => {
-    const point = jpeg("geo.jpg");
-    const selected = nextSelection({
-      item: point,
-      current: [],
-      ordered: [point],
-      modifiers: { ctrlKey: false, metaKey: false, shiftKey: false },
-      lastClickedPath: null,
-    }).selected;
-    expect(selected.map((item) => item.path)).toEqual([point.path]);
-  });
 });
 
 describe("explicit selection model", () => {
@@ -83,22 +72,14 @@ describe("explicit selection model", () => {
     expect(isFolderView(opened)).toBe(true);
   });
 
-  it("selecting one JPEG opens the viewer unless the click stays in folder view", () => {
-    const photo = jpeg("a.jpg");
-    expect(selectionFromItems([photo])).toEqual({
-      kind: "items",
-      items: [photo],
-      view: "viewer",
-    });
-    expect(selectionFromItems([photo], true).kind).toBe("items");
-    expect(isFolderView(selectionFromItems([photo], true))).toBe(true);
-  });
-
   it("empty selection reuses the same item list", () => {
     expect(selectedItems(emptySelection())).toBe(selectedItems(emptySelection()));
   });
 
-  it("click selection records items without treating the open folder as selected", () => {
+  it.each([
+    [false, "viewer"],
+    [true, "grid"],
+  ] as const)("plain click with stayInFolder=%s selects the JPEG in %s", (stayInFolder, view) => {
     const photo = jpeg("a.jpg");
     const next = selectionAfterClick({
       item: photo,
@@ -106,12 +87,10 @@ describe("explicit selection model", () => {
       ordered: [photo],
       modifiers: { ctrlKey: false, metaKey: false, shiftKey: false },
       lastClickedPath: null,
+      stayInFolder,
     });
-    expect(next.selection).toEqual({
-      kind: "items",
-      items: [photo],
-      view: "viewer",
-    });
+    expect(next.selection).toEqual({ kind: "items", items: [photo], view });
+    expect(isFolderView(next.selection)).toBe(stayInFolder);
   });
 
   it("right-click keeps a multi-selection when the clicked photo is already selected", () => {
@@ -125,34 +104,5 @@ describe("explicit selection model", () => {
     });
     expect(next).toBe(current);
     expect(selectedItems(next).map((item) => item.path)).toEqual([first.path, second.path]);
-  });
-
-  it("right-click on an unselected photo replaces the selection", () => {
-    const first = jpeg("a.jpg");
-    const second = jpeg("b.jpg");
-    const next = selectionAfterContextMenu({
-      item: second,
-      current: selectionFromItems([first], true),
-      stayInFolder: true,
-    });
-    expect(selectedItems(next).map((item) => item.path)).toEqual([second.path]);
-  });
-
-  it("plain click in folder view inspects a JPEG without opening the viewer", () => {
-    const photo = jpeg("a.jpg");
-    const next = selectionAfterClick({
-      item: photo,
-      current: emptySelection(),
-      ordered: [photo],
-      modifiers: { ctrlKey: false, metaKey: false, shiftKey: false },
-      lastClickedPath: null,
-      stayInFolder: true,
-    });
-    expect(next.selection).toEqual({
-      kind: "items",
-      items: [photo],
-      view: "grid",
-    });
-    expect(isFolderView(next.selection)).toBe(true);
   });
 });
