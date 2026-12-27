@@ -515,6 +515,8 @@ mod tests {
         assert!(thumb["filePath"].is_string());
         // A provider can stop answering item queries after a successful listing.
         // Cached previews should remain usable until the next folder refresh.
+        // Refresh after decoding. Other parallel fixtures can evict the earlier listing.
+        ask("open_folder", json!({"path":folder}));
         let moved = folder.join("away.jpg");
         fs::rename(&image, &moved).unwrap();
         assert_eq!(ask("load_thumbnail", args.clone())["filePath"], thumb["filePath"]);
