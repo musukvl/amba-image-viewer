@@ -135,6 +135,25 @@ try {
     await key("Escape");
   }
   console.log("PASS #125 Enter opens the focused file after Tab and Shift+Tab");
+  async function checkDeletePreview(names) {
+    await key("Delete");
+    const dialog = page.locator(".delete-dialog");
+    await dialog.waitFor();
+    const paths = await dialog.locator("li").allTextContents();
+    assert.deepEqual(paths.map(p => path.basename(p)).sort(), names);
+    await key("Escape");
+    await dialog.waitFor({ state: "detached" });
+  }
+  await checkDeletePreview(["one.xmp"]);
+  await row("one.xmp").dblclick();
+  await viewer.waitFor();
+  await key("Escape");
+  await checkDeletePreview(["one.xmp"]);
+  await cards.first().dblclick();
+  await viewer.waitFor();
+  await key("Escape");
+  await checkDeletePreview(["one.jpg", "one.xmp"]);
+  console.log("PASS #128 preview retains the scope of tree and gallery commands");
   await key("Control+a");
   await page.getByRole("button", { name: "Shots", exact: true }).click();
   const selectedGroups = page.locator(".tree-shot.selected");

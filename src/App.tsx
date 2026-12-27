@@ -239,19 +239,19 @@ function App() {
     } else if (next !== selection || session.focus !== focus) setSelection(next, focus);
   }
 
-  async function openItem(item: SelectionItem) {
+  async function openItem(item: SelectionItem, scope: "row" | "card") {
     if (item.isDir) {
       await navigateTo(item.path);
       return;
     }
     const parent = parentPath(item.path);
     if (parent && parent !== currentFolder) {
-      await navigateTo(parent, { path: item.path, mode: "open" });
+      await navigateTo(parent, { path: item.path, mode: "open", scope });
       return;
     }
     const card = resolveRow(item, index);
     if (!matches.has(card.path)) gallery.setFilter(noFilter);
-    setSelection(selectionFromItems([toSelection(card)]), item.path);
+    setSelection(selectionFromItems([scope === "row" ? card : toSelection(card)]), item.path);
   }
 
   function editPosition() {
@@ -346,7 +346,7 @@ function App() {
           session.focus && index.cards.get(session.focus)?.path === primary.path
             ? index.files.get(session.focus)
             : null;
-        void openItem(focused ?? primary);
+        void openItem(focused ?? primary, primary.rowPath ? "row" : "card");
       } else if (event.key === "Backspace" || (event.altKey && event.key === "ArrowUp")) {
         event.preventDefault();
         void goUp();
@@ -469,7 +469,7 @@ function App() {
             onContextSelect={(item, event, target) => void selectTreeRow(item, event, [], target)}
             onRename={beginRename}
             folderMove={folderMove}
-            onOpenItem={(item) => void openItem(item)}
+            onOpenItem={(item) => void openItem(item, "row")}
             onLoadError={(message) => notify(message, true)}
             onDropOnFolder={drop}
           />
@@ -529,7 +529,7 @@ function App() {
                     toSelection(entry), event, jpegEntries.map(toSelection), previewFile(entry, index).path,
                   );
                 }}
-                onOpen={(entry) => void openItem(previewFile(entry, index))}
+                onOpen={(entry) => void openItem(previewFile(entry, index), "card")}
                 onContextMenuItem={(entry, event) => {
                   applyContextSelection(toSelection(entry), previewFile(entry, index).path);
                   setMenu({ x: event.clientX, y: event.clientY });
