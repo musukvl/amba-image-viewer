@@ -12,16 +12,20 @@ export type ClickModifiers = {
   shiftKey: boolean;
 };
 
-export function actionableSelection<T extends { path: string }>(
-  items: T[],
+export function commandPath(item: SelectionItem): string {
+  return item.rowPath ?? item.path;
+}
+
+export function actionablePaths(
+  paths: string[],
   currentFolder: string,
-): T[] {
+): string[] {
   // A tree range can contain an ancestor of the active folder.
   const protectedPaths = new Set<string>();
   for (let path = currentFolder; path && !protectedPaths.has(locationKey(path)); path = parentPath(path)) {
     protectedPaths.add(locationKey(path));
   }
-  return items.filter((item) => !protectedPaths.has(locationKey(item.path)));
+  return paths.filter(path => !protectedPaths.has(locationKey(path)));
 }
 
 export function nextSelection(options: {
@@ -51,13 +55,6 @@ export function nextSelection(options: {
     };
   }
   return { selected: [item], lastClickedPath: item.path };
-}
-
-export function deleteSelectionPaths(
-  selected: SelectionItem[],
-  currentFolder: string,
-): string[] {
-  return actionableSelection(selected, currentFolder).map((item) => item.path);
 }
 
 const EMPTY_SELECTION: SelectionState = { kind: "none" };

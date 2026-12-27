@@ -107,9 +107,11 @@ export function resolveRow(row: SelectionItem, index: FolderIndex) {
   return { ...toSelection(index.cards.get(row.path) ?? index.files.get(row.path) ?? row), rowPath: row.path };
 }
 
-export function commandTarget(item: SelectionItem, index: FolderIndex): SelectionItem {
-  const file = item.rowPath && index.files.get(item.rowPath);
-  return file ? toSelection(file) : item;
+export type SelectionScope = "row" | "card";
+
+export function selectionForOpen(item: SelectionItem, index: FolderIndex, scope: SelectionScope) {
+  const resolved = resolveRow(item, index);
+  return scope === "row" ? resolved : toSelection(resolved);
 }
 
 export function inspectorTarget(item: SelectionItem, focus: string | null, index: FolderIndex) {
@@ -229,7 +231,7 @@ export const initialSession = {
 };
 
 type Session = typeof initialSession;
-export type NavigationTarget = { path: string; mode: "inspect" | "open"; scope?: "row" | "card" };
+export type NavigationTarget = { path: string; mode: "inspect" | "open"; scope?: SelectionScope };
 
 export function navigationAfterRename(
   { selection, focus, folder }: Session,
@@ -300,11 +302,10 @@ export function sessionReducer(state: Session, action: SessionAction): Session {
   // A file in a different tree branch is resolved only against its newly opened parent.
   const target = action.target;
   const row = target && index.files.get(target.path);
-  const resolved = row && resolveRow(row, index);
   const inspect = target?.mode === "inspect";
-  const physical = target?.scope ? target.scope === "row" : inspect;
-  const selection = resolved
-    ? selectionFromItems([physical ? resolved : toSelection(resolved)], inspect)
+  const scope = target?.scope ?? (inspect ? "row" : "card");
+  const selection = row
+    ? selectionFromItems([selectionForOpen(row, index, scope)], inspect)
     : selectionFromItems([...remaining.values()], isFolderView(state.selection));
   return {
     ...state,

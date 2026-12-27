@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  deleteSelectionPaths,
+  actionablePaths,
+  commandPath,
   emptySelection,
   isFolderView,
   nextSelection,
@@ -28,27 +29,21 @@ describe("destructive UI selection", () => {
       stayInFolder: true,
     });
     expect(selectedItems(selected)).toEqual([clicked]);
-    expect(deleteSelectionPaths(selectedItems(selected), folder)).toEqual([clicked.path]);
+    expect(actionablePaths(selectedItems(selected).map(commandPath), folder)).toEqual([clicked.path]);
   });
 
   it("protects the open folder and its ancestors in mixed tree selections", () => {
-    const parent = { path: folder, name: "photos", isDir: true, isJpeg: false };
-    expect(deleteSelectionPaths([parent, jpeg("a.jpg")], folder + "/trip")).toEqual([
+    expect(actionablePaths([folder, jpeg("a.jpg").path], folder + "/trip")).toEqual([
       "/photos/a.jpg",
     ]);
   });
 
   it("Delete with nothing selected sends no paths", () => {
-    expect(deleteSelectionPaths([], folder)).toEqual([]);
+    expect(actionablePaths([], folder)).toEqual([]);
   });
 
   it("Delete never includes the open folder", () => {
-    expect(
-      deleteSelectionPaths(
-        [{ path: folder, name: "photos", isDir: true, isJpeg: false }],
-        folder,
-      ),
-    ).toEqual([]);
+    expect(actionablePaths([folder], folder)).toEqual([]);
   });
 
   it("Ctrl-click adds the exact JPEG path", () => {

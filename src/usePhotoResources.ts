@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { errorMessage, imageHistogram, readImageUrl, readMetadata } from "./backend";
-import type { SelectionItem } from "./types";
-import { inspectorTarget, metadataRevision, previewFile, previewRevision, type FolderIndex } from "./session";
+import type { SelectionTargets } from "./selectionTargets";
+import { metadataRevision, previewRevision, type FolderIndex } from "./session";
 import {
   folderName,
   loadingImageStatus,
@@ -59,16 +59,12 @@ export function usePhotoResources(
   folder: string,
   revision: number,
   index: FolderIndex,
-  selected: SelectionItem[],
-  focus: string | null,
+  targets: SelectionTargets,
   viewer: boolean,
   setOperation: Operation,
 ) {
-  const primary = selected.length === 1 ? selected[0] : null;
-  const photo = primary?.isJpeg ? index.cards.get(primary.path) : null;
-  const preview = photo && previewFile(photo, index);
-  const pixelKey = photo ? previewRevision(photo, index) : "";
-  const file = primary && !primary.isDir ? inspectorTarget(primary, focus, index) : null;
+  const { card, preview, inspector: file, selected } = targets;
+  const pixelKey = card ? previewRevision(card, index) : "";
   const metadataPath = selected.length > 1 ? "" : (file?.path ?? folder);
   const details = useResource(
     "metadata",

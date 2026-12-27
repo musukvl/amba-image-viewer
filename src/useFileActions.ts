@@ -2,8 +2,9 @@ import { actionsFor, oneDriveRoot } from "./storage";
 import { useState, useRef, useEffect } from "react";
 import { type DeleteTarget, executeTransfer, createFolder, errorMessage, listDir, planTransfer,
   readClipboardFiles, renamePath, previewDelete, deletePaths, watchFolder, writeClipboardFiles } from "./backend";
-import { commandTarget, navigationAfterRename, renameSelection, toSelection } from "./session";
-import { actionableSelection as actionableSelectionItems, deleteSelectionPaths, selectionFromItems, selectedItems, type SelectionState } from "./selection";
+import type { SelectionTargets } from "./selectionTargets";
+import { navigationAfterRename, renameSelection, toSelection } from "./session";
+import { selectionFromItems, type SelectionState } from "./selection";
 import type { ConflictChoice, RenameTarget } from "./types";
 import { formatPath, isFolderAncestor, parentPath, rebasePath } from "./format";
 import { fileName, nextUntitledName, transferSummary } from "./transfer";
@@ -17,13 +18,13 @@ type ClipboardState = {
 
 export function useFileActions(
   { session, navigateTo, refreshFolder, captureDestination }: Pick<ReturnType<typeof useFolderSession>, "session" | "navigateTo" | "refreshFolder" | "captureDestination">,
+  targets: SelectionTargets,
   rootPaths: Set<string>, notify: (message:string,error?:boolean)=>void,
   setSelection: (selection: SelectionState)=>void,
   selectionBlocked: boolean,
 ) {
-  const { index, folder: { path: currentFolder, entries }, selection } = session;
-  const selected = selectedItems(selection);
-  const primary = selected.length === 1 ? selected[0] : null;
+  const { index, folder: { path: currentFolder, entries } } = session;
+  const { selected, primary, filePaths, positionPaths } = targets;
   const clipboard = useRef<ClipboardState>(null);
   const clipboardWrite = useRef(Promise.resolve());
   const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
@@ -98,18 +99,15 @@ export function useFileActions(
   };
 
   const actions = (path: string) => actionsFor(path, session.folder.location, index, rootPaths);
-  const items = actionableSelectionItems(selected.map(item => commandTarget(item, index)), currentFolder);
-  const complete = !selectionBlocked && items.length > 0 && items.length === selected.length;
-  const canTransfer = complete && items.every(item => actions(item.path).transfer);
-  const canDelete = complete && items.every(item => actions(item.path).remove);
+  const complete = !selectionBlocked && filePaths.length > 0 && filePaths.length === selected.length;
+  const canTransfer = complete && filePaths.every(path => actions(path).transfer);
+  const canDelete = complete && filePaths.every(path => actions(path).remove);
   const canCut = canTransfer && canDelete;
-  const photos = selected.filter(item => item.isJpeg);
-  const canSetPosition = !selectionBlocked && photos.length > 0 && photos.every(item => actions(item.path).position);
+  const canSetPosition = !selectionBlocked && positionPaths.length > 0 && positionPaths.every(path => actions(path).position);
 
   function copySelection(mode: "copy" | "cut") {
     if (!canTransfer || (mode === "cut" && !canCut)) return;
-    const paths = items.map((item) => item.path);
-    if (!paths.length) return;
+    const paths = [...filePaths];
     const selection = { mode, paths };
     clipboard.current = selection;
     const count = paths.length === 1 ? "1 item" : `${paths.length} items`;
@@ -149,7 +147,7 @@ export function useFileActions(
   }
 
   const deleteRequest = useRef(0);
-  const selectionKey = JSON.stringify(selected.map((item) => item.rowPath ?? item.path));
+  const selectionKey = JSON.stringify(targets.commandPaths);
   useEffect(() => {
     deleteRequest.current++;
     setDeleteTargets(null);
@@ -158,8 +156,7 @@ export function useFileActions(
   async function runDelete() {
     const id = ++deleteRequest.current;
     if (!canDelete) return;
-    const paths = deleteSelectionPaths(items, currentFolder);
-    if (!paths.length) return;
+    const paths = filePaths;
     try {
       const confirmed = await previewDelete(paths);
       if (id !== deleteRequest.current) return;

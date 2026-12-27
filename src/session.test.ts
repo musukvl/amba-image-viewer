@@ -12,11 +12,13 @@ import {
   previewFile,
   previewRevision,
   resolveRow,
+  selectionForOpen,
   sessionReducer,
   treeRange,
   visibleTreeRows,
 } from "./session";
 import { selectedItems, selectionFromItems } from "./selection";
+import { selectionTargets } from "./selectionTargets";
 import type { FolderEntry } from "./types";
 import type { OpenFolderResult } from "./backend";
 
@@ -330,10 +332,10 @@ describe("folder session", () => {
 });
 
 it("keeps tree file commands separate from grid and viewer commands across refresh", async () => {
-  const { commandTarget, renameSelection, toSelection } = await import("./session");
+  const { renameSelection, toSelection } = await import("./session");
   const raw = folder.entries[0];
   const row = resolveRow(sidecar, index);
-  expect(commandTarget(row, index).path).toBe(sidecar.path);
+  expect(selectionTargets(selected.selection, index, selected.focus, folder.path).filePaths).toEqual([sidecar.path]);
   expect(renameSelection(row, index).kind).toBe("file");
   expect(renameSelection(toSelection(row), index).kind).toBe("shot");
   expect(openWithTarget(row, row.rowPath, index)).toBe(sidecar);
@@ -343,6 +345,30 @@ it("keeps tree file commands separate from grid and viewer commands across refre
   const rawOnly = indexFolder({ ...folder, entries: [raw], shots: [embedded] });
   expect(previewFile(embedded, rawOnly).name).toBe(raw.name);
   expect(openWithTarget(embedded, undefined, rawOnly)).toBe(raw);
+});
+
+it("keeps the same preview for row and card opens without widening file commands", () => {
+  const [raw, jpeg] = folder.entries;
+  for (const scope of ["row", "card"] as const) {
+    const entry = selectionForOpen(sidecar, index, scope);
+    const targets = selectionTargets(selectionFromItems([entry]), index, sidecar.path, folder.path);
+    expect(targets.filePaths).toEqual([scope === "row" ? sidecar.path : raw.path]);
+    expect(targets.positionPaths).toEqual([raw.path]);
+    expect(targets.treePaths).toEqual(new Set([sidecar.path]));
+    expect(targets.cardPaths).toEqual(new Set([raw.path]));
+    expect(targets.preview).toBe(jpeg);
+  }
+});
+
+it("preserves each physical row in a multi-selection and protects ancestors", () => {
+  const other = folder.entries[3];
+  const parent = { ...other, path: "/", isDir: true, isJpeg: false };
+  const items = [parent, sidecar, other].map(item => resolveRow(item, index));
+  const targets = selectionTargets(selectionFromItems(items), index, other.path, folder.path);
+  expect(targets.primary).toBeNull();
+  expect(targets.preview).toBeNull();
+  expect(targets.filePaths).toEqual([sidecar.path, other.path]);
+  expect(targets.treePaths).toEqual(new Set(["/", sidecar.path, other.path]));
 });
 
 it("keeps a shot selected when a tree range ends on its sidecar or after a shot rename", () => {

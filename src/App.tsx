@@ -11,8 +11,9 @@ import { ConflictDialog } from "./components/ConflictDialog";
 import { ContextMenu } from "./components/ContextMenu";
 import {
   centerMode, openWithTarget, previewFile, previewRevision,
-  resolveRow, toSelection, treeRange,
+  resolveRow, selectionForOpen, toSelection, treeRange, type SelectionScope,
 } from "./session";
+import { selectionTargets } from "./selectionTargets";
 import { useFolderSession } from "./useFolderSession";
 import { useThumbnails } from "./useThumbnails";
 import { usePhotoResources } from "./usePhotoResources";
@@ -31,7 +32,7 @@ import { DeleteDialog } from "./components/DeleteDialog";
 import { AMBA_DRAG_TYPE, formatPath, parentPath } from "./format";
 import { fileShortcut } from "./shortcuts";
 import {
-  actionableSelection as actionableSelectionItems,
+  actionablePaths, commandPath,
   selectedItems,
   selectionAfterClick,
   selectionAfterContextMenu,
@@ -95,11 +96,12 @@ function App() {
     useLocations(currentFolder, homeFolder, refreshFolder, notify);
   const { paneSizes, setPaneSizes, onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp } =
     usePaneLayout(ready, session.folder.location?.displayPath ?? currentFolder, notify);
-  const selected = selectedItems(selection);
-  const primary = selected.length === 1 ? selected[0] : null;
+  const targets = useMemo(
+    () => selectionTargets(selection, index, session.focus, currentFolder),
+    [selection, index, session.focus, currentFolder],
+  );
+  const { selected, primary, preview, treePaths, cardPaths: selectedPaths } = targets;
   const folderView = centerMode(selection) === "grid";
-  const activeCard = primary && index.cards.get(primary.path);
-  const preview = activeCard ? previewFile(activeCard, index) : null;
   const geoPoints = useMemo(
     () =>
       points.snapshot === session.folder
@@ -107,7 +109,6 @@ function App() {
         : session.folder.geo?.points ?? [],
     [session.folder, index, points],
   );
-  const selectedPaths = useMemo(() => new Set(selected.map((item) => item.path)), [selected]);
   const {
     details,
     histogram: chart,
@@ -116,8 +117,7 @@ function App() {
     currentFolder,
     treeRefreshKey,
     index,
-    selected,
-    session.focus,
+    targets,
     !folderView,
     setOperation,
   );
@@ -226,7 +226,7 @@ function App() {
     const remaining = selectedItems(next.selection);
     if (remaining.length < selected.length && !remaining.some(entry => entry.path === item.path)) {
       const last = remaining[remaining.length - 1];
-      setSelection(next.selection, last?.rowPath ?? last?.path ?? null);
+      setSelection(next.selection, last ? commandPath(last) : null);
       return;
     }
     setSelection(next.selection, focus, event.shiftKey ? next.lastClickedPath : focus);
@@ -239,7 +239,7 @@ function App() {
     } else if (next !== selection || session.focus !== focus) setSelection(next, focus);
   }
 
-  async function openItem(item: SelectionItem, scope: "row" | "card") {
+  async function openItem(item: SelectionItem, scope: SelectionScope) {
     if (item.isDir) {
       await navigateTo(item.path);
       return;
@@ -249,27 +249,25 @@ function App() {
       await navigateTo(parent, { path: item.path, mode: "open", scope });
       return;
     }
-    const card = resolveRow(item, index);
+    const card = selectionForOpen(item, index, scope);
     if (!matches.has(card.path)) gallery.setFilter(noFilter);
-    setSelection(selectionFromItems([scope === "row" ? card : toSelection(card)]), item.path);
+    setSelection(selectionFromItems([card]), item.path);
   }
 
   function editPosition() {
     if (!canSetPosition) return;
-    const paths = selected.filter((item) => item.isJpeg).map((item) => item.path);
-    if (!paths.length) return;
     const point = primary && metadata?.path === primary.path &&
       metadata.latitude != null && metadata.longitude != null
       ? { path: primary.path, name: primary.name, latitude: metadata.latitude, longitude: metadata.longitude }
       : null;
-    void openPositionEditor(paths, currentFolder, showHidden, point).catch((err) =>
+    void openPositionEditor(targets.positionPaths, currentFolder, showHidden, point).catch((err) =>
       notify(errorMessage(err), true),
     );
   }
 
   const { canSetPosition, canTransfer, canCut, canDelete, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
     renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete } = useFileActions(
-    { session, navigateTo, refreshFolder, captureDestination }, rootPaths, notify, setSelection, selectionBlocked,
+    { session, navigateTo, refreshFolder, captureDestination }, targets, rootPaths, notify, setSelection, selectionBlocked,
   );
   const menuRename = menu ? menu.rename ?? defaultRename() : null;
   const menuFile = selectionBlocked ? null : menu && openWithTarget(primary, menu.rename?.kind === "file" ? menu.rename.path : undefined, index);
@@ -378,13 +376,6 @@ function App() {
   const selectedGeoCount = selected.filter((item) =>
     geoPoints.some((point) => point.path === item.path),
   ).length;
-  const treePaths = useMemo(() => {
-    const focus = session.focus;
-    const focusedCard = focus ? index.cards.get(focus) : null;
-    return new Set(selected.map(item =>
-      item.rowPath ?? (focus && focusedCard?.path === item.path ? focus : item.path),
-    ));
-  }, [selected, index, session.focus]);
 
   async function selectTreeRow(
     row: SelectionItem,
@@ -427,10 +418,7 @@ function App() {
   function drop(source: string, destination: string, copy: boolean) {
     const path = index.cards.get(source)?.path ?? source;
     if (selectionBlocked && selectedPaths.has(path)) return;
-    const sources = actionableSelectionItems<{ path: string }>(
-      selectedPaths.has(path) ? selected.map(item => ({ path: item.rowPath ?? item.path })) : [{ path: source }],
-      currentFolder,
-    ).map((item) => item.path);
+    const sources = selectedPaths.has(path) ? targets.filePaths : actionablePaths([source], currentFolder);
     if (sources.length) void startTransfer(sources, destination, copy || sources.some(oneDriveRoot) ? "copy" : "cut");
   }
 
