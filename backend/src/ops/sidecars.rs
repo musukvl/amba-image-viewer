@@ -149,14 +149,14 @@ mod tests {
     #[test]
     fn selecting_another_reader_changes_retention_to_a_runtime_check() {
         let root = tempfile::tempdir().unwrap();
-        let path = root.path();
+        let path = crate::folders::canonical_directory(root.path()).unwrap();
         let primary = path.join("a.jpg");
         let extra = path.join("a.XMP");
         let reader = path.join("a.ARW.jpg");
         for file in [&primary, &extra, &reader] {
             fs::write(file, "data").unwrap();
         }
-        let dir = crate::folder_cache::open_directory(path, true).unwrap();
+        let dir = crate::folder_cache::open_directory(&path, true).unwrap();
         let unit = indexed_unit(&primary, &dir);
         let mut selected = unit.members().collect::<HashSet<_>>();
         let mut sidecars = SourceSidecars::new([dir.as_ref()], &selected);
