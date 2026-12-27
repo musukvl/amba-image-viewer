@@ -1,11 +1,24 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 type AddressBarProps = {
   value: string;
   onSubmit: (value: string) => Promise<boolean>;
 };
 
+function showFolderName(input: HTMLInputElement) {
+  if (document.activeElement !== input) input.scrollLeft = input.scrollWidth;
+}
+
 export function AddressBar({ value, onSubmit }: AddressBarProps) {
+  const field = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const input = field.current!;
+    showFolderName(input);
+    const resize = new ResizeObserver(() => showFolderName(input));
+    resize.observe(input);
+    return () => resize.disconnect();
+  }, [value]);
+
   // The folder may change while a newer address is still being typed.
   const [draft, setDraft] = useState<string | null>(null);
   const editVersion = useRef(0);
@@ -19,12 +32,19 @@ export function AddressBar({ value, onSubmit }: AddressBarProps) {
       <img className="app-logo" src="./logo.png" alt="Amba" width={22} height={22} />
       <span className="address-label">Path</span>
       <input
+        ref={field}
         className="address-input"
         value={draft ?? value}
+        title={draft ?? value}
         spellCheck={false}
         aria-label="Current folder path"
         onChange={(event) => edit(event.target.value)}
-        onBlur={() => edit(null)}
+        onBlur={(event) => {
+          edit(null);
+          // Chromium resets horizontal scrolling as the input loses focus.
+          const input = event.currentTarget;
+          requestAnimationFrame(() => showFolderName(input));
+        }}
         onKeyDown={async (event) => {
           if (event.nativeEvent.isComposing) return;
           if (event.key === "Enter") {

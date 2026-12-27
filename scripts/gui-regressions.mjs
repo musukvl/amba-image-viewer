@@ -156,6 +156,34 @@ try {
     console.log("PASS #120 local and home-relative paths retain a trailing space");
   }
 
+  const deep = path.join(root, ...Array(5).fill("WWWWWWWWWWWWWWWWWWWW"), "Last folder");
+  fs.mkdirSync(deep, { recursive: true });
+  await navigate(deep, false);
+  const waitForEnd = () => page.waitForFunction(() => {
+    const input = document.querySelector(".address-input");
+    return input.scrollWidth > input.clientWidth &&
+      input.scrollLeft + input.clientWidth >= input.scrollWidth - 2;
+  });
+  await waitForEnd();
+  assert.equal(await address.getAttribute("title"), deep);
+  const window = await app.browserWindow(page);
+  const size = await window.evaluate(win => win.getSize());
+  const initialWidth = await address.evaluate(input => input.clientWidth);
+  await window.evaluate(win => win.setSize(860, 650));
+  await page.waitForFunction(width => document.querySelector(".address-input").clientWidth < width, initialWidth);
+  await waitForEnd();
+  await address.click();
+  await key("Home");
+  await page.waitForFunction(() => document.querySelector(".address-input").scrollLeft === 0);
+  await key("End");
+  await waitForEnd();
+  await key("Home");
+  await key("Tab");
+  await waitForEnd();
+  await window.evaluate((win, size) => win.setSize(...size), size);
+  await window.dispose();
+  console.log("PASS #122 long addresses show the last folder on blur and resize");
+
   const click = name => page.getByRole("button", { name, exact: true }).click();
   const filtered = folder("a.jpg", "a.xmp", "b.jpg");
   await navigate(filtered);
