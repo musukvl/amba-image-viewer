@@ -46,6 +46,18 @@ impl DestinationReaders {
             .get(&Self::key(path.file_stem().unwrap()))
             .map_or(&[], Vec::as_slice)
     }
+
+    fn shared_outside(&self, name: &OsStr, unit: &TransferUnit) -> bool {
+        self.users(name).iter().any(|reader| {
+            !std::iter::once(&unit.primary)
+                .chain(&unit.extras)
+                .any(|member| {
+                    let source = member.file_name().unwrap();
+                    let target = reader.file_name().unwrap();
+                    source == target || (cfg!(windows) && source.eq_ignore_ascii_case(target))
+                })
+        })
+    }
 }
 
 // The client returns these observations, never executable paths. Rebuild the
@@ -194,11 +206,14 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
                 members.push(incoming);
                 destinations.push(observed);
             }
-            let previous = conflict
+            let mut previous = conflict
                 .then(|| indexed_unit(&primary_dest, &directory))
                 .filter(|old| same_path(&old.primary, &primary_dest))
                 .map(|old| old.extras)
                 .unwrap_or_default();
+            // A companion shared with an untouched JPEG is not obsolete.
+            // prepare runs again just before execution, including new readers.
+            previous.retain(|p| !destination_readers.shared_outside(p.file_name().unwrap(), &unit));
             let obsolete = previous.iter().map(|p| Review::new(p)).collect();
             let copy_only = unit
                 .extras
@@ -287,6 +302,13 @@ fn execute(
             .enumerate()
         {
             let target = dest_dir.join(source.file_name().unwrap());
+            if i > 0
+                && planned
+                    .destination_readers
+                    .shared_outside(source.file_name().unwrap(), unit)
+            {
+                return Err("Another photo uses this sidecar. Skip it or keep both.".into());
+            }
             let observed = &planned.review.destinations[i].revision;
             if observed == "NotFound" {
                 continue;
@@ -513,6 +535,43 @@ pub(super) fn transfer_paths(
 mod tests {
     use super::*;
     use crate::folders::ui_path;
+
+    #[test]
+    fn replacing_a_jpeg_keeps_metadata_of_a_destination_sibling() {
+        let src = tempfile::tempdir().unwrap();
+        let dst = tempfile::tempdir().unwrap();
+        let incoming = src.path().join("a.jpg");
+        let target = dst.path().join("a.jpg");
+        let sidecar = dst.path().join("a.XMP");
+        fs::write(&incoming, "new").unwrap();
+        fs::write(&target, "old").unwrap();
+        fs::write(&sidecar, "shared").unwrap();
+        let paths = [ui_path(&incoming)];
+        let plan = plan_transfer(&paths, dst.path()).unwrap();
+        assert_eq!(plan[0].obsolete.len(), 1);
+        fs::write(dst.path().join("a.jpeg"), "sibling").unwrap();
+        let replace = [ConflictChoice::Replace];
+        assert!(matches!(
+            execute_transfer(&paths, dst.path(), &plan, &replace, false),
+            Err(TransferError::ReviewChanged)
+        ));
+        let plan = plan_transfer(&paths, dst.path()).unwrap();
+        assert!(plan[0].obsolete.is_empty());
+        execute_transfer(&paths, dst.path(), &plan, &replace, false).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert_eq!(fs::read(&sidecar).unwrap(), b"shared");
+
+        fs::write(&incoming, "different").unwrap();
+        fs::write(src.path().join("a.XMP"), "private").unwrap();
+        let plan = plan_transfer(&paths, dst.path()).unwrap();
+        assert!(matches!(
+            execute_transfer(&paths, dst.path(), &plan, &replace, true),
+            Err(TransferError::Failed(_))
+        ));
+        assert_eq!(fs::read(target).unwrap(), b"new");
+        assert_eq!(fs::read(sidecar).unwrap(), b"shared");
+        assert!(incoming.exists());
+    }
 
     #[test]
     fn shared_metadata_follows_actual_move_outcomes_in_both_orders() {
