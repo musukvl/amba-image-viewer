@@ -79,7 +79,6 @@ export function useFolderSession(
         if (id === generation.current) {
           pendingHidden.current = hidden.current;
           setRequestedHidden(hidden.current);
-          if (mode === "navigate") setAddressDraft(formatAddress(path));
           notify(errorMessage(err), true);
         }
         return null;

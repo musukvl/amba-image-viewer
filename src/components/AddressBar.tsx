@@ -21,6 +21,7 @@ export function AddressBar({
         spellCheck={false}
         aria-label="Current folder path"
         onChange={(event) => onChange(event.target.value)}
+        onBlur={onReset}
         onKeyDown={async (event) => {
           if (event.key === "Enter") {
             event.preventDefault();

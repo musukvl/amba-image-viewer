@@ -115,6 +115,26 @@ try {
   }
   console.log("PASS #107 immediate paste after navigation (12 attempts)");
 
+  const active = folder(), draft = folder();
+  await navigate(active);
+  await address.fill(draft);
+  await key("Tab");
+  assert.equal(await address.inputValue(), active);
+  await address.fill(draft);
+  await page.locator(".status-bar").click();
+  assert.equal(await address.inputValue(), active);
+  await key("Control+v");
+  await page.getByText(/Copied 2 items/).waitFor();
+  assert.deepEqual(fs.readdirSync(active).sort(), ["alpha.jpg", "alpha.xmp"]);
+  assert.deepEqual(fs.readdirSync(draft), []);
+  await address.fill(path.join(active, "missing"));
+  await address.press("Enter");
+  await page.locator(".status-bar.error").waitFor();
+  assert.equal(await address.inputValue(), path.join(active, "missing"));
+  await key("Tab");
+  assert.equal(await address.inputValue(), active);
+  console.log("PASS #119 leaving Path restores the actual paste destination");
+
   const click = name => page.getByRole("button", { name, exact: true }).click();
   const filtered = folder("a.jpg", "a.xmp", "b.jpg");
   await navigate(filtered);
