@@ -67,6 +67,8 @@ impl DestinationReaders {
 pub struct TransferReview {
     pub(super) source: String,
     pub(super) conflict: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replace_blocked: Option<String>,
     members: Vec<Review>,
     destinations: Vec<Review>,
     obsolete: Vec<Review>,
@@ -187,6 +189,7 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
             let mut members = vec![];
             let mut destinations = vec![];
             let mut conflict = false;
+            let mut replace_blocked = None;
             for member in std::iter::once(&unit.primary).chain(&unit.extras) {
                 let target = dest.join(member.file_name().ok_or("Missing source name")?);
                 let mut observed = Review::new(&target);
@@ -196,15 +199,28 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
                 }
                 if observed.revision != "NotFound" && !same_path(member, &target) {
                     conflict = true;
-                    // Incomplete snapshots can still be skipped. They must
-                    // never authorize replacement, even on a repeated error.
+                    // Keep the ordinary source stamp for Keep Both if the provider
+                    // cannot snapshot a whole tree. Never authorize Replace with it.
                     for (review, path) in [(&mut incoming, member), (&mut observed, &target)] {
-                        review.revision = crate::outcome::replacement_revision(path)
-                            .unwrap_or_else(|_| "tree:unavailable".into());
+                        match crate::outcome::replacement_revision(path) {
+                            Ok(stamp) => review.revision = stamp,
+                            Err(_) => {
+                                replace_blocked =
+                                    Some("Cannot verify replacement. Skip it or keep both.".into())
+                            }
+                        }
                     }
                 }
                 members.push(incoming);
                 destinations.push(observed);
+            }
+            if conflict
+                && unit.extras.iter().any(|extra| {
+                    destination_readers.shared_outside(extra.file_name().unwrap(), &unit)
+                })
+            {
+                replace_blocked =
+                    Some("Another photo uses this sidecar. Skip it or keep both.".into());
             }
             let mut previous = conflict
                 .then(|| indexed_unit(&primary_dest, &directory))
@@ -223,6 +239,7 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
                 .collect();
             let review = TransferReview {
                 copy_only,
+                replace_blocked,
                 source,
                 conflict,
                 members,
@@ -296,27 +313,18 @@ fn execute(
         if choice != ConflictChoice::Replace || !planned.review.conflict {
             continue;
         }
+        if let Some(reason) = &planned.review.replace_blocked {
+            return Err(reason.clone());
+        }
         let unit = &planned.unit;
         for (i, source) in std::iter::once(&unit.primary)
             .chain(&unit.extras)
             .enumerate()
         {
             let target = dest_dir.join(source.file_name().unwrap());
-            if i > 0
-                && planned
-                    .destination_readers
-                    .shared_outside(source.file_name().unwrap(), unit)
-            {
-                return Err("Another photo uses this sidecar. Skip it or keep both.".into());
-            }
             let observed = &planned.review.destinations[i].revision;
             if observed == "NotFound" {
                 continue;
-            }
-            if observed == "tree:unavailable"
-                || planned.review.members[i].revision == "tree:unavailable"
-            {
-                return Err("Cannot verify replacement. Skip it or keep both.".into());
             }
             if same_path(source, &target) {
                 return Err("Cannot replace a file with itself".into());

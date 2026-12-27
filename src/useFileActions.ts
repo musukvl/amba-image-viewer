@@ -33,7 +33,12 @@ export function useFileActions(
     confirmed: DeleteTarget[];
   } | null>(null);
   const transferRef = useRef(false);
-  const [conflict, setConflict] = useState<{name: string; targets: string[]; resolve: (value: Decision | null) => void} | null>(null);
+  const [conflict, setConflict] = useState<{
+    name: string;
+    targets: string[];
+    replaceBlocked?: string;
+    resolve: (value: Decision | null) => void;
+  } | null>(null);
   const [applyToRest, setApplyToRest] = useState(false);
 
   async function startTransfer(sources: string[], destDir: string, mode: "copy" | "cut", isCurrent?: () => boolean) {
@@ -54,7 +59,7 @@ export function useFileActions(
           setApplyToRest(false);
           const targets = [...new Set([...item.destinations, ...item.obsolete]
             .filter(file => file.revision !== "NotFound").map(file => file.path))];
-          setConflict({name: fileName(item.source), targets, resolve});
+          setConflict({name: fileName(item.source), targets, replaceBlocked: item.replaceBlocked, resolve});
         }),
       });
       const done = outcomes.filter(o => o.status === "completed" && o.step !== "trash").length;
@@ -81,6 +86,7 @@ export function useFileActions(
   const conflictDialog = conflict && {
     name: conflict.name,
     targets: conflict.targets,
+    replaceBlocked: conflict.replaceBlocked,
     isDir: entries.some(entry => entry.name === conflict.name && entry.isDir),
     applyToRest,
     onApplyToRestChange: setApplyToRest,

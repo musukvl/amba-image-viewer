@@ -133,6 +133,7 @@ export type ReviewedFile = { path: string; revision: string };
 export type TransferReview = {
   source: string;
   conflict: boolean;
+  replaceBlocked?: string;
   members: ReviewedFile[];
   destinations: ReviewedFile[];
   obsolete: ReviewedFile[];

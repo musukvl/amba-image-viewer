@@ -22,7 +22,7 @@ export async function transfer({ sources, destDir, mode }: TransferRequest, io: 
     for (const unit of plan) {
       if (!unit.conflict) {
         choices.push("keepBoth");
-      } else if (remaining) {
+      } else if (remaining && !(remaining === "replace" && unit.replaceBlocked)) {
         choices.push(remaining);
       } else {
         const decision = await io.decide(unit);

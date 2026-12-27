@@ -9,6 +9,17 @@ const units = request.sources.map(source => ({
 const plan = async () => units;
 const empty = { message: "", partialFailure: null, outcomes: [] };
 
+it("asks again when Apply to remaining would replace a protected destination", async () => {
+  const review = [units[0], { ...units[2], replaceBlocked: "Cannot verify replacement" }];
+  const decide = vi.fn()
+    .mockResolvedValueOnce({ choice: "replace", remaining: true })
+    .mockResolvedValueOnce({ choice: "keepBoth", remaining: false });
+  const execute = vi.fn(async () => empty);
+  await transfer(request, { plan: async () => review, decide, execute });
+  expect(decide).toHaveBeenCalledTimes(2);
+  expect(execute).toHaveBeenCalledWith("cut", request.sources, "/dest", review, ["replace", "keepBoth"]);
+});
+
 it.each(["replace", "skip", "keepBoth"] as const)("applies %s to remaining conflicts only", async choice => {
   const decide = vi.fn(async () => ({ choice, remaining: true }));
   const execute = vi.fn(async () => empty);

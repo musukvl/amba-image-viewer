@@ -196,6 +196,23 @@ try {
   assert.deepEqual(await highlightedFiles(), ["gps.ARW"]);
   console.log("PASS #132 RAW inspector tracks GPS from the secondary JPEG sidecar");
 
+  const protectedDest = folder("shared.jpg", "shared.jpeg", "shared.xmp");
+  const protectedXmp = path.join(protectedDest, "shared.xmp");
+  fs.writeFileSync(protectedXmp, "<xmp/>");
+  await navigate(folder("shared.jpg", "shared.xmp"));
+  await cards.first().click();
+  await key("Control+c");
+  await navigate(protectedDest);
+  await key("Control+v");
+  const conflict = page.locator(".dialog-backdrop");
+  await conflict.getByText(/Another photo uses this sidecar/).waitFor();
+  assert(await conflict.getByRole("button", { name: "Replace" }).isDisabled());
+  await conflict.getByRole("button", { name: "Keep both" }).click();
+  await page.getByText("Copied 2 items", { exact: true }).waitFor();
+  assert.equal(fs.readFileSync(protectedXmp, "utf8"), "<xmp/>");
+  assert(fs.existsSync(path.join(protectedDest, "shared (1).xmp")));
+  console.log("PASS protected replacement offers Keep both and preserves shared XMP");
+
   await navigate(folder("alpha.jpg", "alpha.xmp"));
   await cards.first().click();
   await key("Control+c");

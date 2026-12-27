@@ -430,6 +430,34 @@ mod tests {
     }
 
     #[test]
+    fn folder_collision_allows_keep_both_but_not_unverified_replace() {
+        use serde_json::json;
+        use std::fs;
+
+        let root = tempfile::tempdir().unwrap();
+        let gvfs = root.path().join("gvfs");
+        let source = gvfs.join("onedrive:host=example.com,user=user/OneDrive/Album");
+        TEST_GVFS.with(|cell| cell.set(gvfs).unwrap());
+        let dest = root.path().join("local");
+        fs::create_dir_all(source.join("sub")).unwrap();
+        fs::write(source.join("sub/photo.jpg"), "remote").unwrap();
+        fs::create_dir_all(dest.join("Album")).unwrap();
+        fs::write(dest.join("Album/local.jpg"), "local").unwrap();
+        let backend = crate::Backend::new();
+        let mut args = json!({"destDir":dest,"sources":[source]});
+        args["plan"] = crate::handle_command(&backend, "plan_transfer", &args).unwrap();
+        assert_eq!(args["plan"][0]["conflict"], true);
+        args["choices"] = json!(["replace"]);
+        assert!(crate::handle_command(&backend, "copy_paths", &args).is_err());
+        args["choices"] = json!(["keepBoth"]);
+        let copied = crate::handle_command(&backend, "copy_paths", &args).unwrap();
+        assert_eq!(copied["outcomes"][0]["status"], "completed", "{copied}");
+        assert_eq!(fs::read(dest.join("Album (1)/sub/photo.jpg")).unwrap(), b"remote");
+        assert_eq!(fs::read(dest.join("Album/local.jpg")).unwrap(), b"local");
+        assert_eq!(fs::read(source.join("sub/photo.jpg")).unwrap(), b"remote");
+    }
+
+    #[test]
     fn browse_view_and_copy_shot_using_gio() {
         use serde_json::json;
         use std::fs;
