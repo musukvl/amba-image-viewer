@@ -5,6 +5,7 @@
   "private": true,
   "version": "0.9.1",
   "type": "module",
+  "engines": { "node": "24.x" },
   "main": "dist-electron/main.js",
   "author": "Amba",
   "homepage": "https://github.com/musukvl/amba-image-viewer",

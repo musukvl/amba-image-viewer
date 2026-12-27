@@ -146,7 +146,7 @@ flowchart TB
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) 20 or newer, with npm
+- [Node.js](https://nodejs.org/) 24.x with npm (tested locally with 24.15.0)
 - [Rust](https://rustup.rs/) stable
 
 On Ubuntu, building the backend requires `pkg-config` and `libglib2.0-dev` for GIO. Electron needs the usual desktop libraries such as GTK and NSS. The Chromium sandbox helper may also need:
@@ -163,7 +163,7 @@ If that helper is not configured, development launches with `--no-sandbox`.
 Install JavaScript dependencies:
 
 ```bash
-npm install
+npm ci
 ```
 
 Run the desktop app in development mode:
