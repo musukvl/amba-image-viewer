@@ -14,7 +14,7 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "amba-check-"));
 const env = { ...process.env, TMPDIR: scratch, TMP: scratch, TEMP: scratch };
 for (const key of ["AMBA_TEST_SHARE", "AMBA_BENCH_FOLDER", "VITE_DEV_SERVER_URL", "AMBA_GUI_EXECUTABLE"]) delete env[key];
 const desktop = {
-  ...env, HOME: scratch, USERPROFILE: scratch, AMBA_CONFIG_DIR: path.join(scratch, "settings"),
+  ...env, HOME: scratch, ...(process.platform === "win32" ? {} : { USERPROFILE: scratch }), AMBA_CONFIG_DIR: path.join(scratch, "settings"),
   XDG_CONFIG_HOME: path.join(scratch, "config"), XDG_CACHE_HOME: path.join(scratch, "cache"),
   XDG_DATA_HOME: path.join(scratch, "data"), AMBA_TEST_REPORT_DIR: reports,
 };
