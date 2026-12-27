@@ -608,6 +608,14 @@ pub fn independent_sources(sources: &[String]) -> Vec<String> {
     .collect()
 }
 
+// Compare directory aliases consistently without conflating a link with its target.
+fn entry_key(path: &Path) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => canonical_key(parent).join(name),
+        _ => canonical_key(path),
+    }
+}
+
 fn independent(units: Vec<(String, TransferUnit)>) -> Vec<(String, TransferUnit)> {
     if units.len() < 2 {
         return units;
@@ -616,12 +624,13 @@ fn independent(units: Vec<(String, TransferUnit)>) -> Vec<(String, TransferUnit)
     let mut covered = HashSet::new();
     for (source, unit) in &units {
         if crate::folders::entry_from_path(&unit.primary).is_ok_and(|entry| entry.is_dir) {
-            dirs.push(canonical_key(&unit.primary));
+            dirs.push(entry_key(&unit.primary));
         }
-        let selected = crate::folders::decode_ui_path(source);
+        let selected = entry_key(&crate::folders::decode_ui_path(source));
         for extra in &unit.extras {
-            if extra != &selected {
-                covered.insert(canonical_key(extra));
+            let key = entry_key(extra);
+            if key != selected {
+                covered.insert(key);
             }
         }
     }
@@ -629,12 +638,12 @@ fn independent(units: Vec<(String, TransferUnit)>) -> Vec<(String, TransferUnit)
     units
         .into_iter()
         .filter(|(source, unit)| {
-            let primary = canonical_key(&unit.primary);
+            let primary = entry_key(&unit.primary);
             if dirs.iter().any(|d| *d != primary && primary.starts_with(d)) {
                 return false;
             }
             if !covered.is_empty()
-                && covered.contains(&canonical_key(&crate::folders::decode_ui_path(source)))
+                && covered.contains(&entry_key(&crate::folders::decode_ui_path(source)))
             {
                 return false;
             }

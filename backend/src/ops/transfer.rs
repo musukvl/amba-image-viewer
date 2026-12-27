@@ -538,6 +538,53 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn directory_alias_keeps_selected_preview_and_distinct_leaf_links() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("real");
+        let alias = root.path().join("alias");
+        let dst = tempfile::tempdir().unwrap();
+        fs::create_dir(&src).unwrap();
+        std::os::unix::fs::symlink(&src, &alias).unwrap();
+        for name in ["a.ARW", "a.jpg", "a.xmp", "b.jpg"] {
+            fs::write(src.join(name), name).unwrap();
+        }
+        std::os::unix::fs::symlink("b.jpg", src.join("link")).unwrap();
+        for parent in [&src, &alias] {
+            let paths = ["a.jpg", "b.jpg", "link"].map(|n| ui_path(&parent.join(n)));
+            let plan = plan_transfer(&paths, dst.path()).unwrap();
+            let names = |paths: Vec<String>| {
+                paths
+                    .into_iter()
+                    .map(|p| PathBuf::from(p).file_name().unwrap().to_owned())
+                    .collect::<HashSet<_>>()
+            };
+            let expected = ["a.ARW", "a.jpg", "a.xmp", "b.jpg", "link"]
+                .map(OsString::from)
+                .into();
+            assert_eq!(
+                names(
+                    plan.into_iter()
+                        .flat_map(|u| u.members)
+                        .map(|m| m.path)
+                        .collect()
+                ),
+                expected
+            );
+            assert_eq!(
+                names(
+                    preview_delete(&paths)
+                        .unwrap()
+                        .into_iter()
+                        .map(|m| m.path)
+                        .collect()
+                ),
+                expected
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn keep_both_reserves_dangling_links_for_all_members() {
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();
