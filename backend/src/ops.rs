@@ -12,6 +12,8 @@ use crate::operation_plan::*;
 use crate::outcome::{Outcome, Status, matches_revision, revision};
 use crate::photo_io::change;
 mod move_guard;
+#[cfg(test)]
+mod rename_tests;
 mod sidecars;
 mod transfer;
 use move_guard::MoveGuard;
@@ -94,37 +96,45 @@ fn unique_rename_temp(path: &Path) -> PathBuf {
     parent.join(format!(".amba-rename-{}-{stamp}", std::process::id()))
 }
 
+// A second directory entry can have the same inode (a hard link). Only
+// stage a case change when both spellings resolve to the one stored name.
+fn case_alias(from: &Path, to: &Path) -> bool {
+    from.parent() == to.parent()
+        && from.file_name().zip(to.file_name()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        && same_file(from, to)
+        && stored_file_name(from).is_some_and(|actual| {
+            stored_file_name(to).as_ref() == Some(&actual)
+        })
+}
+
+fn finish_case_rename(temp: &Path, from: &Path, to: &Path) -> Result<(), String> {
+    if let Err(err) = change(|| publish_new(temp, to)) {
+        let mut message = io_error_message(err, to);
+        if change(|| publish_new(temp, from)).is_err() {
+            message.push_str(&format!(
+                " Could not restore {}. Recover the original from {}.",
+                from.display(), temp.display()
+            ));
+        }
+        return Err(message);
+    }
+    Ok(())
+}
+
 fn rename_on_disk(from: &Path, to: &Path) -> Result<(), String> {
-    let from_name = stored_file_name(from).unwrap_or_else(|| {
-        from.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("")
-            .to_string()
-    });
-    let to_name = to
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("")
-        .to_string();
-    if from_name == to_name {
+    if from == to {
         return Ok(());
     }
-    let case_only = from_name.eq_ignore_ascii_case(&to_name) && same_file(from, to);
-    if case_only {
+    if case_alias(from, to) {
         let temp = unique_rename_temp(from);
-        change(|| fs::rename(from, &temp)).map_err(|err| io_error_message(err, from))?;
-        if let Err(err) = change(|| fs::rename(&temp, to)) {
-            let _ = change(|| fs::rename(&temp, from));
-            return Err(io_error_message(err, to));
-        }
-    } else if from.parent() != to.parent() {
-        change(|| publish_new(from, to)).map_err(|err| io_error_message(err, to))?;
+        change(|| publish_new(from, &temp)).map_err(|err| io_error_message(err, from))?;
+        finish_case_rename(&temp, from, to)?;
     } else {
-        change(|| fs::rename(from, to)).map_err(|err| io_error_message(err, from))?;
+        change(|| publish_new(from, to)).map_err(|err| io_error_message(err, to))?;
     }
     match stored_file_name(to) {
-        Some(stored) if stored == to_name => Ok(()),
-        _ => Err("Rename failed: name unchanged".into()),
+        Some(stored) if Some(OsStr::new(&stored)) == to.file_name() => Ok(()),
+        _ => Err(format!("Could not verify the rename. Check {} and {}.", from.display(), to.display())),
     }
 }
 
@@ -563,20 +573,28 @@ fn rename_shot(path: &Path, new_stem: &str) -> Result<Vec<(String, String)>, Str
 }
 
 fn apply_renames(moves: Vec<(PathBuf, PathBuf)>) -> Result<Vec<(String, String)>, String> {
+    apply_renames_with(moves, rename_on_disk)
+}
+
+fn apply_renames_with(
+    moves: Vec<(PathBuf, PathBuf)>,
+    mut rename: impl FnMut(&Path, &Path) -> Result<(), String>,
+) -> Result<Vec<(String, String)>, String> {
     let mut destinations = HashSet::new();
     for (from, to) in &moves {
         fs::symlink_metadata(from).map_err(|err| io_error_message(err, from))?;
-        if !destinations.insert(to) || (to.symlink_metadata().is_ok() && !same_file(from, to)) {
+        if !destinations.insert(to) || (from != to && !name_available(to) && !case_alias(from, to)) {
             return Err("Rename failed: name already exists".into());
         }
     }
     for (index, (from, to)) in moves.iter().enumerate() {
-        if let Err(mut err) = rename_on_disk(from, to) {
+        if let Err(mut err) = rename(from, to) {
             for (original, renamed) in moves[..index].iter().rev() {
-                if (original.exists() && !same_file(original, renamed))
-                    || rename_on_disk(renamed, original).is_err()
-                {
-                    err.push_str(&format!(" Could not restore {}.", original.display()));
+                if let Err(restore) = rename_on_disk(renamed, original) {
+                    err.push_str(&format!(
+                        " Could not restore {} from {}. {restore}",
+                        original.display(), renamed.display()
+                    ));
                 }
             }
             return Err(err);
