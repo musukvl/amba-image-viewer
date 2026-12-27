@@ -108,7 +108,6 @@ function broadcast(eventName: string, payload: unknown): void {
 
 app.whenReady().then(() => {
   installLinuxDesktopIcon();
-  backend.start();
   const settings = shellSettings(app.getPath("appData"));
   let watching = Promise.resolve();
   const positions = new PositionCache();

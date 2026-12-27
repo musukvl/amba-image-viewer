@@ -26,98 +26,109 @@ export function resolveBackendBinary(): string {
   return binary;
 }
 
+type Session = {
+  child: ChildProcessWithoutNullStreams;
+  pending: Map<number, Pending>;
+  buffer: string;
+  clearCache: () => void;
+};
+
 export class BackendProcess extends EventEmitter {
-  private child: ChildProcessWithoutNullStreams | null = null;
-  private clearCloudCache?: () => void;
+  private current?: Session;
   private nextId = 1;
-  private pending = new Map<number, Pending>();
-  private buffer = "";
+
+  constructor(private readonly binary = resolveBackendBinary) {
+    super();
+  }
 
   get pid(): number | undefined {
-    return this.child?.pid;
+    return this.current?.child.pid;
   }
 
   start(): void {
-    if (this.child) {
-      return;
-    }
-    const binary = resolveBackendBinary();
-    console.info("Starting Amba backend", binary);
-    // The Rust process may be terminated without running destructors.
-    // Keep temporary cloud originals private and remove them on exit.
+    if (this.current) return;
+    const binary = this.binary();
     const cache = process.platform === "linux"
       ? fs.mkdtempSync(path.join(os.tmpdir(), "amba-cloud-")) : undefined;
     const clearCache = () => {
-      if (!cache || this.clearCloudCache !== clearCache) return;
+      if (!cache) return;
       try {
         fs.rmSync(cache, { force: true, recursive: true });
-        this.clearCloudCache = undefined;
       } catch (error) {
         console.warn("Could not remove temporary OneDrive files", error);
       }
     };
-    this.clearCloudCache = clearCache;
-    this.child = spawn(binary, [], {
-      env: cache ? { ...process.env, AMBA_ONEDRIVE_CACHE: cache } : process.env,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    this.child.stdout.setEncoding("utf8");
-    this.child.stdout.on("data", (chunk: string) => this.onData(chunk));
-    this.child.stderr.setEncoding("utf8");
-    this.child.stderr.on("data", (chunk: string) => {
-      process.stderr.write(chunk);
-    });
-    this.child.on("exit", (code) => {
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(binary, [], {
+        env: cache ? { ...process.env, AMBA_ONEDRIVE_CACHE: cache } : process.env,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    } catch (error) {
       clearCache();
-      const error = new Error(`Amba backend exited${code == null ? "" : ` (${code})`}`);
-      for (const pending of this.pending.values()) {
-        pending.reject(error);
-      }
-      this.pending.clear();
-      this.child = null;
+      throw error;
+    }
+    const session: Session = { child, clearCache, pending: new Map(), buffer: "" };
+    this.current = session;
+    const fail = (error: Error) => this.finish(session, error, true);
+    child.on("error", fail);
+    child.stdin.on("error", fail);
+    child.stdout.on("error", fail);
+    child.stderr.on("error", fail);
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => this.onData(session, chunk));
+    child.stderr.on("data", chunk => process.stderr.write(chunk));
+    child.once("exit", code => {
+      this.finish(session, new Error(`Amba backend exited${code == null ? "" : ` (${code})`}`));
     });
   }
 
-  invoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  // Detach before killing. A late exit or stream error can only settle
+  // requests belonging to this child. Never replay a possibly applied write.
+  private finish(session: Session, error: Error, kill = false) {
+    if (this.current !== session) return;
+    this.current = undefined;
+    for (const pending of session.pending.values()) pending.reject(error);
+    session.pending.clear();
+    if (kill && session.child.pid && !session.child.killed) session.child.kill();
+    session.clearCache();
+  }
+
+  async invoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
     this.start();
-    const child = this.child;
-    if (!child) {
-      return Promise.reject(new Error("Amba backend is not running"));
-    }
-    const id = this.nextId;
-    this.nextId += 1;
-    const payload = `${JSON.stringify({ id, cmd, args })}\n`;
+    const session = this.current;
+    if (!session) throw new Error("Amba backend is not running");
+    const id = this.nextId++;
+    const payload = JSON.stringify({ id, cmd, args }) + "\n";
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      child.stdin.write(payload, (err) => {
-        if (err) {
-          this.pending.delete(id);
-          reject(err);
-        }
-      });
+      session.pending.set(id, { resolve, reject });
+      try {
+        session.child.stdin.write(payload, err => {
+          if (err) this.finish(session, err, true);
+        });
+      } catch (error) {
+        this.finish(session, error instanceof Error ? error : new Error(String(error)), true);
+      }
     });
   }
 
   stop(): void {
-    this.child?.kill();
-    this.clearCloudCache?.();
-    this.child = null;
+    if (this.current) this.finish(this.current, new Error("Amba backend stopped"), true);
   }
 
-  private onData(chunk: string): void {
-    this.buffer += chunk;
-    let newline = this.buffer.indexOf("\n");
-    while (newline >= 0) {
-      const line = this.buffer.slice(0, newline).trim();
-      this.buffer = this.buffer.slice(newline + 1);
-      if (line) {
-        this.handleLine(line);
-      }
-      newline = this.buffer.indexOf("\n");
+  private onData(session: Session, chunk: string): void {
+    if (this.current !== session) return;
+    session.buffer += chunk;
+    let newline = session.buffer.indexOf("\n");
+    while (newline >= 0 && this.current === session) {
+      const line = session.buffer.slice(0, newline).trim();
+      session.buffer = session.buffer.slice(newline + 1);
+      if (line) this.handleLine(session, line);
+      newline = session.buffer.indexOf("\n");
     }
   }
 
-  private handleLine(line: string): void {
+  private handleLine(session: Session, line: string): void {
     let message: {
       id?: number;
       ok?: boolean;
@@ -138,11 +149,11 @@ export class BackendProcess extends EventEmitter {
     if (typeof message.id !== "number") {
       return;
     }
-    const pending = this.pending.get(message.id);
+    const pending = session.pending.get(message.id);
     if (!pending) {
       return;
     }
-    this.pending.delete(message.id);
+    session.pending.delete(message.id);
     if (message.ok) {
       pending.resolve(message.result);
       return;
