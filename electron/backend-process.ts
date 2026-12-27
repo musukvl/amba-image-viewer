@@ -33,6 +33,31 @@ type Session = {
   clearCache: () => void;
 };
 
+type Frame =
+  | { event: "folder-changed" | "folder-watch-error"; payload: unknown }
+  | { id: number; ok: true; result: unknown }
+  | { id: number; ok: false; error: string };
+
+function parseFrame(line: string): Frame | null {
+  let message: Record<string, unknown> | null;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!message || typeof message !== "object") return null;
+  const { event, id, ok, result, error, payload } = message;
+  if ("event" in message) {
+    if ((event === "folder-changed" || event === "folder-watch-error") &&
+        "payload" in message && !("id" in message)) return { event, payload };
+    return null;
+  }
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) return null;
+  if (ok === true && "result" in message) return { id, ok, result };
+  if (ok === false && typeof error === "string") return { id, ok, error };
+  return null;
+}
+
 export class BackendProcess extends EventEmitter {
   private current?: Session;
   private nextId = 1;
@@ -129,24 +154,14 @@ export class BackendProcess extends EventEmitter {
   }
 
   private handleLine(session: Session, line: string): void {
-    let message: {
-      id?: number;
-      ok?: boolean;
-      result?: unknown;
-      error?: string;
-      event?: string;
-      payload?: unknown;
-    };
-    try {
-      message = JSON.parse(line) as typeof message;
-    } catch {
+    const message = parseFrame(line);
+    if (!message) {
+      // The response cannot be attributed safely. Never log the payload or replay a write.
+      this.finish(session, new Error("Invalid backend response. Check file changes before retrying."), true);
       return;
     }
-    if (message.event) {
+    if ("event" in message) {
       this.emit(message.event, message.payload);
-      return;
-    }
-    if (typeof message.id !== "number") {
       return;
     }
     const pending = session.pending.get(message.id);
