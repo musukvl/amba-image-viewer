@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { desktopAvailable, errorMessage, listRoots, loadAppInfo, loadStartupState,
-  openFolder, openPositionEditor, openWith } from "./backend";
+  openDefault, openFolder, openPositionEditor, openWith } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
 import { useFolderMap, useMapScan } from "./useFolderMap";
 import { useLocations } from "./useLocations";
@@ -274,6 +274,11 @@ function App() {
   );
   const menuRename = menu ? menu.rename ?? defaultRename() : null;
   const menuFile = selectionBlocked ? null : menu && openWithTarget(primary, menu.rename?.kind === "file" ? menu.rename.path : undefined, index);
+
+  function openMenuFile(open: (path: string) => Promise<void>) {
+    setMenu(null);
+    if (menuFile) void open(menuFile.path).catch((err) => notify(errorMessage(err), true));
+  }
 
   useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -616,11 +621,9 @@ function App() {
           x={menu.x}
           y={menu.y}
           readOnly={readOnly}
-          openWithName={menuFile?.name}
-          onOpenWith={() => {
-            setMenu(null);
-            if (menuFile) void openWith(menuFile.path).catch((err) => notify(errorMessage(err), true));
-          }}
+          fileName={menuFile?.name}
+          onOpen={() => openMenuFile(openDefault)}
+          onOpenWith={() => openMenuFile(openWith)}
           canRename={canRename(menuRename)}
           renameKind={menuRename?.kind}
           canTransfer={canTransfer}

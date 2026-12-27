@@ -1020,21 +1020,24 @@ input {
   background: #094771;
 }
 
-.context-menu .open-with {
+.context-menu .open-file {
   display: flex;
   align-items: center;
   gap: 18px;
   white-space: nowrap;
+}
+
+.context-menu .open-with {
   border-bottom: 1px solid #414141;
 }
 
-.open-with-name {
+.open-file-name {
   margin-left: auto;
   color: #bdbdbd;
   font-size: 12px;
 }
 
-.open-with:hover .open-with-name {
+.open-file:hover .open-file-name {
   color: white;
 }
 

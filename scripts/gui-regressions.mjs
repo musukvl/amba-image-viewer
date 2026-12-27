@@ -44,6 +44,29 @@ try {
   const treeFolder = folder("sample.jpg", "sample.xmp", ".hidden.jpg");
   await navigate(treeFolder);
   assert.equal(await cards.count(), 1);
+  // Capture the OS handoff without launching a real application on the test machine.
+  async function checkOpen(target, file) {
+    await app.evaluate(({ shell }) => {
+      globalThis.openedFile = new Promise(resolve => {
+        shell.openPath = async path => {
+          resolve(path);
+          return "";
+        };
+      });
+    });
+    await target.click({ button: "right" });
+    const menu = page.locator(".context-menu");
+    await menu.getByRole("button", { name: "Open with…", exact: true }).waitFor();
+    assert.equal(await menu.locator(".open-file-name").textContent(), file);
+    await menu.getByRole("button", { name: "Open", exact: true }).click();
+    await menu.waitFor({ state: "detached" });
+    const opened = await Promise.race([
+      app.evaluate(() => globalThis.openedFile),
+      new Promise(resolve => setTimeout(resolve, 5000).unref()),
+    ]);
+    assert.equal(opened, path.join(treeFolder, file));
+  }
+  await checkOpen(cards.first(), "sample.jpg");
   await options.click();
   assert.equal(await hidden.getAttribute("aria-checked"), "false");
   await hidden.click();
@@ -56,6 +79,9 @@ try {
   const viewer = page.locator(".jpeg-viewer");
   await viewer.waitFor();
   await page.locator(".tree-shot[aria-expanded=true]").first().waitFor();
+  await checkOpen(viewer, "sample.jpg");
+  await checkOpen(page.locator('.tree-label[title="sample.xmp"]'), "sample.xmp");
+  console.log("PASS Open sends the selected gallery, viewer and tree files to the default app");
   await options.click();
   await hidden.focus();
   await key("Escape");

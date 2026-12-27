@@ -1,4 +1,5 @@
 import { app, BrowserWindow, Menu, ipcMain, nativeImage, shell } from "electron";
+import { stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { shellSettings } from "./settings.js";
@@ -142,6 +143,16 @@ app.whenReady().then(() => {
       return thumb.url
         ? { ...thumb, url: versionedMediaUrl(thumb.url, args.revision) }
         : thumb;
+    }
+    if (cmd === "open_default") {
+      // Resolve SMB addresses to native paths and open the original, never a cached preview.
+      const file = await backend.invoke("local_path", { path: args.path });
+      if (typeof file !== "string" || !path.isAbsolute(file) || !(await stat(file)).isFile()) {
+        throw new Error("Open requires an accessible file");
+      }
+      const error = await shell.openPath(file);
+      if (error) throw new Error(error);
+      return;
     }
     if (cmd === "open_with") {
       if (process.platform !== "win32") return backend.invoke(cmd, { path: args.path });

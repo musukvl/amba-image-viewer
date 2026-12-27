@@ -10,7 +10,8 @@ type ContextMenuProps = {
   canDelete: boolean;
   canRename: boolean;
   renameKind?: RenameTarget["kind"];
-  openWithName?: string;
+  fileName?: string;
+  onOpen: () => void;
   onOpenWith: () => void;
   onCopy: () => void;
   onCut: () => void;
@@ -30,7 +31,8 @@ export function ContextMenu({
   canDelete,
   canRename,
   renameKind,
-  openWithName,
+  fileName,
+  onOpen,
   onOpenWith,
   onCopy,
   onCut,
@@ -46,15 +48,18 @@ export function ContextMenu({
     const menu = ref.current!;
     menu.style.left = Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth)) + "px";
     menu.style.top = Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight)) + "px";
-  }, [x, y, openWithName, renameKind]);
+  }, [x, y, fileName, renameKind]);
 
   return (
     <div className="context-menu" ref={ref}>
-      {openWithName && (
-        <button type="button" className="open-with" onClick={onOpenWith} aria-label="Open with…">
-          Open with…
-          <FileName name={openWithName} className="open-with-name" />
-        </button>
+      {fileName && (
+        <>
+          <button type="button" className="open-file" onClick={onOpen} aria-label="Open">
+            Open
+            <FileName name={fileName} className="open-file-name" />
+          </button>
+          <button type="button" className="open-with" onClick={onOpenWith}>Open with…</button>
+        </>
       )}
       <button type="button" disabled={!canTransfer} onClick={onCopy}>
         Copy

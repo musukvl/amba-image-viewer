@@ -133,6 +133,10 @@ export async function readImageUrl(path: string, revision: string): Promise<stri
   return invoke<string>("read_image_url", { path, revision });
 }
 
+export function openDefault(path: string): Promise<void> {
+  return invoke("open_default", { path });
+}
+
 export function openWith(path: string): Promise<void> {
   return invoke("open_with", { path });
 }
