@@ -1442,6 +1442,26 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn shared_sidecar_selection_through_a_directory_alias() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("photos");
+        let alias = root.path().join("alias");
+        fs::create_dir(&source).unwrap();
+        std::os::unix::fs::symlink(&source, &alias).unwrap();
+        for name in ["a.jpg", "a.jpeg", "a.xmp"] {
+            fs::write(source.join(name), name).unwrap();
+        }
+        let paths = ["a.jpg", "a.jpeg"].map(|name| crate::folders::ui_path(&alias.join(name)));
+        for single in &paths {
+            assert_eq!(preview_delete(std::slice::from_ref(single)).unwrap().len(), 1);
+        }
+        let all = preview_delete(&paths).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all.iter().filter(|item| item.path.ends_with("a.xmp")).count(), 1);
+    }
+
+    #[test]
     fn shared_sidecar_survives_partial_move_and_delete_preview() {
         let src = tempfile::tempdir().unwrap();
         let dst = tempfile::tempdir().unwrap();

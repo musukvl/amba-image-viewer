@@ -384,11 +384,14 @@ fn shot_members_for_ops(path: &Path) -> Vec<PathBuf> {
 
 pub fn operation_members(path: &Path, dir: &crate::folder_cache::Directory) -> Vec<PathBuf> {
     let Some(name) = path.file_name() else { return vec![path.to_owned()] };
-    let Some(shot) = dir.shot_for_member(&dir.canonical.join(name)) else {
+    // The shared-sidecar check compares members with the canonical listing.
+    // Resolve only the parent, preserving a selected symlink's own name.
+    let member = dir.canonical.join(name);
+    let Some(shot) = dir.shot_for_member(&member) else {
         return vec![path.to_path_buf()];
     };
     if shot.is_rendering(path) {
-        let mut members = vec![path.to_path_buf()];
+        let mut members = vec![member];
         if let Some(i) = dir.names.jpeg_sidecar(path).filter(|&i| !dir.entries[i].is_dir) {
             members.push(dir.entries[i].native.clone());
         }
@@ -401,7 +404,7 @@ pub fn operation_members(path: &Path, dir: &crate::folder_cache::Directory) -> V
         .chain(shot.jpegs.iter().skip(1))
         .any(|member| member.path.file_name() == path.file_name())
     {
-        return vec![path.to_path_buf()];
+        return vec![member];
     }
     shot.members().map(|m| m.path.clone()).collect()
 }

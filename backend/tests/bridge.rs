@@ -301,9 +301,9 @@ fn viewer_releases_original_for_independent_replace() {
 #[test]
 fn onedrive_is_copy_only_even_via_aliases() {
     let runtime = tempfile::tempdir().unwrap();
-    let root = runtime
-        .path()
-        .join("gvfs/onedrive:host=example.com,user=user");
+    let runtime_alias = runtime.path().join("session");
+    std::os::unix::fs::symlink(runtime.path(), &runtime_alias).unwrap();
+    let root = runtime_alias.join("gvfs/onedrive:host=example.com,user=user");
     let folder = root.join("OneDrive/Я тут");
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join("1.jpg");
@@ -311,7 +311,7 @@ fn onedrive_is_copy_only_even_via_aliases() {
     let link = runtime.path().join("alias");
     std::os::unix::fs::symlink(&folder, &link).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_amba-backend"))
-        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("XDG_RUNTIME_DIR", &runtime_alias)
         .env("GIO_USE_VFS", "local")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -350,7 +350,7 @@ fn onedrive_is_copy_only_even_via_aliases() {
         ] {
             let response = request(cmd, args);
             assert!(
-                response["error"].as_str().unwrap().contains("read-only"),
+                response["error"].as_str().is_some_and(|e| e.contains("read-only")),
                 "{cmd}: {response}"
             );
         }

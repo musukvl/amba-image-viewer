@@ -27,7 +27,12 @@ pub fn mount_root(path: &Path) -> Option<&Path> {
     #[cfg(test)]
     let gvfs = TEST_GVFS.with(|cell| cell.get().cloned()).or(gvfs);
     let gvfs = gvfs?;
-    let relative = path.strip_prefix(gvfs).ok()?;
+    // Permission checks also see the resolved path when XDG_RUNTIME_DIR
+    // is a symlink. Resolve only its parent to avoid probing the FUSE mount.
+    let relative = path.strip_prefix(&gvfs).ok().or_else(|| {
+        let runtime = gvfs.parent()?.canonicalize().ok()?;
+        path.strip_prefix(runtime.join("gvfs")).ok()
+    })?;
     let name = relative.iter().next()?.to_str()?;
     if !name.starts_with("onedrive:") {
         return None;

@@ -945,7 +945,10 @@ mod tests {
         assert_eq!(coords(photo_geo_point(&raw, false).unwrap().unwrap()), (30., 40.));
         assert_eq!(read_metadata(&raw).unwrap().latitude, Some(30.));
         let points = folder_geo_points(&dir, false).unwrap();
-        assert_eq!(points[0].path, crate::folders::ui_path(&raw));
+        // Map markers must identify the same card through directory aliases.
+        let listing = crate::folders::folder_result(&dir, false).unwrap();
+        assert_eq!(listing.shots[0].name, "a");
+        assert_eq!(points[0].path, listing.shots[0].path);
         assert_eq!(points[0].latitude, 30.);
         fs::write(&xmp, r#"<x exif:GPSLatitude="31.5N" exif:GPSLongitude="40E"/>"#).unwrap();
         assert_eq!(read_metadata(&raw).unwrap().latitude, Some(31.5));
