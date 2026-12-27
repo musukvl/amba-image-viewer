@@ -200,6 +200,7 @@ try {
           if (!args.mappedOnly) return ["smb://nas"];
           break;
         case "open_folder":
+          if (args.path === globalThis.delayedOpen?.path) return globalThis.delayedOpen.promise;
           return { path: args.path, entries: [], shots: [], jpegCount: 0, shotCount: 0, itemCount: 0 };
       }
       return pending.get(cmd)?.promise ?? null;
@@ -230,6 +231,32 @@ try {
   await page.getByRole("button", { name: "OneDrive", exact: true }).waitFor();
   assert.equal(await address.inputValue(), homePath);
   console.log("PASS local navigation before discovery and late network restore");
+
+  // Complete the previous request while the next address is being edited.
+  for (const fail of [false, true]) {
+    const slow = "smb://nas/photos/" + (fail ? "missing" : "slow");
+    await app.evaluate((_, path) => {
+      globalThis.delayedOpen = { path, ...Promise.withResolvers() };
+    }, slow);
+    await address.fill(slow);
+    await address.press("Enter");
+    await page.getByText(/opening folder/).waitFor();
+    await address.fill(draft);
+    await key("ArrowLeft");
+    await app.evaluate((_, fail) => {
+      const { path, resolve, reject } = globalThis.delayedOpen;
+      delete globalThis.delayedOpen;
+      if (fail) reject(new Error("Folder unavailable"));
+      else resolve({ path, entries: [], shots: [], jpegCount: 0, shotCount: 0, itemCount: 0 });
+    }, fail);
+    await page.getByText(/opening folder/).waitFor({ state: "hidden" });
+    assert.equal(await address.inputValue(), draft);
+    assert(await address.evaluate(input => document.activeElement === input &&
+      input.selectionStart === input.value.length - 1));
+    await key("Escape");
+    assert.equal(await address.inputValue(), "smb://nas/photos/slow");
+  }
+  console.log("PASS #121 delayed success and failure preserve newer Path edits and caret");
 } finally {
   await app.close();
   fs.rmSync(root, { recursive: true });

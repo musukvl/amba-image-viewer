@@ -78,7 +78,6 @@ function App() {
     refreshFolder,
     captureDestination,
     addressValue,
-    setAddressValue,
     submitAddress,
     goUp,
     setShowHidden,
@@ -429,12 +428,7 @@ function App() {
 
   return (
     <div className="shell">
-      <AddressBar
-        value={addressValue}
-        onChange={setAddressValue}
-        onSubmit={submitAddress}
-        onReset={() => setAddressValue(null)}
-      />
+      <AddressBar value={addressValue} onSubmit={submitAddress} />
 
       <div
         className="main-row"

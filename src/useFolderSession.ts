@@ -33,7 +33,6 @@ export function useFolderSession(
   const [requestedHidden, setRequestedHidden] = useState(() => localStorage.getItem(SHOW_HIDDEN_KEY) === "true");
   const hidden = useRef(requestedHidden);
   const pendingHidden = useRef(requestedHidden);
-  const [addressDraft, setAddressDraft] = useState<string | null>(null);
   const address = formatAddress(session.folder.location?.displayPath ?? currentFolder);
 
   const load = useCallback(
@@ -71,7 +70,6 @@ export function useFolderSession(
           // The address bar releases focus as soon as load resolves. Commit the
           // matching folder and keyboard handlers before accepting shortcuts.
           flushSync(accept);
-          setAddressDraft(null);
           notify("");
         } else accept();
         return folder;
@@ -143,8 +141,7 @@ export function useFolderSession(
       return () => !navigating.current && id === navigationId.current && active.current === folder;
     },
     requestedHidden,
-    addressValue: addressDraft ?? address,
-    setAddressValue: setAddressDraft,
+    addressValue: address,
     submitAddress: async (value: string) => Boolean(await navigateTo(value === address ? currentFolder : value)),
     navigateTo,
     refreshFolder,
