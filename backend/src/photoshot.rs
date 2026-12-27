@@ -554,13 +554,6 @@ mod tests {
     use super::*;
     use std::fs::File;
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("amba-photoshot-{name}"));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     fn touch(dir: &Path, name: &str) {
         File::create(dir.join(name)).unwrap();
     }
@@ -586,7 +579,7 @@ mod tests {
 
     #[test]
     fn processed_jpeg_is_preferred_and_camera_jpeg_remains_viewable() {
-        let dir = temp_dir("prefer-jpg");
+        let (_dir_root, dir) = crate::test_dir();
         touch(&dir, "AAAA.arw");
         touch(&dir, "AAAA.jpg");
         touch(&dir, "AAAA.arw.jpg");
@@ -612,7 +605,7 @@ mod tests {
 
     #[test]
     fn camera_card_does_not_claim_the_shot_sidecar_or_another_capture() {
-        let dir = folders::canonical_directory(&temp_dir("exact-name")).unwrap();
+        let (_dir_root, dir) = crate::test_dir();
         for name in ["A.ARW", "A-1.ARW", "A-1.ARW.jPeG", "A-1.JPG", "A-1.xmp"] {
             touch(&dir, name);
         }
@@ -636,7 +629,7 @@ mod tests {
 
     #[test]
     fn dotted_outputs_group_without_becoming_raw_previews_or_companions() {
-        let dir = folders::canonical_directory(&temp_dir("dotted-outputs")).unwrap();
+        let (_dir_root, dir) = crate::test_dir();
         let stem = "2025-01-25 18-08-08";
         let name = |suffix: &str| format!("{stem}.{suffix}");
         let path = |suffix: &str| folders::ui_path(&dir.join(name(suffix)));
@@ -673,7 +666,7 @@ mod tests {
 
     #[test]
     fn longest_capture_wins_and_jpeg_only_groups_ignore_listing_order() {
-        let dir = temp_dir("nested-dotted");
+        let (_dir_root, dir) = crate::test_dir();
         for name in [
             "A.ARW", "A.v2.ARW", "A.v2.jpg", "A.v2.edit.jpg", "A.v2.md",
             "B.edit.jpeg", "B.jpg", "B.md", "C.edit.jpg",
@@ -695,7 +688,7 @@ mod tests {
 
     #[test]
     fn extra_jpegs_are_separate_renderings() {
-        let dir = folders::canonical_directory(&temp_dir("renderings")).unwrap();
+        let (_dir_root, dir) = crate::test_dir();
         touch(&dir, "AAAA.arw");
         touch(&dir, "AAAA.jpg");
         touch(&dir, "AAAA-crop.jpg");
@@ -783,7 +776,7 @@ mod tests {
 
     #[test]
     fn jpeg_only_files_remain_photoshots() {
-        let dir = temp_dir("jpeg-only");
+        let (_dir_root, dir) = crate::test_dir();
         touch(&dir, "one.jpg");
         touch(&dir, "two.jpeg");
         let entries = folders::list_directory(&dir, false).unwrap();

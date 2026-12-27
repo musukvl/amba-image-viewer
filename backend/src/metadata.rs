@@ -706,14 +706,6 @@ pub fn folder_geo_points(folder: &Path, show_hidden: bool) -> Result<Vec<GeoPoin
 mod tests {
     use std::fs;
     use super::*;
-    use std::path::PathBuf;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("amba-metadata-{name}"));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     fn write_plain_jpeg(path: &Path) {
         let image = image::RgbImage::from_pixel(12, 8, image::Rgb([32, 64, 96]));
@@ -880,7 +872,7 @@ mod tests {
 
     #[test]
     fn default_jpegs_fill_missing_fields_from_the_root_only() {
-        let dir = temp_dir("jpeg-inheritance");
+        let (_dir_root, dir) = crate::test_dir();
         let camera = dir.join("DSC01527.JPG");
         let processed = dir.join("DSC01527.ARW.jpg");
         let edit = dir.join("DSC01527.small.jpg");
@@ -925,7 +917,7 @@ mod tests {
 
     #[test]
     fn raw_group_falls_back_to_jpeg_sidecar_but_prefers_shot_coordinates() {
-        let dir = temp_dir("companion-xmp-position");
+        let (_dir_root, dir) = crate::test_dir();
         let raw = dir.join("a.ARW");
         fs::write(&raw, "raw").unwrap();
         write_plain_jpeg(&dir.join("a.jpg"));
@@ -950,7 +942,7 @@ mod tests {
 
     #[test]
     fn jpeg_ratings_and_coordinates_stay_independent() {
-        let dir = temp_dir("jpeg-independent");
+        let (_dir_root, dir) = crate::test_dir();
         let camera = dir.join("a.jpg");
         let processed = dir.join("a.ARW.jpeg");
         fs::write(dir.join("a.ARW"), b"raw").unwrap();
@@ -970,7 +962,7 @@ mod tests {
 
     #[test]
     fn jpeg_without_raw_uses_its_own_sidecar_then_root() {
-        let dir = temp_dir("jpeg-no-raw");
+        let (_dir_root, dir) = crate::test_dir();
         let path = dir.join("a.ARW.jpg");
         write_plain_jpeg(&path);
         fs::write(dir.join("a.ARW.jpg.xmp"), r#"<rdf:Description xmp:Rating="2"/>"#).unwrap();
@@ -1087,7 +1079,7 @@ mod tests {
 
     #[test]
     fn directory_metadata_reports_current_folder_file_size() {
-        let dir = temp_dir("folder-size");
+        let (_dir_root, dir) = crate::test_dir();
         fs::write(dir.join("one.jpg"), vec![1, 2, 3, 4]).unwrap();
         fs::write(dir.join("two.txt"), vec![5, 6]).unwrap();
         fs::create_dir(dir.join("nested")).unwrap();
@@ -1099,7 +1091,7 @@ mod tests {
 
     #[test]
     fn sidecar_unreadable_still_returns_filesystem_and_sets_xmp_error() {
-        let dir = temp_dir("sidecar-unreadable");
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("photo.jpg");
         write_plain_jpeg(&jpeg);
         fs::create_dir(dir.join("photo.jpg.xmp")).unwrap();
@@ -1120,7 +1112,7 @@ mod tests {
 
     #[test]
     fn raw_sidecar_position_wins_in_both_inspector_and_map() {
-        let dir = temp_dir("gps-conflict");
+        let (_dir_root, dir) = crate::test_dir();
         let file = dir.join("a.ARW");
         fs::write(&file, b"raw").unwrap();
         write_gps_jpeg(&dir.join("a.jpg"), 10, false);
@@ -1133,7 +1125,7 @@ mod tests {
 
     #[test]
     fn editing_jpeg_exif_preserves_altitude_and_takes_priority_over_stale_sidecars() {
-        let dir = temp_dir("gps-exif");
+        let (_dir_root, dir) = crate::test_dir();
         let path = dir.join("a.jpg");
         write_gps_jpeg(&path, 42, true);
         fs::write(dir.join("a.xmp"), r#"<rdf:Description exif:GPSLatitude="30N" exif:GPSLongitude="40E"/>"#).unwrap();
@@ -1147,7 +1139,7 @@ mod tests {
 
     #[test]
     fn gps_altitude_below_sea_level_is_negative() {
-        let dir = temp_dir("gps-below");
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("below.jpg");
         write_gps_jpeg(&jpeg, 12, true);
         let metadata = read_metadata(&jpeg).unwrap();
@@ -1158,7 +1150,7 @@ mod tests {
 
     #[test]
     fn gps_altitude_above_sea_level_stays_positive() {
-        let dir = temp_dir("gps-above");
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("above.jpg");
         write_gps_jpeg(&jpeg, 40, false);
         let metadata = read_metadata(&jpeg).unwrap();
@@ -1167,7 +1159,7 @@ mod tests {
 
     #[test]
     fn folder_geo_points_skips_unreadable_jpeg() {
-        let dir = temp_dir("geo-skip");
+        let (_dir_root, dir) = crate::test_dir();
         let good = dir.join("good.jpg");
         write_gps_jpeg(&good, 10, false);
         #[cfg(unix)]
@@ -1186,7 +1178,7 @@ mod tests {
 
     #[test]
     fn missing_jpeg_reports_disappeared_during_open() {
-        let dir = temp_dir("jpeg-gone");
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("gone.jpg");
         let err = read_metadata(&jpeg).unwrap_err();
         assert_eq!(err, "File disappeared during open");
@@ -1194,7 +1186,7 @@ mod tests {
 
     #[test]
     fn jpeg_bit_depth_is_filled_from_decoder() {
-        let dir = temp_dir("bit-depth");
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("plain.jpg");
         write_plain_jpeg(&jpeg);
         let metadata = read_metadata(&jpeg).unwrap();
@@ -1234,7 +1226,7 @@ mod tests {
 
     #[test]
     fn arw_metadata_falls_back_when_ifd_is_beyond_prefix() {
-        let dir = temp_dir("late-ifd");
+        let (_dir_root, dir) = crate::test_dir();
         let file = dir.join("late.arw");
         let mut bytes = b"II*\0".to_vec();
         let offset = GPS_HEADER_LIMIT as u32 + 64;

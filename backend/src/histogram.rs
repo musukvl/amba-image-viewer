@@ -95,9 +95,7 @@ mod tests {
 
     #[test]
     fn histogram_counts_solid_color_pixels() {
-        let dir = std::env::temp_dir().join("amba-histogram-solid");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let (_root, dir) = crate::test_dir();
         let path = dir.join("red.jpg");
         image::RgbImage::from_pixel(8, 8, image::Rgb([200, 10, 10]))
             .save(&path)
@@ -110,9 +108,7 @@ mod tests {
 
     #[test]
     fn undecodable_jpeg_reports_an_error() {
-        let dir = std::env::temp_dir().join("amba-histogram-bad");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let (_root, dir) = crate::test_dir();
         let path = dir.join("bad.jpg");
         fs::write(&path, b"not-a-jpeg").unwrap();
         let err = image_histogram(&path).unwrap_err();

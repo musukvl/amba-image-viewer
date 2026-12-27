@@ -96,9 +96,7 @@ mod tests {
 
     #[test]
     fn reading_a_watched_folder_does_not_emit_folder_changed() {
-        let dir = std::env::temp_dir().join("amba-watch-self-read");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let (_root, dir) = crate::test_dir();
         let jpeg = dir.join("photo.jpg");
         fs::write(&jpeg, b"jpeg-bytes").unwrap();
 

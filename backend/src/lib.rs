@@ -29,6 +29,15 @@ mod thumbnails;
 mod watch;
 mod workers;
 
+// Keep the owner in the caller's scope even when a test needs an owned,
+// canonical path for the same directory (notably for aliases on macOS).
+#[cfg(test)]
+fn test_dir() -> (tempfile::TempDir, std::path::PathBuf) {
+    let owner = tempfile::tempdir().unwrap();
+    let path = folders::canonical_directory(owner.path()).unwrap();
+    (owner, path)
+}
+
 use std::{
     io::{self, BufRead, Write},
     path::PathBuf,

@@ -157,8 +157,7 @@ mod tests {
 
     #[test]
     fn missing_last_folder_falls_back_to_home() {
-        let home = std::env::temp_dir().join("amba-home-fallback");
-        fs::create_dir_all(&home).unwrap();
+        let (_root, home) = crate::test_dir();
         let missing = home.join("does-not-exist");
         let (resolved, missing_flag) =
             resolve_startup_folder(Some(missing.to_str().unwrap()), &home);
@@ -168,7 +167,7 @@ mod tests {
 
     #[test]
     fn existing_last_folder_is_restored() {
-        let home = std::env::temp_dir().join("amba-home-restore");
+        let (_root, home) = crate::test_dir();
         let last = home.join("pictures");
         fs::create_dir_all(&last).unwrap();
         let (resolved, missing_flag) = resolve_startup_folder(Some(last.to_str().unwrap()), &home);
@@ -178,7 +177,8 @@ mod tests {
 
     #[test]
     fn explicit_folder_and_file_override_restore_and_match_the_listing() {
-        let dir = std::env::temp_dir().join("amba launch #1");
+        let (_root, base) = crate::test_dir();
+        let dir = base.join("amba launch #1");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join(".Öö.txt");
         fs::write(&file, b"example").unwrap();

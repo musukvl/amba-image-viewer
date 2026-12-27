@@ -414,9 +414,7 @@ mod tests {
 
     #[test]
     fn projections_and_members_follow_snapshot_invalidation() {
-        let dir = std::env::temp_dir().join("amba-snapshot-index");
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let (_root, dir) = crate::test_dir();
         for name in ["a.arw", "a.jpg", "a-edit.jpg", "a.xmp"] {
             fs::write(dir.join(name), name).unwrap();
         }

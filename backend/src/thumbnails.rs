@@ -855,15 +855,16 @@ mod tests {
 
     struct CacheHomeGuard {
         dir: PathBuf,
+        _root: tempfile::TempDir,
     }
 
     impl CacheHomeGuard {
-        fn new(name: &str) -> Self {
-            let dir = temp_dir(&format!("xdg-{name}"));
+        fn new() -> Self {
+            let (root, dir) = crate::test_dir();
             TEST_THUMBNAIL_ROOT.with(|slot| {
                 *slot.borrow_mut() = Some(dir.join("thumbnails"));
             });
-            Self { dir }
+            Self { dir, _root: root }
         }
     }
 
@@ -873,13 +874,6 @@ mod tests {
                 *slot.borrow_mut() = None;
             });
         }
-    }
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("amba-thumbs-{name}"));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
     }
 
     fn write_plain_jpeg(path: &Path, color: [u8; 3]) {
@@ -987,8 +981,8 @@ mod tests {
 
     #[test]
     fn generated_cache_lives_under_os_temp_dir() {
-        let _cache = CacheHomeGuard::new("tmp-cache");
-        let dir = temp_dir("tmp-cache");
+        let _cache = CacheHomeGuard::new();
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("plain.jpg");
         write_plain_jpeg(&jpeg, [9, 8, 7]);
         let result = load_thumbnail(&jpeg).unwrap();
@@ -1018,8 +1012,8 @@ mod tests {
 
     #[test]
     fn stale_generated_cache_does_not_skip_embedded_thumbnail() {
-        let _cache = CacheHomeGuard::new("embedded-first");
-        let dir = temp_dir("embedded-first");
+        let _cache = CacheHomeGuard::new();
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("with-thumb.jpg");
         write_plain_jpeg(&jpeg, [1, 2, 3]);
         let generated = load_thumbnail(&jpeg).unwrap();
@@ -1053,8 +1047,8 @@ mod tests {
 
     #[test]
     fn fresh_generated_cache_hit_skips_undecodable_jpeg_body() {
-        let _cache = CacheHomeGuard::new("generated-skip-decode");
-        let dir = temp_dir("generated-skip-decode");
+        let _cache = CacheHomeGuard::new();
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("plain.jpg");
         let mut body = vec![0xFF, 0xD8, 0xFF, 0xD9];
         body.extend(std::iter::repeat(0x11).take(64));
@@ -1078,8 +1072,8 @@ mod tests {
 
     #[test]
     fn changed_mtime_invalidates_generated_cache_entry() {
-        let cache = CacheHomeGuard::new("mtime-invalidate");
-        let dir = temp_dir("mtime-invalidate");
+        let cache = CacheHomeGuard::new();
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("plain.jpg");
         write_plain_jpeg(&jpeg, [4, 5, 6]);
         fs::write(cache.dir.join("thumbnails"), b"not-a-dir").unwrap();
@@ -1118,8 +1112,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn os_cache_hit_returns_valid_freedesktop_thumbnail() {
-        let cache = CacheHomeGuard::new("os-hit");
-        let dir = temp_dir("os-hit");
+        let cache = CacheHomeGuard::new();
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("plain.jpg");
         write_plain_jpeg(&jpeg, [11, 22, 33]);
         let first = load_thumbnail(&jpeg).unwrap();
@@ -1141,8 +1135,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn stale_os_thumbnail_is_treated_as_a_miss() {
-        let _cache = CacheHomeGuard::new("os-stale");
-        let dir = temp_dir("os-stale");
+        let _cache = CacheHomeGuard::new();
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("plain.jpg");
         write_plain_jpeg(&jpeg, [40, 41, 42]);
         let first = load_thumbnail(&jpeg).unwrap();
@@ -1168,8 +1162,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn unwritable_os_cache_falls_back_to_tmp_generation() {
-        let cache = CacheHomeGuard::new("os-fallback");
-        let dir = temp_dir("os-fallback");
+        let cache = CacheHomeGuard::new();
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("plain.jpg");
         write_plain_jpeg(&jpeg, [70, 71, 72]);
         fs::create_dir_all(&cache.dir).unwrap();

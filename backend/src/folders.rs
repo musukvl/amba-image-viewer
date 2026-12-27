@@ -381,13 +381,6 @@ mod tests {
     use super::*;
     use std::fs::{self, File};
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("amba-folders-{name}"));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     fn sample_entry(name: &str, is_dir: bool) -> FolderEntry {
         FolderEntry {
             name: name.into(),
@@ -442,7 +435,7 @@ mod tests {
 
     #[test]
     fn hidden_dotfiles_are_detected() {
-        let dir = temp_dir("hidden");
+        let (_dir_root, dir) = crate::test_dir();
         let hidden = dir.join(".secret");
         let visible = dir.join("visible.txt");
         File::create(&hidden).unwrap();
@@ -455,7 +448,7 @@ mod tests {
 
     #[test]
     fn listing_omits_hidden_files_by_default() {
-        let dir = temp_dir("list-hidden");
+        let (_dir_root, dir) = crate::test_dir();
         File::create(dir.join(".secret")).unwrap();
         File::create(dir.join("visible.txt")).unwrap();
         let hidden = list_directory(&dir, false).unwrap();
@@ -481,7 +474,7 @@ mod tests {
 
     #[test]
     fn listing_validates_missing_and_file_paths() {
-        let dir = temp_dir("list-validate");
+        let (_dir_root, dir) = crate::test_dir();
         let file = dir.join("notes.txt");
         File::create(&file).unwrap();
         assert_eq!(
@@ -536,7 +529,7 @@ mod tests {
         {
             use std::ffi::OsString;
             use std::os::unix::ffi::OsStringExt;
-            let dir = canonical_directory(&temp_dir("non-utf8")).unwrap();
+            let (_dir_root, dir) = crate::test_dir();
             let name = OsString::from_vec(vec![b'p', 0xff, b'.', b'j', b'p', b'g']);
             let path = dir.join(&name);
             assert_eq!(decode_ui_path(&ui_path(&path)), path);
@@ -596,7 +589,7 @@ mod tests {
                 }
             }
 
-            let dir = temp_dir("list-denied");
+            let (_dir_root, dir) = crate::test_dir();
             File::create(dir.join("secret.txt")).unwrap();
             let _restore = RestorePerms(dir.clone());
             if fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).is_err() {

@@ -390,14 +390,6 @@ fn set_photo_positions(paths: &[String], latitude: f64, longitude: f64) -> Resul
 mod tests {
     use super::*;
     use crate::metadata;
-    use std::path::PathBuf;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("amba-gps-write-{name}"));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     fn jpeg(path: &Path) {
         image::RgbImage::from_pixel(12, 8, image::Rgb([10, 20, 30]))
@@ -413,7 +405,7 @@ mod tests {
 
     #[test]
     fn existing_sidecar_is_never_overwritten_during_create() {
-        let dir = temp_dir("create-conflict");
+        let (_dir_root, dir) = crate::test_dir();
         let file = dir.join("A.xmp");
         fs::write(&file, "other edits").unwrap();
         assert!(replace_file(&file, b"new", None).is_err());
@@ -425,7 +417,7 @@ mod tests {
     #[test]
     fn short_sharing_violation_retries_the_staged_file() {
         use std::os::windows::fs::OpenOptionsExt;
-        let dir = temp_dir("brief-lock");
+        let (_dir_root, dir) = crate::test_dir();
         let file = dir.join("A.xmp");
         fs::write(&file, "before").unwrap();
         let reader = fs::File::options()
@@ -447,7 +439,7 @@ mod tests {
     #[test]
     fn retry_does_not_replace_another_editors_changes() {
         use std::os::windows::fs::OpenOptionsExt;
-        let dir = temp_dir("changed-during-lock");
+        let (_dir_root, dir) = crate::test_dir();
         let file = dir.join("A.xmp");
         fs::write(&file, "other edits").unwrap();
         let _reader = fs::File::options()
@@ -465,7 +457,7 @@ mod tests {
     #[test]
     fn persistent_lock_names_the_xmp_and_preserves_every_original() {
         use std::os::windows::fs::OpenOptionsExt;
-        let dir = temp_dir("persistent-lock");
+        let (_dir_root, dir) = crate::test_dir();
         let raw = dir.join("A.ARW");
         let sidecar = dir.join("A.xmp");
         let photo = dir.join("A.ARW.jpg");
@@ -604,7 +596,7 @@ mod tests {
 
     #[test]
     fn standalone_jpeg_uses_exif_only() {
-        let dir = temp_dir("jpeg");
+        let (_dir_root, dir) = crate::test_dir();
         let file = dir.join("photo.jpg");
         jpeg(&file);
         set_photo_positions(&[folders::ui_path(&file)], 59.437, 24.7536).unwrap();
@@ -614,7 +606,7 @@ mod tests {
 
     #[test]
     fn all_companions_receive_exif_once_and_raw_stays_intact() {
-        let dir = temp_dir("shot");
+        let (_dir_root, dir) = crate::test_dir();
         let raw = dir.join("DSC06315.ARW");
         fs::write(&raw, b"camera original").unwrap();
         let processed = dir.join("DSC06315.ARW.JPEG");
@@ -650,7 +642,7 @@ mod tests {
 
     #[test]
     fn processed_jpeg_uses_capture_stem_and_migrates_legacy_xmp_on_edit() {
-        let dir = temp_dir("legacy");
+        let (_dir_root, dir) = crate::test_dir();
         let raw = dir.join("name.with.dots.ARW");
         let processed = dir.join("name.with.dots.ARW.jpg");
         let legacy = dir.join("name.with.dots.ARW.xmp");
@@ -677,7 +669,7 @@ mod tests {
 
     #[test]
     fn existing_canonical_xmp_is_preserved_and_conflicting_legacy_is_backed_up() {
-        let dir = temp_dir("conflict");
+        let (_dir_root, dir) = crate::test_dir();
         let raw = dir.join("A.arw");
         fs::write(&raw, b"original").unwrap();
         fs::write(dir.join("A.ARW.xmp"), b"legacy edits").unwrap();
@@ -702,7 +694,7 @@ mod tests {
 
     #[test]
     fn identical_legacy_sidecar_is_removed_without_a_backup() {
-        let dir = temp_dir("duplicate");
+        let (_dir_root, dir) = crate::test_dir();
         let raw = dir.join("A.ARW");
         fs::write(&raw, b"raw").unwrap();
         for name in ["A.ARW.xmp", "A.xmp"] {
@@ -718,7 +710,7 @@ mod tests {
 
     #[test]
     fn invalid_xmp_is_never_replaced() {
-        let dir = temp_dir("invalid");
+        let (_dir_root, dir) = crate::test_dir();
         let raw = dir.join("A.ARW");
         let legacy = dir.join("A.ARW.xmp");
         fs::write(&raw, b"raw").unwrap();
@@ -734,7 +726,7 @@ mod tests {
 
     #[test]
     fn write_failure_is_reported_and_remaining_photos_are_still_written() {
-        let dir = temp_dir("partial");
+        let (_dir_root, dir) = crate::test_dir();
         let good = dir.join("good.jpg");
         let bad = dir.join("bad.jpg");
         image::RgbImage::from_pixel(12, 8, image::Rgb([10, 20, 30]))
@@ -759,7 +751,7 @@ mod tests {
 
     #[test]
     fn arw_only_shot_creates_sidecar_with_coordinates() {
-        let dir = temp_dir("arw-only");
+        let (_dir_root, dir) = crate::test_dir();
         let arw = dir.join("ONLY.ARW");
         fs::write(&arw, b"camera original").unwrap();
         let before = fs::read(&arw).unwrap();

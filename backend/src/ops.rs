@@ -824,13 +824,6 @@ mod tests {
     use super::*;
     use std::fs::File;
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("amba-ops-{name}"));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        crate::folders::canonical_directory(&dir).unwrap()
-    }
-
     #[test]
     fn changed_second_conflict_cancels_the_whole_review_before_writes() {
         let src = tempfile::tempdir().unwrap();
@@ -1168,7 +1161,7 @@ mod tests {
 
     #[test]
     fn keep_both_adds_numeric_suffix() {
-        let dir = temp_dir("keep-both");
+        let (_dir_root, dir) = crate::test_dir();
         let dest = dir.join("photo.jpg");
         File::create(&dest).unwrap();
         let next = keep_both_path(&dest);
@@ -1197,7 +1190,7 @@ mod tests {
 
     #[test]
     fn rename_trims_surrounding_spaces() {
-        let dir = temp_dir("rename-trim");
+        let (_dir_root, dir) = crate::test_dir();
         let source = dir.join("photo.jpg");
         File::create(&source).unwrap();
         rename_target(&source, " trip.jpg ", "file").unwrap();
@@ -1216,7 +1209,7 @@ mod tests {
 
     #[test]
     fn case_only_rename_changes_the_stored_name() {
-        let dir = temp_dir("rename-case");
+        let (_dir_root, dir) = crate::test_dir();
         let source = dir.join("photo.jpg");
         File::create(&source).unwrap();
         File::create(dir.join("photo.jpg.xmp")).unwrap();
@@ -1227,7 +1220,7 @@ mod tests {
 
     #[test]
     fn rename_to_the_same_name_keeps_the_file() {
-        let dir = temp_dir("rename-same");
+        let (_dir_root, dir) = crate::test_dir();
         let source = dir.join("photo.jpg");
         File::create(&source).unwrap();
         rename_target(&source, "photo.jpg", "file").unwrap();
@@ -1237,7 +1230,7 @@ mod tests {
 
     #[test]
     fn rename_conflict_is_rejected() {
-        let dir = temp_dir("rename-conflict");
+        let (_dir_root, dir) = crate::test_dir();
         let source = dir.join("photo.jpg");
         let dest = dir.join("trip.jpg");
         File::create(&source).unwrap();
@@ -1250,7 +1243,7 @@ mod tests {
 
     #[test]
     fn rename_jpeg_also_renames_full_name_sidecar() {
-        let dir = temp_dir("rename-sidecar");
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("photo.jpg");
         File::create(&jpeg).unwrap();
         File::create(dir.join("photo.jpg.xmp")).unwrap();
@@ -1263,7 +1256,7 @@ mod tests {
 
     #[test]
     fn rename_jpeg_preserves_stem_sidecar_style() {
-        let dir = temp_dir("rename-stem-sidecar");
+        let (_dir_root, dir) = crate::test_dir();
         let jpeg = dir.join("photo.jpg");
         File::create(&jpeg).unwrap();
         File::create(dir.join("photo.xmp")).unwrap();
@@ -1275,7 +1268,7 @@ mod tests {
 
     #[test]
     fn copy_folder_into_itself_fails() {
-        let dir = temp_dir("copy-self");
+        let (_dir_root, dir) = crate::test_dir();
         let nested = dir.join("album");
         fs::create_dir(&nested).unwrap();
         let err = copy_paths(
@@ -1294,8 +1287,8 @@ mod tests {
 
     #[test]
     fn copy_jpeg_also_copies_paired_sidecar() {
-        let src = temp_dir("copy-sidecar-src");
-        let dest = temp_dir("copy-sidecar-dest");
+        let (_src_root, src) = crate::test_dir();
+        let (_dest_root, dest) = crate::test_dir();
         write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"jpeg-a", b"xmp-a");
         copy_paths(
             &[src.join("photo.jpg").to_string_lossy().into_owned()],
@@ -1311,8 +1304,8 @@ mod tests {
 
     #[test]
     fn move_jpeg_also_moves_paired_sidecar() {
-        let src = temp_dir("move-sidecar-src");
-        let dest = temp_dir("move-sidecar-dest");
+        let (_src_root, src) = crate::test_dir();
+        let (_dest_root, dest) = crate::test_dir();
         write_pair(&src, "photo.jpg", "photo.xmp", b"jpeg-b", b"xmp-b");
         move_paths(
             &[src.join("photo.jpg").to_string_lossy().into_owned()],
@@ -1328,8 +1321,8 @@ mod tests {
 
     #[test]
     fn copy_skip_leaves_destination_unchanged() {
-        let src = temp_dir("copy-skip-src");
-        let dest = temp_dir("copy-skip-dest");
+        let (_src_root, src) = crate::test_dir();
+        let (_dest_root, dest) = crate::test_dir();
         write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"new-jpeg", b"new-xmp");
         write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old-jpeg", b"old-xmp");
         let result = copy_paths(
@@ -1345,8 +1338,8 @@ mod tests {
 
     #[test]
     fn copy_replace_overwrites_jpeg_and_sidecar() {
-        let src = temp_dir("copy-replace-src");
-        let dest = temp_dir("copy-replace-dest");
+        let (_src_root, src) = crate::test_dir();
+        let (_dest_root, dest) = crate::test_dir();
         write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"new-jpeg", b"new-xmp");
         write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old-jpeg", b"old-xmp");
         copy_paths(
@@ -1361,8 +1354,8 @@ mod tests {
 
     #[test]
     fn copy_keep_both_renames_jpeg_and_sidecar() {
-        let src = temp_dir("copy-keep-src");
-        let dest = temp_dir("copy-keep-dest");
+        let (_src_root, src) = crate::test_dir();
+        let (_dest_root, dest) = crate::test_dir();
         write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"new-jpeg", b"new-xmp");
         write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old-jpeg", b"old-xmp");
         copy_paths(
@@ -1381,8 +1374,8 @@ mod tests {
 
     #[test]
     fn move_skip_replace_and_keep_both_honor_sidecar_conflicts() {
-        let skip_src = temp_dir("move-skip-src");
-        let skip_dest = temp_dir("move-skip-dest");
+        let (_skip_src_root, skip_src) = crate::test_dir();
+        let (_skip_dest_root, skip_dest) = crate::test_dir();
         write_pair(&skip_src, "photo.jpg", "photo.jpg.xmp", b"new", b"new-x");
         write_pair(&skip_dest, "photo.jpg", "photo.jpg.xmp", b"old", b"old-x");
         move_paths(
@@ -1394,8 +1387,8 @@ mod tests {
         assert!(skip_src.join("photo.jpg").exists());
         assert_eq!(fs::read(skip_dest.join("photo.jpg")).unwrap(), b"old");
 
-        let replace_src = temp_dir("move-replace-src");
-        let replace_dest = temp_dir("move-replace-dest");
+        let (_replace_src_root, replace_src) = crate::test_dir();
+        let (_replace_dest_root, replace_dest) = crate::test_dir();
         write_pair(&replace_src, "photo.jpg", "photo.jpg.xmp", b"new", b"new-x");
         write_pair(
             &replace_dest,
@@ -1417,8 +1410,8 @@ mod tests {
             b"new-x"
         );
 
-        let keep_src = temp_dir("move-keep-src");
-        let keep_dest = temp_dir("move-keep-dest");
+        let (_keep_src_root, keep_src) = crate::test_dir();
+        let (_keep_dest_root, keep_dest) = crate::test_dir();
         write_pair(&keep_src, "photo.jpg", "photo.jpg.xmp", b"new", b"new-x");
         write_pair(&keep_dest, "photo.jpg", "photo.jpg.xmp", b"old", b"old-x");
         move_paths(
@@ -1438,8 +1431,8 @@ mod tests {
 
     #[test]
     fn preview_conflicts_includes_sidecar_destination() {
-        let src = temp_dir("preview-src");
-        let dest = temp_dir("preview-dest");
+        let (_src_root, src) = crate::test_dir();
+        let (_dest_root, dest) = crate::test_dir();
         write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"jpeg", b"xmp");
         fs::write(dest.join("photo.jpg.xmp"), b"existing-xmp").unwrap();
         let conflicts = plan_transfer(
@@ -1538,7 +1531,7 @@ mod tests {
 
     #[test]
     fn clipboard_round_trip_duplicates_a_photoshot_once_in_place() {
-        let dir = temp_dir("clipboard-shot");
+        let (_dir_root, dir) = crate::test_dir();
         let raw = dir.join("shot.ARW");
         write_pair(&dir, "shot.jpg", "shot.xmp", b"jpeg", b"xmp");
         fs::write(&raw, b"raw").unwrap();
@@ -1559,7 +1552,7 @@ mod tests {
 
     #[test]
     fn copy_into_same_folder_keeps_original_file() {
-        let dir = temp_dir("copy-same-file");
+        let (_dir_root, dir) = crate::test_dir();
         let source = dir.join("photo.jpg");
         fs::write(&source, b"original-bytes").unwrap();
         copy_paths(
@@ -1577,7 +1570,7 @@ mod tests {
 
     #[test]
     fn copy_folder_into_parent_keeps_original_tree() {
-        let dir = temp_dir("copy-same-folder");
+        let (_dir_root, dir) = crate::test_dir();
         let album = dir.join("album");
         fs::create_dir(&album).unwrap();
         fs::write(album.join("photo.jpg"), b"nested-bytes").unwrap();
@@ -1596,8 +1589,8 @@ mod tests {
 
     #[test]
     fn copy_replace_keeps_destination_when_source_cannot_be_read() {
-        let src = temp_dir("copy-replace-fail-src");
-        let dest = temp_dir("copy-replace-fail-dest");
+        let (_src_root, src) = crate::test_dir();
+        let (_dest_root, dest) = crate::test_dir();
         let source = src.join("photo.jpg");
         let dest_file = dest.join("photo.jpg");
         fs::write(&source, b"new-jpeg").unwrap();
@@ -1632,7 +1625,7 @@ mod tests {
 
     #[test]
     fn replace_refuses_folder_that_contains_the_source() {
-        let dir = temp_dir("replace-nested");
+        let (_dir_root, dir) = crate::test_dir();
         let album = dir.join("Album");
         let inner = album.join("Album");
         fs::create_dir_all(&inner).unwrap();
@@ -1651,8 +1644,8 @@ mod tests {
 
     #[test]
     fn copy_replace_drops_old_sidecar_when_replacement_has_none() {
-        let src = temp_dir("copy-replace-sidecar-src");
-        let dest = temp_dir("copy-replace-sidecar-dest");
+        let (_src_root, src) = crate::test_dir();
+        let (_dest_root, dest) = crate::test_dir();
         fs::write(src.join("photo.jpg"), b"new-jpeg").unwrap();
         write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old-jpeg", b"old-xmp");
         copy_paths(
@@ -1667,8 +1660,8 @@ mod tests {
 
     #[test]
     fn move_jpeg_and_its_sidecar_together() {
-        let src = temp_dir("move-pair-src");
-        let dest = temp_dir("move-pair-dest");
+        let (_src_root, src) = crate::test_dir();
+        let (_dest_root, dest) = crate::test_dir();
         write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"jpeg-c", b"xmp-c");
         move_paths(
             &[
@@ -1687,7 +1680,7 @@ mod tests {
 
     #[test]
     fn delete_jpeg_also_deletes_paired_sidecar() {
-        let dir = temp_dir("delete-sidecar");
+        let (_dir_root, dir) = crate::test_dir();
         write_pair(&dir, "photo.jpg", "photo.jpg.xmp", b"jpeg", b"xmp");
         let paths = &[dir.join("photo.jpg").to_string_lossy().into_owned()];
         delete_paths(paths, &preview_delete(paths).unwrap()).unwrap();
@@ -1747,7 +1740,7 @@ mod tests {
 
     #[test]
     fn rename_shot_preserves_all_suffixes_and_leaves_other_renderings_alone() {
-        let dir = temp_dir("rename-all-members");
+        let (_dir_root, dir) = crate::test_dir();
         let suffixes = [".ARW", ".ARW.jpg", ".JPG", ".xmp", ".ARW.xmp", ".md", ".edit.small.JPG"];
         for suffix in suffixes {
             fs::write(dir.join(format!("DSC1{suffix}")), suffix).unwrap();
@@ -1767,7 +1760,7 @@ mod tests {
 
     #[test]
     fn rename_shot_checks_all_collisions_before_renaming_anything() {
-        let dir = temp_dir("rename-shot-conflict");
+        let (_dir_root, dir) = crate::test_dir();
         for name in ["DSC1.ARW", "DSC1.ARW.jpg", "DSC1.xmp", "Snow.xmp"] {
             fs::write(dir.join(name), name).unwrap();
         }
@@ -1783,7 +1776,7 @@ mod tests {
 
     #[test]
     fn rename_folder_and_single_file_keep_other_members_intact() {
-        let dir = temp_dir("rename-folder");
+        let (_dir_root, dir) = crate::test_dir();
         let old = dir.join("old");
         let new = dir.join("new");
         fs::create_dir(&old).unwrap();
@@ -1802,7 +1795,7 @@ mod tests {
 
     #[test]
     fn delete_plan_deduplicates_and_requires_reconfirmation_when_members_change() {
-        let dir = temp_dir("delete-plan");
+        let (_dir_root, dir) = crate::test_dir();
         let raw = dir.join("a.arw");
         let jpeg = dir.join("a.jpg");
         let rendering = dir.join("a-edit.jpg");
@@ -1835,7 +1828,7 @@ mod tests {
 
     #[test]
     fn delete_photoshot_removes_arw_jpeg_and_sidecar() {
-        let dir = temp_dir("delete-shot");
+        let (_dir_root, dir) = crate::test_dir();
         fs::write(dir.join("AAAA.arw"), b"arw-bytes").unwrap();
         fs::write(dir.join("AAAA.jpg"), b"jpeg-bytes").unwrap();
         fs::write(dir.join("AAAA.xmp"), b"<x:xmpmeta></x:xmpmeta>").unwrap();
@@ -1849,7 +1842,7 @@ mod tests {
 
     #[test]
     fn delete_requires_fresh_confirmation_if_a_file_becomes_a_folder() {
-        let dir = temp_dir("delete-type");
+        let (_dir_root, dir) = crate::test_dir();
         let target = dir.join("item");
         fs::write(&target, b"file").unwrap();
         let paths = [crate::folders::ui_path(&target)];
@@ -1873,7 +1866,7 @@ mod tests {
 
     #[test]
     fn deleting_alternate_jpeg_leaves_the_rest_of_the_shot_alone() {
-        let dir = temp_dir("delete-alternate");
+        let (_dir_root, dir) = crate::test_dir();
         for name in ["DSC.ARW", "DSC.ARW.jpg", "DSC.jpg", "DSC.xmp"] {
             fs::write(dir.join(name), b"member").unwrap();
         }
