@@ -257,6 +257,16 @@ pub fn shot_for_path(path: &Path) -> Option<Photoshot> {
     dir.shot_for_member(&member).cloned()
 }
 
+// Only preview reads may use the last listing. A transfer must still
+// revalidate the current source, even if its preview is already cached.
+#[cfg(target_os = "linux")]
+pub(crate) fn listed_cloud_file(path: &Path) -> Option<FolderEntry> {
+    let guard = cache().lock().ok()?;
+    let dir = &guard.get(&(path.parent()?.to_owned(), true))?.directory;
+    let index = dir.names.get(path.file_name()?, false)?;
+    dir.entries.get(index).filter(|e| !e.is_dir && e.native == path).cloned()
+}
+
 pub fn cached_metadata(shot: &Photoshot, stamp: &str) -> Option<FileMetadata> {
     let parent = shot.path.parent()?;
     let canonical = canonical_folder(parent).ok()?;

@@ -142,7 +142,7 @@ impl Names {
             .and_modify(|v| *v = None)
             .or_insert(Some(i));
     }
-    fn get(&self, name: &OsStr, fold: bool) -> Option<usize> {
+    pub(crate) fn get(&self, name: &OsStr, fold: bool) -> Option<usize> {
         self.exact.get(name).copied().or_else(|| {
             if fold {
                 self.folded

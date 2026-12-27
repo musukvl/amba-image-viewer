@@ -339,7 +339,7 @@ fn linux_thumbnail_root() -> Option<PathBuf> {
 fn file_mtime_secs(path: &Path) -> Option<u64> {
     #[cfg(target_os = "linux")]
     if crate::storage::is_onedrive(path) {
-        return crate::onedrive::info(path)
+        return crate::onedrive::preview_info(path)
             .ok()?
             .modified_ms
             .map(|ms| ms as u64 / 1000);
@@ -451,11 +451,11 @@ fn os_thumbnail_is_fresh(path: &Path, candidate: &Path, uri: &str) -> bool {
         .get("Thumb::Size")
         .and_then(|value| value.parse::<u64>().ok())
     {
-        if crate::folders::entry_from_path(path)
-            .map(|item| item.size)
-            .ok()
-            != Some(size)
-        {
+        #[cfg(target_os = "linux")]
+        if crate::storage::is_onedrive(path) {
+            return crate::onedrive::preview_info(path).is_ok_and(|item| item.size == size);
+        }
+        if crate::folders::entry_from_path(path).map(|item| item.size).ok() != Some(size) {
             return false;
         }
     }
@@ -700,7 +700,7 @@ fn generated_thumbnail(
 #[cfg(target_os = "linux")]
 fn cloud_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
     let source = crate::photoshot::display_image_path(path);
-    let item = crate::onedrive::info(&source)?;
+    let item = crate::onedrive::preview_info(&source)?;
     let cache = cache_path_for(&source, item.modified_ms.unwrap_or_default(), item.size);
     if cache.is_file() {
         return Ok(thumbnail_file_result(

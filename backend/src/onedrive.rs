@@ -233,6 +233,10 @@ pub fn info(path: &Path) -> Result<crate::folders::FolderEntry, String> {
     Ok(entry(path, &info))
 }
 
+pub fn preview_info(path: &Path) -> Result<crate::folders::FolderEntry, String> {
+    crate::folder_cache::listed_cloud_file(path).map_or_else(|| info(path), Ok)
+}
+
 pub fn list(path: &Path) -> Result<Vec<crate::folders::FolderEntry>, String> {
     list_children(&remote(path)?, path)
 }
@@ -298,7 +302,7 @@ pub fn viewer_file(path: &Path) -> Result<PathBuf, String> {
     use std::{collections::VecDeque, sync::Mutex};
     static RECENT: Mutex<VecDeque<(PathBuf, String, tempfile::NamedTempFile)>> =
         Mutex::new(VecDeque::new());
-    let item = info(path)?;
+    let item = preview_info(path)?;
     let stamp = format!("{:?}:{}", item.modified_ms, item.size);
     // Coalesce a viewer and histogram for the same file without holding
     // the cache mutex across network I/O for unrelated images.
@@ -377,6 +381,23 @@ pub fn copy_to(source: &Path, dest: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_root_matches_discovery_and_parent_with_trailing_separators() {
+        use crate::storage::Address;
+        let gvfs = PathBuf::from("/test/gvfs");
+        TEST_GVFS.with(|cell| cell.set(gvfs).unwrap());
+        let root = "/test/gvfs/onedrive:host=example.com,user=user";
+        let pasted = Address::parse(&format!("{root}//"));
+        let album = Address::parse(&format!("{root}/Я тут /"));
+        assert_eq!(pasted.native().unwrap().as_os_str(), root);
+        assert_eq!(pasted.parent().unwrap(), root);
+        assert_eq!(album.parent().unwrap(), root);
+        assert_eq!(
+            album.native().unwrap().to_str().unwrap(),
+            format!("{root}/Я тут ")
+        );
+    }
 
     #[test]
     fn addresses_decode_each_segment_once() {
@@ -490,7 +511,17 @@ mod tests {
                 .len(),
             256
         );
-        assert!(ask("load_thumbnail", args)["filePath"].is_string());
+        let thumb = ask("load_thumbnail", args.clone());
+        assert!(thumb["filePath"].is_string());
+        // A provider can stop answering item queries after a successful listing.
+        // Cached previews should remain usable until the next folder refresh.
+        let moved = folder.join("away.jpg");
+        fs::rename(&image, &moved).unwrap();
+        assert_eq!(ask("load_thumbnail", args.clone())["filePath"], thumb["filePath"]);
+        assert_eq!(ask("read_image_path", args.clone()), local.to_str().unwrap());
+        ask("open_folder", json!({"path":folder}));
+        assert!(preview_info(&image).is_err());
+        fs::rename(&moved, &image).unwrap();
         let dest = tempfile::tempdir().unwrap();
         let mut args = json!({"destDir":dest.path(),"sources":[image]});
         args["plan"] = ask("plan_transfer", args.clone());

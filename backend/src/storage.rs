@@ -248,8 +248,16 @@ impl Address {
             return Err("Portable devices are read-only".into());
         }
         #[cfg(target_os = "linux")]
-        if crate::onedrive::is_uri(&self.path) {
-            return crate::onedrive::resolve(&self.path);
+        if self.provider == Provider::Onedrive {
+            let path = if crate::onedrive::is_uri(&self.path) {
+                crate::onedrive::resolve(&self.path)?
+            } else {
+                folders::decode_ui_path(&self.path)
+            };
+            // URI roots and pasted GVfs paths can end with a separator. Use the
+            // same string identity as discovery and parent navigation without
+            // canonicalizing through the potentially blocked FUSE mount.
+            return Ok(path.components().collect());
         }
         if self.provider == Provider::Smb {
             return network::resolve_local_path(&self.path);
