@@ -299,20 +299,27 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
     let mut cards = Vec::new();
     for shot in &shots {
         let primary = file(&shot.path);
-        let metadata_sidecars = |jpeg: &ShotMember| {
+        let metadata_sidecars = |jpeg: &ShotMember| -> Vec<String> {
             names.jpeg_metadata_sidecars(&jpeg.path, Some(shot))
                 .into_iter().flatten()
                 .filter(|&i| !entries[i].is_dir)
                 .map(|i| entries[i].path.clone())
                 .collect()
         };
+        // RAW GPS lookup can fall back to any companion, not just the preview.
+        let mut dependencies = Vec::new();
+        for path in shot.jpegs.iter().flat_map(metadata_sidecars) {
+            if !dependencies.contains(&path) {
+                dependencies.push(path);
+            }
+        }
         cards.push(FolderEntry {
             name: shot.name.clone(),
             is_jpeg: true,
             is_photoshot: true,
             size: shot.members().map(|m| file(&m.path).size).sum(),
             display_path: shot.jpegs.first().map(|m| file(&m.path).path.clone()),
-            metadata_sidecars: shot.jpegs.first().map(metadata_sidecars).unwrap_or_default(),
+            metadata_sidecars: dependencies,
             members: shot.members().map(|m| file(&m.path).path.clone()).collect(),
             artifacts: shot
                 .artifacts

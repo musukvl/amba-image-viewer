@@ -184,6 +184,18 @@ try {
   assert(await currentFolderVisible());
   console.log("PASS #127 Backspace and Path reveal the current folder in a long tree");
 
+  const gpsAlbum = folder("gps.ARW", "gps.ARW.jpg", "gps.jpg", "gps.jpg.xmp");
+  await navigate(gpsAlbum);
+  await row("gps.ARW").click();
+  const inspector = page.locator(".info-pane");
+  await inspector.getByText(/30\.00000° N/).waitFor();
+  const gpsFile = path.join(gpsAlbum, "gps.jpg.xmp");
+  fs.writeFileSync(gpsFile, fs.readFileSync(gpsFile, "utf8").replace("30N", "55N") + "\n");
+  await page.getByRole("button", { name: "Refresh file tree" }).click();
+  await inspector.getByText(/55\.00000° N/).waitFor();
+  assert.deepEqual(await highlightedFiles(), ["gps.ARW"]);
+  console.log("PASS #132 RAW inspector tracks GPS from the secondary JPEG sidecar");
+
   await navigate(folder("alpha.jpg", "alpha.xmp"));
   await cards.first().click();
   await key("Control+c");
