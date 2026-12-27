@@ -318,6 +318,34 @@ try {
   assert.equal(await hidden.getAttribute("aria-checked"), "true");
   console.log("PASS hidden file preference after reload");
 
+  // Exercise the real sandboxed preload and window ownership before IPC stubbing.
+  const viewerUrl = page.url();
+  assert.equal(await page.evaluate(() => window.open("https://example.invalid/") === null), true);
+  assert.equal(page.url(), viewerUrl);
+  assert.equal(app.windows().length, 1);
+  assert.equal(await page.evaluate(() => window.amba.invoke("preview_positions", { paths: [] })
+    .then(() => false, () => true)), true);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const opened = app.waitForEvent("window", { timeout: 10000 });
+    await page.evaluate(dir => window.amba.invoke("open_position_editor", {
+      paths: [dir + "/a.jpg"], folder: dir, showHidden: true, photo: null,
+    }), filtered);
+    const editor = await opened;
+    await editor.getByText(/Files affected by Save/).waitFor({ timeout: 10000 });
+    assert.equal(await editor.evaluate(() => window.amba.invoke("list_storage")
+      .then(() => false, () => true)), true);
+    assert(await app.evaluate(({ BrowserWindow }) => {
+      const windows = BrowserWindow.getAllWindows();
+      const child = windows.find(w => w.getParentWindow());
+      return child && windows.length === 2 && !child.getParentWindow().isDestroyed() &&
+        windows.every(w => w.webContents.getLastWebPreferences().sandbox);
+    }));
+    const closed = editor.waitForEvent("close", { timeout: 10000 });
+    await editor.getByRole("button", { name: "Cancel" }).click();
+    await closed;
+  }
+  console.log("PASS #140 restricted windows and #143 repeated position editor open and close");
+
   // Run last. Hold the saved remote folder and discovery replies independently
   // while exercising the production preload and renderer in this test window.
   await app.evaluate(({ ipcMain }) => {

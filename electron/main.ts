@@ -1,7 +1,8 @@
 import { app, BrowserWindow, Menu, ipcMain, nativeImage, shell } from "electron";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { acceptsCommand, commands, externalMapLink, type Role } from "./window-policy.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { shellSettings } from "./settings.js";
 import { BackendProcess } from "./backend-process.js";
 import { showWindowsChooser } from "./windows-chooser.js";
@@ -23,7 +24,6 @@ const backend = new BackendProcess();
 app.commandLine.appendSwitch("ignore-gpu-blocklist");
 app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-webgl");
-app.commandLine.appendSwitch("disable-gpu-sandbox");
 if (process.platform === "linux" && process.env.OZONE_PLATFORM) {
   app.commandLine.appendSwitch("ozone-platform", process.env.OZONE_PLATFORM);
 }
@@ -64,6 +64,38 @@ function appIcon(): Electron.NativeImage | undefined {
 let mainWindow: BrowserWindow | null = null;
 let positionWindow: BrowserWindow | null = null;
 
+const devServer = !app.isPackaged && process.env.VITE_DEV_SERVER_URL;
+const entry = devServer
+  ? new URL(devServer).href
+  : pathToFileURL(path.join(here, "../dist/index.html")).href;
+
+function preferences(role: Role): Electron.WebPreferences {
+  const home = app.getPath("home");
+  const events = role === "viewer"
+    ? ["folder-changed", "folder-watch-error", "position-saved"]
+    : ["nearby-positions"];
+  const bootstrap = { entry, home, root: path.parse(home).root, commands: commands[role], events };
+  return {
+    preload: path.join(here, "preload.cjs"),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    webgl: true,
+    additionalArguments: ["--amba-bootstrap=" + encodeURIComponent(JSON.stringify(bootstrap))],
+  };
+}
+
+function restrictWindow(window: BrowserWindow) {
+  window.webContents.on("will-frame-navigate", event => event.preventDefault());
+  window.webContents.on("will-redirect", event => event.preventDefault());
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (externalMapLink(url)) {
+      void shell.openExternal(url).catch(error => console.error("Could not open map link", error));
+    }
+    return { action: "deny" };
+  });
+}
+
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
     title: "Amba",
@@ -74,33 +106,15 @@ function createWindow(): BrowserWindow {
     backgroundColor: "#1b1b1b",
     autoHideMenuBar: true,
     icon: appIcon(),
-    webPreferences: {
-      preload: path.join(here, "preload.js"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      webgl: true,
-    },
+    webPreferences: preferences("viewer"),
   });
 
   mainWindow = window;
   window.once("closed", () => {
     if (mainWindow === window) mainWindow = null;
   });
-  window.webContents.setWindowOpenHandler(({ url }) => {
-    if (!url.startsWith("https://www.google.com/maps/search/?api=1&query=")) {
-      return { action: "allow" };
-    }
-    void shell.openExternal(url).catch((error) => console.error("Could not open Google Maps", error));
-    return { action: "deny" };
-  });
-
-  const devServer = process.env.VITE_DEV_SERVER_URL;
-  if (devServer) {
-    void window.loadURL(devServer);
-  } else {
-    void window.loadFile(path.join(here, "../dist/index.html"));
-  }
+  restrictWindow(window);
+  void window.loadURL(entry);
   return window;
 }
 
@@ -120,6 +134,14 @@ app.whenReady().then(() => {
   backend.on("folder-watch-error", (payload) => broadcast("folder-watch-error", payload));
 
   ipcMain.handle("amba:invoke", async (_event, cmd: string, args: Record<string, unknown>) => {
+    const sender = BrowserWindow.fromWebContents(_event.sender);
+    const role = sender && (sender === mainWindow ? "viewer" : sender === positionWindow ? "editor" : null);
+    const frame = _event.senderFrame;
+    if (!role || !frame || frame !== _event.sender.mainFrame ||
+        !acceptsCommand(role, frame.url, entry, cmd) ||
+        !args || typeof args !== "object" || Array.isArray(args)) {
+      throw new Error("Unauthorized desktop request");
+    }
     if (cmd === "load_shell_settings") {
       return { ...await settings.load(), launchPath: launch.launchPath };
     }
@@ -215,15 +237,10 @@ app.whenReady().then(() => {
         autoHideMenuBar: true,
         parent: mainWindow,
         icon: appIcon(),
-        webPreferences: {
-          preload: path.join(here, "preload.js"),
-          contextIsolation: true,
-          nodeIntegration: false,
-          sandbox: false,
-          webgl: true,
-        },
+        webPreferences: preferences("editor"),
       });
       positionWindow = editor;
+      restrictWindow(editor);
       const params = {
         editor: "position",
         paths: JSON.stringify(paths),
@@ -235,14 +252,7 @@ app.whenReady().then(() => {
         lookup: String(!selected && needsScan !== false),
         folderPick: JSON.stringify(picked ?? null),
       };
-      const devServer = process.env.VITE_DEV_SERVER_URL;
-      if (devServer) {
-        void positionWindow.loadURL(`${devServer}?${new URLSearchParams(params)}`);
-      } else {
-        void positionWindow.loadFile(path.join(here, "../dist/index.html"), {
-          query: params,
-        });
-      }
+      void editor.loadURL(entry + "?" + new URLSearchParams(params));
       editor.once("closed", () => {
         if (positionWindow === editor) positionWindow = null;
       });

@@ -1,0 +1,36 @@
+const viewer = [
+  "load_shell_settings", "save_shell_state", "app_info", "resolve_startup_folder",
+  "list_roots", "list_network", "list_storage", "list_dir", "open_folder", "parent_folder",
+  "path_exists", "watch_folder", "load_thumbnail", "read_image_url", "image_histogram",
+  "read_metadata", "read_metadata_fields", "open_default", "open_with", "folder_geo_points",
+  "photo_geo_point", "open_position_editor", "rename_path", "create_folder",
+  "write_clipboard_files", "read_clipboard_files", "plan_transfer", "copy_paths",
+  "move_paths", "preview_delete", "delete_paths", "gpu_status",
+] as const;
+const editor = [
+  "position_editor_points", "position_editor_pick", "photo_geo_point", "preview_positions",
+  "set_photo_positions", "position_editor_progress", "position_editor_done",
+] as const;
+
+export type DesktopCommand = typeof viewer[number] | typeof editor[number];
+export type Role = "viewer" | "editor";
+export const commands: Record<Role, readonly DesktopCommand[]> = { viewer, editor };
+
+export function acceptsCommand(role: Role, url: string, entry: string, command: string) {
+  return url.split(/[?#]/, 1)[0] === entry && commands[role].some(name => name === command);
+}
+
+export function externalMapLink(raw: string): boolean {
+  if (raw === "https://www.openstreetmap.org/copyright") return true;
+  try {
+    const url = new URL(raw);
+    if (url.origin !== "https://www.google.com" || url.username || url.password || url.hash ||
+        url.pathname !== "/maps/search/" || url.searchParams.size !== 2 ||
+        url.searchParams.get("api") !== "1") return false;
+    const coordinates = url.searchParams.get("query")?.split(",");
+    return coordinates?.length === 2 && coordinates.every((s, i) =>
+      s.trim() !== "" && Number.isFinite(Number(s)) && Math.abs(Number(s)) <= (i ? 180 : 90));
+  } catch {
+    return false;
+  }
+}

@@ -1,0 +1,23 @@
+import { expect, it } from "vitest";
+import { acceptsCommand, externalMapLink } from "../electron/window-policy";
+
+it("keeps viewer and editor commands bound to the application document", () => {
+  const entry = "file:///app/index.html";
+  expect(acceptsCommand("viewer", entry, entry, "open_folder")).toBe(true);
+  expect(acceptsCommand("editor", entry + "?editor=position", entry, "preview_positions")).toBe(true);
+  expect(acceptsCommand("editor", entry, entry, "delete_paths")).toBe(false);
+  expect(acceptsCommand("viewer", entry, entry, "set_photo_positions")).toBe(false);
+  for (const url of ["https://example.invalid/", "file:///other/index.html", "about:blank"]) {
+    expect(acceptsCommand("viewer", url, entry, "open_folder")).toBe(false);
+  }
+  expect(acceptsCommand("viewer", entry, entry, "unknown")).toBe(false);
+});
+
+it("limits external navigation to attribution and map coordinates", () => {
+  const maps = "https://www.google.com/maps/search/?api=1&query=";
+  expect(externalMapLink(maps + "55.1%2C-31")).toBe(true);
+  expect(externalMapLink("https://www.openstreetmap.org/copyright")).toBe(true);
+  for (const url of [maps + "99,2", maps + "text", maps + "1,2&other=3", "https://example.invalid/", "file:///"]) {
+    expect(externalMapLink(url)).toBe(false);
+  }
+});

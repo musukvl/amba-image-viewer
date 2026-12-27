@@ -60,7 +60,7 @@ function bridge() {
   return window.amba;
 }
 
-async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+async function invoke<T>(cmd: import("../electron/window-policy").DesktopCommand, args?: Record<string, unknown>): Promise<T> {
   return (await bridge().invoke(cmd, args)) as T;
 }
 
