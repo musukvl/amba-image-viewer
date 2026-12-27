@@ -20,7 +20,8 @@ pub fn checkpoint() -> Result<(), String> {
     }
 }
 
-type Job = Box<dyn FnOnce() + Send>;
+const QUEUE_LIMIT: usize = 64;
+type Job = Box<dyn FnOnce(Result<(), String>) + Send>;
 struct Lane {
     tx: Option<mpsc::SyncSender<Job>>,
     workers: Vec<std::thread::JoinHandle<()>>,
@@ -28,7 +29,7 @@ struct Lane {
 
 impl Lane {
     fn new(count: usize) -> Self {
-        let (tx, rx) = mpsc::sync_channel::<Job>(64);
+        let (tx, rx) = mpsc::sync_channel::<Job>(QUEUE_LIMIT);
         let rx = Arc::new(Mutex::new(rx));
         let workers = (0..count)
             .map(|_| {
@@ -37,7 +38,7 @@ impl Lane {
                     loop {
                         let job = rx.lock().unwrap().recv();
                         match job {
-                            Ok(run) => run(),
+                            Ok(run) => run(Ok(())),
                             Err(_) => break,
                         }
                     }
@@ -104,13 +105,26 @@ impl Workers {
             _ => (&self.control, false),
         };
         let id = cancel.then(|| GENERATION.load(Ordering::Acquire));
-        let job: Job = Box::new(move || {
+        let job: Job = Box::new(move |admission| {
+            if let Err(error) = admission {
+                run(Err(error));
+                return;
+            }
             REQUEST.set(id);
             run(checkpoint());
             REQUEST.set(None);
         });
-        // Bounded backpressure on stdin. All accepted requests get a response.
-        let _ = lane.tx.as_ref().unwrap().send(job);
+        // The input loop is shared by all lanes. Settle a rejected request
+        // exactly once without running its operation or blocking dispatch.
+        match lane.tx.as_ref().unwrap().try_send(job) {
+            Ok(()) => {}
+            Err(mpsc::TrySendError::Full(job)) => {
+                job(Err(format!("Backend busy. {cmd} was not started.")));
+            }
+            Err(mpsc::TrySendError::Disconnected(job)) => {
+                job(Err(format!("Worker unavailable. {cmd} was not started.")));
+            }
+        }
     }
 }
 
@@ -141,8 +155,45 @@ mod tests {
         opened.unwrap();
     }
 
+    // Navigation advances a process-wide generation shared by all workers.
+    static NAVIGATION: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn full_scan_lane_rejects_overflow_and_allows_navigation() {
+        let _guard = NAVIGATION.lock().unwrap();
+        let workers = Workers::new();
+        let (ready, started) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let timeout = std::time::Duration::from_secs(3);
+        workers.submit("folder_geo_points", false, move |_| {
+            ready.send(()).unwrap();
+            let _ = wait.recv_timeout(timeout * 2);
+        });
+        started.recv_timeout(timeout).unwrap();
+        let (result, queued) = mpsc::channel();
+        for _ in 0..QUEUE_LIMIT {
+            let tx = result.clone();
+            workers.submit("folder_geo_points", false, move |r| tx.send(r).unwrap());
+        }
+        let (tx, rx) = mpsc::channel();
+        let dispatch = std::thread::spawn(move || {
+            workers.submit("folder_geo_points", false, move |r| result.send(r).unwrap());
+            workers.submit("open_folder", true, move |r| tx.send(r).unwrap());
+            workers
+        });
+        let navigation = rx.recv_timeout(timeout);
+        release.send(()).unwrap();
+        navigation.unwrap().unwrap();
+        assert!(queued.recv().unwrap().unwrap_err().contains("not started"));
+        drop(dispatch.join().unwrap());
+        let remaining: Vec<_> = queued.iter().collect();
+        assert_eq!(remaining.len(), QUEUE_LIMIT);
+        assert!(remaining.iter().all(|r| r.as_ref().unwrap_err().contains("cancelled")));
+    }
+
     #[test]
     fn navigation_settles_obsolete_reads_but_keeps_writes() {
+        let _guard = NAVIGATION.lock().unwrap();
         let workers = Workers::new();
         let (tx, rx) = mpsc::channel();
         let (ready, started) = mpsc::channel();
