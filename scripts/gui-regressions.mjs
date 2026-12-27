@@ -238,7 +238,7 @@ try {
   await key("Control+c");
   await navigate(protectedDest);
   await key("Control+v");
-  const conflict = page.locator(".dialog-backdrop");
+  const conflict = page.locator(".conflict-dialog");
   await conflict.getByText(/Another photo uses this sidecar/).waitFor();
   assert(await conflict.getByRole("button", { name: "Replace" }).isDisabled());
   await conflict.getByRole("button", { name: "Keep both" }).click();
@@ -246,6 +246,44 @@ try {
   assert.equal(fs.readFileSync(protectedXmp, "utf8"), "<xmp/>");
   assert(fs.existsSync(path.join(protectedDest, "shared (1).xmp")));
   console.log("PASS protected replacement offers Keep both and preserves shared XMP");
+
+  // Keep the action row on screen even when both destination paths wrap.
+  const sourcePair = folder("photo.jpg", "photo.xmp");
+  const longDest = path.join(folder(), ...Array(8).fill("summer album " + "W".repeat(90)));
+  fs.mkdirSync(longDest, { recursive: true });
+  for (const name of fs.readdirSync(sourcePair)) {
+    fs.copyFileSync(path.join(sourcePair, name), path.join(longDest, name));
+    fs.appendFileSync(path.join(longDest, name), " ");
+  }
+  const contents = dir => fs.readdirSync(dir).sort().map(name => [name, fs.readFileSync(path.join(dir, name))]);
+  const before = [contents(sourcePair), contents(longDest)];
+  const main = await app.browserWindow(page);
+  const originalSize = await main.evaluate(win => win.getSize());
+  await main.evaluate(win => win.setSize(860, 520));
+  await page.waitForFunction(() => innerWidth <= 860 && innerHeight <= 520);
+  await navigate(sourcePair);
+  await cards.first().click();
+  await key("Control+c");
+  await page.getByText(/ready to copy/).waitFor();
+  await navigate(longDest);
+  await key("Control+v");
+  await conflict.waitFor();
+  assert.equal(await conflict.locator("li").count(), 2);
+  assert(await conflict.locator("ul").evaluate(list => {
+    list.scrollTop = list.scrollHeight;
+    return list.scrollTop > 0 && list.scrollWidth <= list.clientWidth &&
+      list.lastElementChild.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 1;
+  }));
+  assert(await conflict.getByRole("button").evaluateAll(buttons => buttons.length === 4 && buttons.every(b => {
+    const rect = b.getBoundingClientRect();
+    return rect.top >= 0 && rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight;
+  })));
+  await conflict.getByRole("button", { name: "Cancel" }).click();
+  await conflict.waitFor({ state: "hidden" });
+  assert.deepEqual([contents(sourcePair), contents(longDest)], before);
+  await main.evaluate((win, size) => win.setSize(...size), originalSize);
+  await main.dispose();
+  console.log("PASS #146 long conflict paths scroll independently of visible actions at minimum size");
 
   await navigate(folder("alpha.jpg", "alpha.xmp"));
   await cards.first().click();

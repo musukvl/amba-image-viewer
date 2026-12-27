@@ -24,12 +24,12 @@ export function ConflictDialog({
 }: ConflictDialogProps) {
   return (
     <div className="dialog-backdrop">
-      <div className="dialog">
+      <div className="dialog conflict-dialog">
         <p>
           {isDir ? "Folder" : "File"} conflict for {name}.{" "}
           {replaceBlocked ?? "Replace affects the following paths."}
         </p>
-        <ul>{targets.map(path => <li key={path}>{formatPath(path)}</li>)}</ul>
+        <ul className="dialog-list">{targets.map(path => <li key={path}>{formatPath(path)}</li>)}</ul>
         <label>
           <input
             type="checkbox"

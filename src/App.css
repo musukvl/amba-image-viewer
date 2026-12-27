@@ -951,6 +951,17 @@ input {
   border: 1px solid #3c3c3c;
 }
 
+.conflict-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 32px);
+  overflow-wrap: anywhere;
+}
+
+.conflict-dialog .dialog-list {
+  margin: 0 0 12px;
+}
+
 .dialog-list {
   max-height: 180px;
   margin: 8px 0 0;
