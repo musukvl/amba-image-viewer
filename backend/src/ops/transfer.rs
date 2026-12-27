@@ -51,28 +51,8 @@ pub(super) fn source_units(sources: &[String]) -> Result<Sources, String> {
         let dir = &parents[parent];
         units.push((raw.clone(), indexed_unit(&path, dir)));
     }
-    // Two JPEG cards can have one physical sidecar. Give them one
-    // conflict decision and one stem so Keep both also stays consistent.
-    let mut groups: Vec<(String, TransferUnit)> = Vec::new();
-    let mut owners: HashMap<PathBuf, usize> = HashMap::new();
-    for (raw, unit) in independent(units) {
-        if let Some(owner) = unit.extras.iter().find_map(|p| owners.get(p).copied()) {
-            let group = &mut groups[owner].1;
-            group.extras.insert(0, unit.primary);
-            for extra in unit.extras {
-                if !group.extras.contains(&extra) {
-                    owners.insert(extra.clone(), owner);
-                    group.extras.push(extra);
-                }
-            }
-        } else {
-            for extra in &unit.extras {
-                owners.insert(extra.clone(), groups.len());
-            }
-            groups.push((raw, unit));
-        }
-    }
-    let sidecars = if owners.is_empty() {
+    let groups = group_sidecars(independent(units));
+    let sidecars = if groups.iter().all(|(_, unit)| unit.extras.is_empty()) {
         SourceSidecars::default()
     } else {
         let selected = groups.iter().flat_map(|(_, unit)| unit.members()).collect();

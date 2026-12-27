@@ -127,12 +127,9 @@ fn resolve_target(
     let decision = transfer_choice(
         same_path(&unit.primary, &primary_dest),
         move_items,
-        review.conflict || overlap,
-        if overlap && !(review.conflict && conflict == ConflictChoice::Skip) {
-            ConflictChoice::KeepBoth
-        } else {
-            conflict
-        },
+        review.conflict,
+        overlap,
+        conflict,
     );
 
     match decision {

@@ -1,5 +1,6 @@
 use crate::photoshot::Photoshot;
 use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -99,10 +100,64 @@ pub fn rename_members(shot: &Photoshot, new_stem: &str) -> Result<Vec<(PathBuf, 
         .collect()
 }
 
+pub(crate) struct TransferUnit {
+    pub primary: PathBuf,
+    pub extras: Vec<PathBuf>,
+}
+
+impl TransferUnit {
+    pub fn members(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.primary.as_path()).chain(self.extras.iter().map(PathBuf::as_path))
+    }
+}
+
+pub(crate) fn group_sidecars(units: Vec<(String, TransferUnit)>) -> Vec<(String, TransferUnit)> {
+    // Two JPEG cards can have one physical sidecar. Give them one
+    // conflict decision and one stem so Keep both also stays consistent.
+    let mut groups: Vec<(String, TransferUnit)> = Vec::new();
+    let mut owners: HashMap<PathBuf, usize> = HashMap::new();
+    for (raw, unit) in units {
+        if let Some(owner) = unit.extras.iter().find_map(|p| owners.get(p).copied()) {
+            let group = &mut groups[owner].1;
+            group.extras.insert(0, unit.primary);
+            for extra in unit.extras {
+                if !group.extras.contains(&extra) {
+                    owners.insert(extra.clone(), owner);
+                    group.extras.push(extra);
+                }
+            }
+        } else {
+            for extra in &unit.extras {
+                owners.insert(extra.clone(), groups.len());
+            }
+            groups.push((raw, unit));
+        }
+    }
+    groups
+}
+
+pub(crate) fn selection_members(
+    units: Vec<(String, TransferUnit)>,
+    retain: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let mut paths = Vec::new();
+    for (_, unit) in units {
+        let extras = unit.extras.into_iter().filter(|path| !retain(path));
+        for path in std::iter::once(unit.primary).chain(extras) {
+            if seen.insert(path.clone()) {
+                paths.push(path);
+            }
+        }
+    }
+    paths
+}
+
 pub fn transfer_choice(
     same_target: bool,
     moving: bool,
-    conflicts: bool,
+    reviewed_conflict: bool,
+    overlap: bool,
     choice: ConflictChoice,
 ) -> Option<ConflictChoice> {
     if same_target {
@@ -111,8 +166,13 @@ pub fn transfer_choice(
         } else {
             ConflictChoice::KeepBoth
         })
+    } else if reviewed_conflict && choice == ConflictChoice::Skip {
+        Some(ConflictChoice::Skip)
+    } else if overlap {
+        // A prior Replace cannot authorize overwriting an earlier unit in this batch.
+        Some(ConflictChoice::KeepBoth)
     } else {
-        conflicts.then_some(choice)
+        reviewed_conflict.then_some(choice)
     }
 }
 
@@ -131,12 +191,58 @@ pub fn require_confirmation<'a, T: PartialEq + 'a>(
 mod tests {
     use super::*;
     #[test]
+    fn shared_sidecars_have_one_decision_and_are_retained_only_for_remaining_readers() {
+        let unit = |name: &str| {
+            (
+                name.into(),
+                TransferUnit {
+                    primary: name.into(),
+                    extras: vec!["a.xmp".into()],
+                },
+            )
+        };
+        let groups = || group_sidecars(vec![unit("a.jpg"), unit("a.jpeg")]);
+        assert_eq!(groups().len(), 1);
+        assert_eq!(
+            selection_members(groups(), |_| false),
+            ["a.jpg", "a.jpeg", "a.xmp"].map(PathBuf::from)
+        );
+        assert_eq!(
+            selection_members(groups(), |p| p == Path::new("a.xmp")),
+            ["a.jpg", "a.jpeg"].map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn newly_claimed_names_cannot_be_replaced() {
+        use ConflictChoice::*;
+        assert_eq!(
+            transfer_choice(false, true, true, true, Replace),
+            Some(KeepBoth)
+        );
+        assert_eq!(transfer_choice(false, true, true, true, Skip), Some(Skip));
+        assert_eq!(
+            transfer_choice(false, false, false, true, Skip),
+            Some(KeepBoth)
+        );
+    }
+
+    #[test]
     fn decisions_do_not_need_files() {
         use ConflictChoice::*;
-        assert_eq!(transfer_choice(true, false, true, Replace), Some(KeepBoth));
-        assert_eq!(transfer_choice(true, true, true, Replace), Some(Skip));
-        assert_eq!(transfer_choice(false, true, false, Replace), None);
-        assert_eq!(transfer_choice(false, true, true, Replace), Some(Replace));
+        assert_eq!(
+            transfer_choice(true, false, true, false, Replace),
+            Some(KeepBoth)
+        );
+        assert_eq!(
+            transfer_choice(true, true, true, false, Replace),
+            Some(Skip)
+        );
+        assert_eq!(transfer_choice(false, true, false, false, Replace), None);
+        assert_eq!(
+            transfer_choice(false, true, true, false, Replace),
+            Some(Replace)
+        );
         assert!(require_confirmation(["new"].iter(), &["old"]).is_err());
         assert_eq!(
             extra_dest_name(Path::new("x.ARW.jpg"), Path::new("x.ARW"), "y.ARW"),

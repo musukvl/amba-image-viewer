@@ -29,17 +29,6 @@ pub struct FileOpResult {
     pub partial_failure: Option<String>,
 }
 
-struct TransferUnit {
-    primary: PathBuf,
-    extras: Vec<PathBuf>,
-}
-
-impl TransferUnit {
-    fn members(&self) -> impl Iterator<Item = &Path> {
-        std::iter::once(self.primary.as_path()).chain(self.extras.iter().map(PathBuf::as_path))
-    }
-}
-
 fn same_path(left: &Path, right: &Path) -> bool {
     if crate::storage::is_onedrive(left) || crate::storage::is_onedrive(right) {
         return left == right;
@@ -714,20 +703,13 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> 
 // Never rediscover members while deleting them, since removing the primary can change grouping.
 fn selection_files(paths: &[String], deleting: bool) -> Result<Vec<(PathBuf, fs::FileType)>, String> {
     let sources = transfer::source_units(paths)?;
-    let mut targets = Vec::new();
-    let mut seen = HashSet::new();
-    for (_, unit) in sources.units {
-        let extras = unit.extras.into_iter()
-            .filter(|path| !deleting || !sources.sidecars.retains(path));
-        for target in std::iter::once(unit.primary).chain(extras) {
-            if seen.insert(target.clone()) {
-                let info =
-                    fs::symlink_metadata(&target).map_err(|err| io_error_message(err, &target))?;
-                targets.push((target, info.file_type()));
-            }
-        }
-    }
-    Ok(targets)
+    selection_members(sources.units, |path| deleting && sources.sidecars.retains(path))
+        .into_iter()
+        .map(|path| {
+            let info = fs::symlink_metadata(&path).map_err(|err| io_error_message(err, &path))?;
+            Ok((path, info.file_type()))
+        })
+        .collect()
 }
 
 pub fn selection_paths(paths: &[String]) -> Result<Vec<String>, String> {
