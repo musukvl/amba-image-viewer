@@ -6,6 +6,8 @@ import { parseLaunch } from "../electron/launch.ts";
 describe("desktop command line", () => {
   it("skips Electron's app argument and flags without restoring a bogus folder", () => {
     expect(parseLaunch(["electron", ".", "--no-sandbox"], true).launchPath).toBeUndefined();
+    expect(parseLaunch(["electron", "--inspect=0", ".", "--", "a.PnG"], true).launchPath)
+      .toBe(path.resolve("a.PnG"));
     expect(parseLaunch(["Amba.exe", "--updated"], false).launchPath).toBeUndefined();
   });
 

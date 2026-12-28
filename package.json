@@ -57,6 +57,15 @@
       "mimeTypes": [
         "inode/directory",
         "image/jpeg",
+        "image/png",
+        "image/apng",
+        "image/webp",
+        "image/gif",
+        "image/bmp",
+        "image/avif",
+        "image/x-icon",
+        "image/svg+xml",
+        "image/vnd.microsoft.icon",
         "image/x-sony-arw",
         "application/x-xmp"
       ],

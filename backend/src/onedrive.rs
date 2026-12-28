@@ -331,7 +331,7 @@ pub fn viewer_file(path: &Path) -> Result<PathBuf, String> {
         .unwrap_or_else(std::env::temp_dir);
     let mut file = tempfile::Builder::new()
         .prefix("amba-onedrive-")
-        .suffix(".jpg")
+        .suffix(&format!(".{}", path.extension().unwrap_or_default().to_string_lossy()))
         .tempfile_in(directory)
         .map_err(|e| e.to_string())?;
     download(path, file.as_file_mut(), item.size)?;

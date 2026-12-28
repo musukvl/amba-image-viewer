@@ -23,10 +23,12 @@ delete env.WAYLAND_DISPLAY;
 const packaged = process.env.AMBA_GUI_EXECUTABLE;
 const flags = process.platform === "linux" ? ["--ozone-platform=x11"] : [];
 if (!packaged || process.env.AMBA_TEST_NO_SANDBOX === "1") flags.push("--no-sandbox");
+const launchImage = path.join(folder(), "launch.PnG");
+fs.copyFileSync(new URL("./fixtures/formats/square.png", import.meta.url), launchImage);
 const app = await _electron.launch({
   executablePath: packaged || electron,
   chromiumSandbox: Boolean(packaged) && process.env.AMBA_TEST_NO_SANDBOX !== "1",
-  args: [...flags, "--user-data-dir=" + path.join(root, "profile"), ...(packaged ? [] : ["."])], env,
+  args: [...(packaged ? [] : ["."]), ...flags, "--user-data-dir=" + path.join(root, "profile"), "--", launchImage], env,
 });
 let page;
 try {
@@ -35,6 +37,9 @@ try {
     ? route.abort("internetdisconnected")
     : route.fulfill({ path: fileURLToPath(new URL("./fixtures/alpha.jpg", import.meta.url)), contentType: "image/jpeg" }));
   page = await app.firstWindow();
+  await page.locator(".viewer-zoom").waitFor({ timeout: 10000 });
+  assert.equal(await page.locator(".viewer-filename").textContent(), "launch.PnG");
+  console.log("PASS #150 launching with an image path opens the viewer");
   // Model Dock reactivation on a Linux test display. Let the real window
   // shutdown handler stop the backend, but keep this test process alive.
   if (process.platform === "linux") {
@@ -68,6 +73,83 @@ try {
       dir => document.querySelector(".info-pane")?.innerText.includes(dir), dir);
   }
   await page.waitForFunction(() => document.querySelector(".address-input")?.value);
+  const mixed = folder("00.jpg", "08.jfif", "09.jpe");
+  const samples = ["aPNG", "Avif", "BMP", "cur", "gif", "ico", "PnG", "svg", "WebP"];
+  for (const ext of samples) {
+    fs.copyFileSync(new URL(`./fixtures/formats/square.${ext.toLowerCase()}`, import.meta.url),
+      path.join(mixed, "square." + ext));
+  }
+  fs.writeFileSync(path.join(mixed, "broken.png"), "invalid");
+  const mimeTypes = new Map();
+  function recordMime(response) {
+    const url = new URL(response.url());
+    if (url.protocol === "amba-media:") {
+      mimeTypes.set(path.basename(decodeURIComponent(url.pathname)), response.headers()["content-type"]);
+    }
+  }
+  page.on("response", recordMime);
+  await navigate(mixed);
+  const names = fs.readdirSync(mixed).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  assert.equal(await cards.count(), names.length);
+  await page.waitForFunction(count => [...document.querySelectorAll(".thumb-card img")]
+    .filter(img => img.naturalWidth).length === count, names.length - 1);
+  assert.equal(await page.locator(".thumb-error").count(), 1);
+  const transparent = await page.locator('img[alt="square.PnG"]').evaluate(img => {
+    const context = document.createElement("canvas").getContext("2d");
+    context.drawImage(img, 0, 0);
+    return [context.getImageData(0, 0, 1, 1).data[3], context.getImageData(16, 16, 1, 1).data[3]];
+  });
+  assert.deepEqual(transparent, [0, 255]);
+  await cards.first().dblclick();
+  async function checkViewer(name) {
+    await page.waitForFunction(name => document.querySelector(".viewer-filename")?.textContent === name, name);
+    if (name === "broken.png") {
+      await page.getByText("Image cannot be decoded.").waitFor();
+    } else {
+      await page.locator(".viewer-zoom").waitFor();
+    }
+  }
+  // Verify a rendered pixel as well as successful decoding and texture creation.
+  async function centerIsRed() {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const box = await page.locator(".jpeg-viewer canvas").boundingBox();
+    return app.evaluate(async ({ BrowserWindow }, rect) => {
+      const image = await BrowserWindow.getAllWindows()[0].webContents.capturePage(rect);
+      const [blue, green, red] = image.toBitmap();
+      return red > 200 && green < 120 && blue < 100;
+    }, { x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2), width: 2, height: 2 });
+  }
+  for (const name of names) {
+    if (name !== names[0]) await key("ArrowRight");
+    await checkViewer(name);
+    if (name.startsWith("square.")) {
+      assert(await centerIsRed(), name);
+      const ext = path.extname(name).slice(1).toLowerCase();
+      const mime = { ico: "x-icon", cur: "x-icon", svg: "svg+xml" }[ext] ?? ext;
+      assert.equal(mimeTypes.get(name), "image/" + mime, name);
+    }
+  }
+  page.off("response", recordMime);
+  await key("ArrowLeft");
+  await checkViewer("square.svg");
+  await page.locator('.tree-label[title="square.PnG"]').click();
+  await checkViewer("square.PnG");
+  const zoom = page.locator(".viewer-zoom");
+  const fitted = await zoom.textContent();
+  await page.locator(".viewer-toolbar").getByRole("button", { name: "Zoom in", exact: true }).click();
+  assert(parseInt(await zoom.textContent()) > parseInt(fitted));
+  await page.getByRole("button", { name: "Fit", exact: true }).click();
+  assert.equal(await zoom.textContent(), fitted);
+  await key("Escape");
+  await page.locator('img[alt="square.WebP"]').dblclick();
+  await checkViewer("square.WebP");
+  await address.fill(path.join(mixed, "square.Avif"));
+  await address.press("Enter");
+  await checkViewer("square.Avif");
+  assert.equal(await address.inputValue(), mixed);
+  await key("Escape");
+  console.log("PASS #150 mixed image thumbnails, transparency, navigation and corrupt file recovery");
+
   const treeFolder = folder("sample.jpg", "sample.xmp", ".hidden.jpg");
   await navigate(treeFolder);
   assert.equal(await cards.count(), 1);

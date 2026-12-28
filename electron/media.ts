@@ -1,3 +1,4 @@
+import formats from "./image-formats.json" with { type: "json" };
 import { protocol } from "electron";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -65,12 +66,18 @@ export function handleMediaProtocol(): void {
     try {
       // readFile closes the handle before resolving. Chromium only receives bytes,
       // so keeping a texture on screen cannot keep a local or SMB file open.
-      const read = () => readFile(fsPathFromUi(filePath), { signal: request.signal });
+      const nativePath = fsPathFromUi(filePath);
+      const read = () => readFile(nativePath, { signal: request.signal });
       const bytes = process.platform === "win32" && allowedMedia.get(filePath) === "preview"
         ? await viewerReads.read(read)
         : await read();
-      const type = bytes[0] === 0x89 ? "image/png" : "image/jpeg";
-      return new Response(bytes, { headers: { "Content-Type": type } });
+      const ext = path.extname(nativePath.toString()).slice(1).toLowerCase();
+      const type = Object.hasOwn(formats, ext) ? formats[ext as keyof typeof formats] : "image/jpeg";
+      return new Response(bytes, { headers: {
+        "Content-Type": type,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+      } });
     } catch {
       return new Response("Not found", { status: 404 });
     }

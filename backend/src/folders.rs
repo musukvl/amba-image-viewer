@@ -133,6 +133,21 @@ pub fn expand_user_path(raw: &str, home: &Path) -> PathBuf {
     PathBuf::from(raw)
 }
 
+// Additional images are independent of JPEG/RAW metadata and sidecar rules.
+// The Electron protocol and renderer use the same extension list.
+pub fn viewer_mime(path: &Path) -> Option<&'static str> {
+    use std::{collections::HashMap, sync::LazyLock};
+    static FORMATS: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../electron/image-formats.json")).unwrap()
+    });
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    FORMATS.get(extension.as_str()).copied()
+}
+
+pub fn is_image_path(path: &Path) -> bool {
+    is_jpeg_path(path) || viewer_mime(path).is_some()
+}
+
 pub fn is_jpeg_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.ends_with(".jpg") || lower.ends_with(".jpeg")
@@ -363,7 +378,7 @@ pub fn folder_result(local: &Path, show_hidden: bool) -> Result<OpenFolderResult
     let path = ui_path(&directory.canonical);
     let entries = directory.entries.clone();
     let shots = directory.cards.clone();
-    let jpeg_count = shots.len();
+    let jpeg_count = shots.iter().filter(|e| e.is_jpeg).count();
     let shot_count = crate::photoshot::shot_count(&shots);
     Ok(OpenFolderResult {
         geo: crate::metadata::folder_locations(&directory, false)?,

@@ -24,6 +24,17 @@
   WriteRegStr SHCTX "${AMBA_CLASSES}\${AMBA_PROGID}\shell\open\command" "" '"${AMBA_EXE}" -- "%1"'
   !insertmacro ambaExtension jpg
   !insertmacro ambaExtension jpeg
+  !insertmacro ambaExtension png
+  !insertmacro ambaExtension apng
+  !insertmacro ambaExtension webp
+  !insertmacro ambaExtension gif
+  !insertmacro ambaExtension bmp
+  !insertmacro ambaExtension avif
+  !insertmacro ambaExtension ico
+  !insertmacro ambaExtension cur
+  !insertmacro ambaExtension svg
+  !insertmacro ambaExtension jfif
+  !insertmacro ambaExtension jpe
   !insertmacro ambaExtension arw
   !insertmacro ambaExtension xmp
   !insertmacro ambaFolder Directory "%1"
@@ -38,6 +49,17 @@
   DeleteRegKey SHCTX "${AMBA_CLASSES}\${AMBA_PROGID}"
   DeleteRegValue SHCTX "${AMBA_CLASSES}\.jpg\OpenWithProgids" "${AMBA_PROGID}"
   DeleteRegValue SHCTX "${AMBA_CLASSES}\.jpeg\OpenWithProgids" "${AMBA_PROGID}"
+  DeleteRegValue SHCTX "${AMBA_CLASSES}\.png\OpenWithProgids" "${AMBA_PROGID}"
+  DeleteRegValue SHCTX "${AMBA_CLASSES}\.apng\OpenWithProgids" "${AMBA_PROGID}"
+  DeleteRegValue SHCTX "${AMBA_CLASSES}\.webp\OpenWithProgids" "${AMBA_PROGID}"
+  DeleteRegValue SHCTX "${AMBA_CLASSES}\.gif\OpenWithProgids" "${AMBA_PROGID}"
+  DeleteRegValue SHCTX "${AMBA_CLASSES}\.bmp\OpenWithProgids" "${AMBA_PROGID}"
+  DeleteRegValue SHCTX "${AMBA_CLASSES}\.avif\OpenWithProgids" "${AMBA_PROGID}"
+  DeleteRegValue SHCTX "${AMBA_CLASSES}\.ico\OpenWithProgids" "${AMBA_PROGID}"
+  DeleteRegValue SHCTX "${AMBA_CLASSES}\.cur\OpenWithProgids" "${AMBA_PROGID}"
+  DeleteRegValue SHCTX "${AMBA_CLASSES}\.svg\OpenWithProgids" "${AMBA_PROGID}"
+  DeleteRegValue SHCTX "${AMBA_CLASSES}\.jfif\OpenWithProgids" "${AMBA_PROGID}"
+  DeleteRegValue SHCTX "${AMBA_CLASSES}\.jpe\OpenWithProgids" "${AMBA_PROGID}"
   DeleteRegValue SHCTX "${AMBA_CLASSES}\.arw\OpenWithProgids" "${AMBA_PROGID}"
   DeleteRegValue SHCTX "${AMBA_CLASSES}\.xmp\OpenWithProgids" "${AMBA_PROGID}"
   DeleteRegKey SHCTX "${AMBA_CLASSES}\Directory\shell\Amba"

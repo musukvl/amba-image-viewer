@@ -123,7 +123,7 @@ export type ThumbnailResult = {
   revision?: string;
   path: string;
   url: string | null;
-  source: "embedded" | "os" | "generated" | "missing";
+  source: "embedded" | "os" | "generated" | "original" | "missing";
   error: string | null;
 };
 

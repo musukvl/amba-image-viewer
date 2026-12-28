@@ -1,10 +1,10 @@
 import type { FileMetadata, FolderEntry, SelectionItem } from "./types";
 import { formatPath } from "./format";
-import { isFolderView, selectedItems, type SelectionState } from "./selection";
+import { isViewable, isFolderView, selectedItems, type SelectionState } from "./selection";
 
 export function folderStatus(
   entries: FolderEntry[],
-  shotCount = entries.filter((entry) => entry.isJpeg).length,
+  shotCount = entries.filter(isViewable).length,
 ): string {
   return `${entries.length} items, ${shotCount} photoshots`;
 }

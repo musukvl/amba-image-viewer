@@ -10,7 +10,7 @@ const THUMB_SIZE = 256;
 export type ThumbnailResult = {
   path: string;
   url: string | null;
-  source: "embedded" | "os" | "generated" | "missing";
+  source: "embedded" | "os" | "generated" | "original" | "missing";
   error: string | null;
 };
 
@@ -66,7 +66,9 @@ async function electronOsThumbnail(filePath: string): Promise<ThumbnailResult | 
 function toRendererThumbnail(thumb: BackendThumbnail): ThumbnailResult {
   return {
     path: thumb.path,
-    url: thumb.filePath ? allowMediaPath(thumb.filePath) : null,
+    url: thumb.filePath
+      ? allowMediaPath(thumb.filePath, thumb.source === "original" ? "preview" : "thumbnail")
+      : null,
     source: thumb.source,
     error: thumb.error,
   };

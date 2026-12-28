@@ -384,3 +384,22 @@ it("keeps a shot selected when a tree range ends on its sidecar or after a shot 
   expect(selectedItems(renamed.selection)).toEqual(range);
   expect(centerMode(renamed.selection)).toBe("grid");
 });
+
+it("opens a standalone image from the tree or launch path without enabling GPS writes", () => {
+  const png = { ...folder.entries[3], name: "A.PnG", path: "/photos/A.PnG", isJpeg: false };
+  const mixed = { ...folder, entries: [...folder.entries, png], shots: [...folder.shots, png] };
+  for (const mode of ["open", "launch"] as const) {
+    const state = sessionReducer(initialSession, {
+      ...accept, folder: mixed, target: { path: png.path, mode, scope: "row" },
+    });
+    expect(centerMode(state.selection)).toBe("viewer");
+    const targets = selectionTargets(state.selection, state.index, state.focus, mixed.path);
+    expect(targets.preview).toBe(png);
+    expect(targets.positionPaths).toEqual([]);
+    expect(targets.filePaths).toEqual([png.path]);
+  }
+  expect(centerMode(selectionFromItems([{ ...png, isDir: true }]))).toBe("grid");
+  expect(centerMode(sessionReducer(initialSession, {
+    ...accept, target: { path: sidecar.path, mode: "launch" },
+  }).selection)).toBe("grid");
+});

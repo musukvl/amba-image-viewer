@@ -2,6 +2,12 @@
 
 Amba is a cross-platform image-first file manager for macOS, Windows, and Ubuntu. It browses the live filesystem, shows JPEG metadata and maps, and uses XMP sidecars. It does not import photos and does not use a database.
 
+## Image formats
+
+The gallery and viewer support JPEG (`.jpg`, `.jpeg`), PNG, APNG, WebP, GIF, BMP, AVIF, ICO, CUR, SVG and the JPEG extensions `.jfif` and `.jpe`. Extensions are case-insensitive. Use **Previous** and **Next** or the arrow keys to browse a mixed folder. Animated images appear as a still frame. SVG files render as images with external resources disabled.
+
+The additional formats were tested with Electron 39 on Linux. Amba generates their thumbnails with the same decoder as the viewer. They stay separate from Sony ARW and JPEG groups, even with matching filenames. The JPEG metadata, histogram and GPS editing features remain specific to `.jpg`, `.jpeg` and the existing RAW workflow.
+
 ## Install
 
 ### macOS
@@ -24,7 +30,7 @@ The workflow does not configure Apple notarization or Windows publisher signing.
 
 ### GNOME
 
-Install the `.deb` from the [latest release](https://github.com/musukvl/amba-image-viewer/releases/latest) on Debian or Ubuntu. In Files, right-click a folder, JPEG or Sony ARW and choose **Open With → Amba**. The AppImage also includes a desktop entry for use with an AppImage integration tool.
+Install the `.deb` from the [latest release](https://github.com/musukvl/amba-image-viewer/releases/latest) on Debian or Ubuntu. In Files, right-click a folder or supported image and choose **Open With → Amba**. The AppImage also includes a desktop entry for use with an AppImage integration tool.
 
 ### OneDrive on Ubuntu
 
@@ -34,9 +40,9 @@ Amba uses the current GNOME session. OneDrive is read-only. To save photos local
 
 ### Open a folder or select a file
 
-On Windows, right-click a folder, drive or the background of an open folder and choose **Open with Amba**. On Windows 11, look under **Show more options**. For JPEG, ARW and XMP files, choose **Open with → Amba**.
+On Windows, right-click a folder, drive or the background of an open folder and choose **Open with Amba**. On Windows 11, look under **Show more options**. For supported images and XMP files, choose **Open with → Amba**.
 
-Opening a file shows its parent folder in the address bar and selects the file in the tree. Double-click a photo to enter the viewer. While viewing a photo, click another image in the file tree or a marker on the map to display that photo in the viewer. Press **Esc** to return to the gallery. In Tiles or Content view, the same clicks select the photo in place.
+Pass a supported image path on the command line or paste it into **Path** to open the viewer. Amba shows the parent folder in the address bar and selects the file in the tree. Double-click an image in the gallery or tree to open it. While viewing a photo, click another image in the file tree or a marker on the map to display that photo in the viewer. Press **Esc** to return to the gallery. In Tiles or Content view, the same clicks select the photo in place.
 
 Use the buttons at the right of the gallery header to switch from **Tiles** (the default) to **Content**. Each Content row shows a preview, filename, rating, capture date, GPS link and shot settings. **Filter** lets you combine part of a filename, GPS status and an exact rating. Choose **None** for unrated photos. Closing the filter bar keeps filters active. **Clear** or opening another folder resets them.
 
@@ -46,7 +52,7 @@ Expand **Network** to see SMB computers and their shared folders. Opening an `sm
 
 Select one photo and scroll down in **Image Info** to search EXIF and XMP by field name, value or source filename. Embedded XMP and sidecar fields appear separately. Expand long values to see their contents. Unknown EXIF tags use numeric IDs, and proprietary maker notes appear as binary data.
 
-Right-click a single file, shot, thumbnail or the displayed image and choose **Open** to use the system default app or **Open with…** to pick another app. The menu shows which file will open. A camera row targets the original RAW when available. A thumbnail or the viewer targets the displayed JPEG, or the original RAW for an embedded preview. To open a specific member, right-click its file row. This works with local files and accessible SMB shares. Copy files from a portable device to disk first. The Ubuntu chooser uses the system Python 3, `python3-gi` and `gir1.2-gtk-3.0`.
+Right-click a single file, shot, thumbnail or the displayed image and choose **Open** to use the system default app or **Open with…** to pick another app. The menu shows which file will open. A camera row targets the original RAW when available. A thumbnail or the viewer targets the displayed image, or the original RAW for an embedded preview. To open a specific member, right-click its file row. This works with local files and accessible SMB shares. Copy files from a portable device to disk first. The Ubuntu chooser uses the system Python 3, `python3-gi` and `gir1.2-gtk-3.0`.
 
 The command line accepts one folder or file, including relative paths and local `file://` URLs. With no path, Amba restores the last folder. Use `--version` to print the app version and exit.
 
@@ -142,7 +148,7 @@ flowchart TB
 - Bundle identifier: `com.amba.imageviewer`
 - PixiJS image viewer
 - Vanilla OpenStreetMap tiles
-- Thumbnails: embedded JPEG, then OS thumbnail (`nativeImage.createThumbnailFromPath` on macOS and Windows, freedesktop cache on Ubuntu), then generated tmp cache
+- JPEG thumbnails use embedded previews, OS thumbnails when available and a generated temporary cache.
 
 ## Prerequisites
 

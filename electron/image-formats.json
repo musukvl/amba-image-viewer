@@ -1,0 +1,13 @@
+{
+  "png": "image/png",
+  "apng": "image/apng",
+  "webp": "image/webp",
+  "gif": "image/gif",
+  "bmp": "image/bmp",
+  "avif": "image/avif",
+  "ico": "image/x-icon",
+  "cur": "image/x-icon",
+  "svg": "image/svg+xml",
+  "jfif": "image/jpeg",
+  "jpe": "image/jpeg"
+}

@@ -76,7 +76,7 @@ export function loadShellSettings(): Promise<ShellSettings> {
   return invoke<ShellSettings>("load_shell_settings");
 }
 
-export function resolveStartupFolder({ lastFolder, launchPath }: ShellSettings): Promise<StartupState> {
+export function resolveStartupFolder({ lastFolder, launchPath }: Pick<ShellSettings, "lastFolder" | "launchPath">): Promise<StartupState> {
   return invoke<StartupState>("resolve_startup_folder", { lastFolder, launchPath });
 }
 

@@ -277,8 +277,14 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
         .flat_map(|shot| &shot.sidecars)
         .map(|m| names.exact[m.path.file_name().unwrap()])
         .collect();
+    let mut cards = Vec::new();
     for (i, entry) in entries.iter().enumerate() {
         if entry.is_dir || entry.is_arw || entry.is_jpeg || sidecars.contains(&i) {
+            continue;
+        }
+        // A same-stem image is its own card, never a RAW preview or rename artifact.
+        if folders::viewer_mime(&entry.native).is_some() {
+            cards.push(entry.clone());
             continue;
         }
         if let Some(owner) = stems.dotted_owner(entry.native.file_name().unwrap()) {
@@ -296,7 +302,6 @@ pub fn project(entries: &[FolderEntry]) -> (Vec<Photoshot>, Vec<FolderEntry>, Na
         }
     }
     shots.sort_by_cached_key(|s| s.name.to_lowercase());
-    let mut cards = Vec::new();
     for shot in &shots {
         let primary = file(&shot.path);
         let metadata_sidecars = |jpeg: &ShotMember| -> Vec<String> {
@@ -361,7 +366,7 @@ fn folder_view_items(_: &Path, entries: &[FolderEntry]) -> Vec<FolderEntry> {
 }
 
 pub fn shot_count(items: &[FolderEntry]) -> usize {
-    items.iter().filter(|item| item.is_photoshot).count()
+    items.iter().filter(|item| item.is_photoshot || !item.is_jpeg).count()
 }
 
 pub fn shot_for_path(path: &Path) -> Option<Photoshot> {
@@ -369,7 +374,7 @@ pub fn shot_for_path(path: &Path) -> Option<Photoshot> {
 }
 
 pub fn display_image_path(path: &Path) -> PathBuf {
-    if folders::is_jpeg_path(path) {
+    if folders::is_image_path(path) {
         return path.to_path_buf();
     }
     if let Some(shot) = shot_for_path(path) {
@@ -534,10 +539,10 @@ fn cached_arw_preview(path: &Path, modified_ns: i64, size: u64) -> Result<PathBu
 pub fn resolve_viewable_path(path: &Path) -> Result<PathBuf, String> {
     let display = display_image_path(path);
     #[cfg(target_os = "linux")]
-    if crate::storage::is_onedrive(&display) && folders::is_jpeg_path(&display) {
+    if crate::storage::is_onedrive(&display) && folders::is_image_path(&display) {
         return crate::onedrive::viewer_file(&display);
     }
-    if folders::is_jpeg_path(&display) {
+    if folders::is_image_path(&display) {
         if !display.is_file() {
             return Err("File disappeared during open".into());
         }
@@ -556,6 +561,32 @@ mod tests {
 
     fn touch(dir: &Path, name: &str) {
         File::create(dir.join(name)).unwrap();
+    }
+
+    #[test]
+    fn viewer_images_are_independent_of_same_stem_shots() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
+        for name in ["a.ARW", "a.jpg", "a.xmp", "a.PnG", "a.edit.WeBP", "other.txt"] {
+            touch(dir, name);
+        }
+        fs::create_dir(dir.join("album.gif")).unwrap();
+        let listing = folders::folder_result(dir, false).unwrap();
+        assert_eq!(listing.shot_count, 3);
+        assert_eq!(listing.jpeg_count, 1);
+        let cards = &listing.shots;
+        assert_eq!(cards.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+                   ["a", "a.edit.WeBP", "a.PnG"]);
+        assert_eq!(cards[0].members.len(), 3);
+        assert!(cards[0].artifacts.is_empty());
+        assert!(cards[0].display_path.as_ref().unwrap().ends_with("a.jpg"));
+        for card in &cards[1..] {
+            assert!(!card.is_jpeg && !card.is_photoshot && card.members.is_empty());
+            assert_eq!(display_image_path(&card.native), card.native);
+            assert_eq!(shot_members_for_ops(&card.native), [card.native.clone()]);
+            assert!(crate::gps_write::preview_positions(&[card.path.clone()]).is_err());
+            assert!(!crate::metadata::read_metadata(&card.native).unwrap().is_jpeg);
+        }
     }
 
     #[test]

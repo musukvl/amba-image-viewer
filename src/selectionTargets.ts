@@ -2,7 +2,7 @@ import { actionablePaths, commandPath, selectedItems, type SelectionState } from
 import { inspectorTarget, type FolderIndex } from "./session";
 
 // Derive all panes and commands from the same folder snapshot. The displayed
-// JPEG, the selected card and the file under a tree command can all differ.
+// image, the selected card and the file under a tree command can all differ.
 export function selectionTargets(
   selection: SelectionState,
   index: FolderIndex,
@@ -11,7 +11,7 @@ export function selectionTargets(
 ) {
   const selected = selectedItems(selection);
   const primary = selected.length === 1 ? selected[0] : null;
-  const card = primary?.isJpeg ? index.cards.get(primary.path) : undefined;
+  const card = primary ? index.cards.get(primary.path) : undefined;
   const focusedCard = focus ? index.cards.get(focus) : undefined;
   const inspector = primary && !primary.isDir ? inspectorTarget(primary, focus, index) : null;
   const treePaths = new Set(selected.map(item =>

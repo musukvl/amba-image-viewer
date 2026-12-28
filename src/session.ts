@@ -2,6 +2,7 @@ import { isFolderAncestor, locationKey, pathsEqual, rebasePath } from "./format"
 import { actionsFor, devicePath, oneDriveRoot } from "./storage";
 import type { OpenFolderResult } from "./backend";
 import {
+  isViewable,
   emptySelection,
   isFolderView,
   selectedItems,
@@ -231,7 +232,7 @@ export const initialSession = {
 };
 
 type Session = typeof initialSession;
-export type NavigationTarget = { path: string; mode: "inspect" | "open"; scope?: SelectionScope };
+export type NavigationTarget = { path: string; mode: "inspect" | "open" | "launch"; scope?: SelectionScope };
 
 export function navigationAfterRename(
   { selection, focus, folder }: Session,
@@ -302,7 +303,8 @@ export function sessionReducer(state: Session, action: SessionAction): Session {
   // A file in a different tree branch is resolved only against its newly opened parent.
   const target = action.target;
   const row = target && index.files.get(target.path);
-  const inspect = target?.mode === "inspect";
+  const inspect = target?.mode === "inspect" ||
+    (target?.mode === "launch" && row && !isViewable(row) && !row.isArw);
   const scope = target?.scope ?? (inspect ? "row" : "card");
   const selection = row
     ? selectionFromItems([selectionForOpen(row, index, scope)], inspect)

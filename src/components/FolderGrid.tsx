@@ -59,7 +59,6 @@ export function FolderGrid({
   onContextMenuItem,
   onDragStartItem,
 }: FolderGridProps) {
-  const jpegs = useMemo(() => entries.filter((entry) => entry.isJpeg), [entries]);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [viewport, setViewport] = useState({ width: 0, height: 0, scrollTop: 0 });
 
@@ -83,7 +82,7 @@ export function FolderGrid({
       observer.disconnect();
       scroller.removeEventListener("scroll", update);
     };
-  }, [jpegs.length]);
+  }, [entries.length]);
 
   const content = view === "content";
   const columns = content ? 1 : Math.max(
@@ -94,14 +93,14 @@ export function FolderGrid({
   );
   const gap = content ? 2 : GRID_GAP;
   const rowHeight = CARD_HEIGHT + gap;
-  const rowCount = Math.ceil(jpegs.length / columns);
+  const rowCount = Math.ceil(entries.length / columns);
   const startRow = Math.max(0, Math.floor(viewport.scrollTop / rowHeight) - OVERSCAN_ROWS);
   const visibleRows =
     Math.ceil(Math.max(viewport.height, rowHeight) / rowHeight) + OVERSCAN_ROWS * 2;
   const endRow = Math.min(rowCount, startRow + visibleRows);
   const startIndex = startRow * columns;
-  const endIndex = Math.min(jpegs.length, endRow * columns);
-  const visible = useMemo(() => jpegs.slice(startIndex, endIndex), [jpegs, startIndex, endIndex]);
+  const endIndex = Math.min(entries.length, endRow * columns);
+  const visible = useMemo(() => entries.slice(startIndex, endIndex), [entries, startIndex, endIndex]);
   useEffect(() => {
     if (!viewport.width) return;
     const first = (Math.floor(viewport.scrollTop / rowHeight) - startRow) * columns;
@@ -115,7 +114,7 @@ export function FolderGrid({
       return;
     }
     const selectedPath = [...selectedPaths][0];
-    const index = jpegs.findIndex((entry) => entry.path === selectedPath);
+    const index = entries.findIndex((entry) => entry.path === selectedPath);
     if (index < 0) {
       return;
     }
@@ -127,9 +126,9 @@ export function FolderGrid({
     } else if (bottom > scroller.scrollTop + scroller.clientHeight) {
       scroller.scrollTop = bottom - scroller.clientHeight;
     }
-  }, [columns, jpegs, rowHeight, selectedPaths]);
+  }, [columns, entries, rowHeight, selectedPaths]);
 
-  if (jpegs.length === 0) {
+  if (entries.length === 0) {
     return <p className="placeholder">{emptyMessage}</p>;
   }
 

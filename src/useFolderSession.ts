@@ -8,11 +8,13 @@ import {
   onPositionSaved,
   openFolder,
   parentFolder,
+  resolveStartupFolder,
   watchFolder,
   type PositionSaved,
 } from "./backend";
 import { initialSession, sessionReducer, type NavigationTarget } from "./session";
 import { openingFolderStatus } from "./status";
+import { hasViewerExtension } from "./selection";
 import { formatAddress } from "./format";
 
 const SHOW_HIDDEN_KEY = "amba.showHidden";
@@ -38,11 +40,11 @@ export function useFolderSession(
   const load = useCallback(
     async (
       path: string,
-      mode: "navigate" | "refresh" | "clear" | "parent",
+      mode: "address" | "navigate" | "refresh" | "clear" | "parent",
       filter = pendingHidden.current,
       target?: NavigationTarget,
     ) => {
-      const navigation = mode === "navigate" || mode === "parent";
+      const navigation = mode === "address" || mode === "navigate" || mode === "parent";
       if (!navigation && (navigating.current || active.current !== path)) return null;
       const id = ++generation.current;
       if (navigation) navigationId.current++;
@@ -52,7 +54,21 @@ export function useFolderSession(
       dispatch({ type: "request", generation: id });
       setOperation("folder", openingFolderStatus(path));
       try {
-        const folderPath = mode === "parent" ? await parentFolder(path) : path;
+        let folderPath = mode === "parent" ? await parentFolder(path) : path;
+        if (mode === "address" && (hasViewerExtension(path) || /\.(jpe?g|arw)$/i.test(path))) {
+          // Resolve the parent like a command-line launch. A folder may also end in .png.
+          const resolved = await resolveStartupFolder({ lastFolder: null, launchPath: path });
+          if (id !== generation.current) return null;
+          if (resolved.launchError) throw new Error(resolved.launchError);
+          folderPath = resolved.currentFolder;
+          if (resolved.selectedPath) {
+            target = { path: resolved.selectedPath, mode: "launch", scope: "row" };
+            if (resolved.showHidden) {
+              filter = pendingHidden.current = true;
+              setRequestedHidden(true);
+            }
+          }
+        }
         if (id !== generation.current) return null;
         const folder = await openFolder(folderPath, filter, navigation && folderPath !== active.current);
         if (id !== generation.current) return null;
@@ -142,7 +158,7 @@ export function useFolderSession(
     },
     requestedHidden,
     addressValue: address,
-    submitAddress: async (value: string) => Boolean(await navigateTo(value === address ? currentFolder : value)),
+    submitAddress: async (value: string) => Boolean(await load(value === address ? currentFolder : value, "address")),
     navigateTo,
     refreshFolder,
     goUp: () => session.folder.location ? navigateTo(session.folder.location.parent) : load(currentFolder, "parent"),

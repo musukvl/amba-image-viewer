@@ -627,6 +627,9 @@ fn card_position(
     entry: &crate::folders::FolderEntry,
     get: impl Fn(&Path) -> Option<Coordinates>,
 ) -> Option<Coordinates> {
+    if !entry.is_jpeg {
+        return None;
+    }
     let path = &entry.native;
     let shot = directory.shot_for_member(path);
     if let Some(raw) = shot.filter(|s| s.arw.is_some() && !entry.is_rendering) {

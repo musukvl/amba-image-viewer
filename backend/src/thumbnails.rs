@@ -692,7 +692,7 @@ fn generated_thumbnail(
         }
         Err(err) => Ok(missing_thumbnail(
             path,
-            format!("JPEG cannot be decoded: {err}"),
+            format!("Image cannot be decoded: {err}"),
         )),
     }
 }
@@ -756,6 +756,14 @@ fn cloud_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
 }
 
 pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
+    // Let the same Chromium decoder handle thumbnails and viewer textures for
+    // formats such as AVIF and SVG. The renderer downsizes inside its bounded queue.
+    if let Some(mime) = crate::folders::viewer_mime(path) {
+        let viewable = crate::photoshot::resolve_viewable_path(path)?;
+        let mut result = thumbnail_file_result(path, &viewable, mime, "original");
+        result.file_path = Some(crate::folders::local_fs_ui_path(&viewable));
+        return Ok(result);
+    }
     #[cfg(target_os = "linux")]
     if crate::storage::is_onedrive(path) {
         return cloud_thumbnail(path);
@@ -837,12 +845,15 @@ pub fn read_image_path(path: &Path) -> Result<String, String> {
         return Err("File disappeared during open".into());
     }
     let viewable = crate::photoshot::resolve_viewable_path(path)?;
+    if crate::folders::viewer_mime(&viewable).is_some() {
+        return Ok(crate::folders::local_fs_ui_path(&viewable));
+    }
     let header = read_jpeg_header_bytes(&viewable)?;
     if header.len() < 2 || header[0] != 0xFF || header[1] != 0xD8 {
         return Err(if crate::photoshot::is_arw_path(path) {
             "ARW cannot be rendered".into()
         } else {
-            "JPEG cannot be decoded".into()
+            "Image cannot be decoded".into()
         });
     }
     Ok(crate::folders::local_fs_ui_path(&absolute_path(&viewable)))
@@ -852,6 +863,22 @@ pub fn read_image_path(path: &Path) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn viewer_decodes_non_jpeg_sources_without_jpeg_header_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("test.PnG");
+        fs::write(&image, include_bytes!("../../scripts/fixtures/formats/square.png")).unwrap();
+        let thumb = load_thumbnail(&image).unwrap();
+        assert_eq!(thumb.source, "original");
+        assert_eq!(thumb.mime.as_deref(), Some("image/png"));
+        assert_eq!(thumb.file_path.unwrap(), read_image_path(&image).unwrap());
+        assert!(try_embedded_thumbnail(&image).unwrap().is_none());
+        let other = dir.path().join("test.txt");
+        fs::rename(&image, &other).unwrap();
+        assert!(read_image_path(&other).is_err());
+        assert!(load_thumbnail(&other).unwrap().file_path.is_none());
+    }
 
     struct CacheHomeGuard {
         dir: PathBuf,

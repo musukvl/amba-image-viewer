@@ -8,7 +8,7 @@ import {
 import "pixi.js/unsafe-eval";
 import { Application, Sprite, Texture } from "pixi.js";
 
-type JpegViewerProps = {
+type ImageViewerProps = {
   src: string | null;
   error: string | null;
   canGoPrevious?: boolean;
@@ -17,20 +17,21 @@ type JpegViewerProps = {
   onNext?: () => void;
 };
 
-export function JpegViewer({
+export function ImageViewer({
   src,
   error,
   canGoPrevious = false,
   canGoNext = false,
   onPrevious,
   onNext,
-}: JpegViewerProps) {
+}: ImageViewerProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const appRef = useRef<Application | null>(null);
   const spriteRef = useRef<Sprite | null>(null);
   const [scale, setScale] = useState(1);
   const [appReady, setAppReady] = useState(false);
-  const [imageReady, setImageReady] = useState(false);
+  const [readySrc, setReadySrc] = useState<string | null>(null);
+  const imageReady = Boolean(src && readySrc === src);
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
   const scaleRef = useRef(1);
@@ -92,25 +93,25 @@ export function JpegViewer({
     if (!src) {
       destroySprite(app);
       setDecodeError(null);
-      setImageReady(false);
+      setReadySrc(null);
       return;
     }
     let cancelled = false;
     setDecodeError(null);
-    setImageReady(false);
+    setReadySrc(null);
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.onload = () => {
       if (cancelled || !appRef.current) {
         return;
       }
-      const maxSize = maxTextureSize();
+      const maxSize = maxTextureSize(app.renderer);
       if (image.naturalWidth > maxSize || image.naturalHeight > maxSize) {
         destroySprite(appRef.current);
         setDecodeError(
           `This photo is too large to display (${image.naturalWidth}×${image.naturalHeight}).`,
         );
-        setImageReady(false);
+        setReadySrc(null);
         return;
       }
       destroySprite(appRef.current);
@@ -118,8 +119,8 @@ export function JpegViewer({
       try {
         texture = Texture.from(image);
       } catch (err: unknown) {
-        setDecodeError(err instanceof Error ? err.message : "JPEG cannot be displayed.");
-        setImageReady(false);
+        setDecodeError(err instanceof Error ? err.message : "Image cannot be displayed.");
+        setReadySrc(null);
         return;
       }
       const sprite = new Sprite(texture);
@@ -134,13 +135,13 @@ export function JpegViewer({
         y: appRef.current.screen.height / 2,
       };
       sprite.position.set(panRef.current.x, panRef.current.y);
-      setImageReady(true);
+      setReadySrc(src);
     };
     image.onerror = () => {
       if (!cancelled) {
         destroySprite(appRef.current);
-        setDecodeError("JPEG cannot be decoded.");
-        setImageReady(false);
+        setDecodeError("Image cannot be decoded.");
+        setReadySrc(null);
       }
     };
     image.src = src;
@@ -228,10 +229,13 @@ export function JpegViewer({
 
   function zoomBy(factor: number) {
     const sprite = spriteRef.current;
-    if (!sprite) {
-      return;
-    }
-    const next = Math.min(16, Math.max(0.05, scaleRef.current * factor));
+    const app = appRef.current;
+    if (!sprite || !app) return;
+    // A fitted icon can already exceed 1600%. Zooming in must never shrink it.
+    const fit = fitScale(app, sprite);
+    const min = Math.min(0.05, fit / 4);
+    const max = Math.max(16, fit * 4);
+    const next = Math.min(max, Math.max(min, scaleRef.current * factor));
     scaleRef.current = next;
     sprite.scale.set(next);
     setScale(next);
@@ -319,9 +323,8 @@ export function JpegViewer({
   );
 }
 
-function maxTextureSize(): number {
-  const canvas = document.createElement("canvas");
-  const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+function maxTextureSize(renderer: Application["renderer"]): number {
+  const gl = "gl" in renderer ? renderer.gl : null;
   if (!gl) {
     return 4096;
   }
@@ -329,9 +332,12 @@ function maxTextureSize(): number {
   return typeof size === "number" && size > 0 ? size : 4096;
 }
 
-function fitSprite(app: Application, sprite: Sprite) {
+function fitScale(app: Application, sprite: Sprite) {
   const width = sprite.texture.width || 1;
   const height = sprite.texture.height || 1;
-  const nextScale = Math.min(app.screen.width / width, app.screen.height / height);
-  sprite.scale.set(nextScale);
+  return Math.min(app.screen.width / width, app.screen.height / height);
+}
+
+function fitSprite(app: Application, sprite: Sprite) {
+  sprite.scale.set(fitScale(app, sprite));
 }

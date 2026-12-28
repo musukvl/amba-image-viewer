@@ -76,7 +76,7 @@ export function usePhotoResources(
   );
   const histogram = useResource(
     "histogram",
-    preview?.path ?? "",
+    card?.isJpeg && preview ? preview.path : "",
     pixelKey,
     loadingHistogramStatus(preview?.name ?? ""),
     imageHistogram,

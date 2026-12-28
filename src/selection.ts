@@ -1,3 +1,4 @@
+import formats from "../electron/image-formats.json";
 import { locationKey, parentPath } from "./format";
 import type { SelectionItem } from "./types";
 
@@ -78,6 +79,17 @@ export function isFolderView(selection: SelectionState): boolean {
   return selection.view !== "viewer" || Boolean(selection.items[0]?.isDir);
 }
 
+export function isViewable(item: SelectionItem): boolean {
+  if (item.isDir) return false;
+  if (item.isJpeg) return true; // Includes cards representing a RAW shot.
+  return hasViewerExtension(item.name);
+}
+
+export function hasViewerExtension(name: string): boolean {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && Object.prototype.hasOwnProperty.call(formats, name.slice(dot + 1).toLowerCase());
+}
+
 export function selectionFromItems(
   items: SelectionItem[],
   stayInFolder = false,
@@ -89,7 +101,7 @@ export function selectionFromItems(
     return { kind: "items", items, view: "summary" };
   }
   const item = items[0];
-  if (stayInFolder || !item.isJpeg) {
+  if (stayInFolder || !isViewable(item)) {
     return { kind: "items", items, view: "grid" };
   }
   return { kind: "items", items, view: "viewer" };

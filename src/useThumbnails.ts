@@ -3,13 +3,32 @@ import { loadThumbnail } from "./backend";
 import { ThumbnailQueue } from "./thumbnailQueue";
 import type { FolderEntry, ThumbnailResult } from "./types";
 
+// Keep only small, static previews in the viewport cache, including alpha.
+// Run decoding inside ThumbnailQueue so scrolling cannot start unbounded reads.
+async function readThumbnail(path: string, revision: string): Promise<ThumbnailResult> {
+  const result = await loadThumbnail(path, revision);
+  if (result.source !== "original" || !result.url) return result;
+  const image = new Image();
+  image.crossOrigin = "anonymous";
+  image.src = result.url;
+  await image.decode();
+  const scale = Math.min(1, 256 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Cannot create thumbnail");
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return { ...result, url: canvas.toDataURL(), source: "generated" };
+}
+
 export function useThumbnails(
   visible: FolderEntry[],
   previewKeys: Map<string, string>,
   folderView: boolean,
   setOperation: (id: string, message: string | null) => void,
 ) {
-  const [queue] = useState(() => new ThumbnailQueue(loadThumbnail));
+  const [queue] = useState(() => new ThumbnailQueue(readThumbnail));
   const cache = useRef(new Map<string, ThumbnailResult>());
   const [thumbnails, setThumbnails] = useState<Record<string, ThumbnailResult>>({});
 

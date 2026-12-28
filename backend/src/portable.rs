@@ -7,6 +7,7 @@ use std::{
     collections::{HashMap, VecDeque},
     fs::OpenOptions,
     io::Write,
+    path::Path,
     os::windows::fs::OpenOptionsExt,
     sync::{Arc, LazyLock, Mutex},
 };
@@ -162,17 +163,19 @@ pub fn locations() -> Result<Vec<Location>, String> {
 }
 
 // MTP files have no filesystem path. Serialize transfers, reuse a small number
-// of recent JPEGs and let Windows remove them even if the backend is killed.
+// of recent images and let Windows remove them even if the backend is killed.
 fn preview(item: &Item) -> Result<Arc<NamedTempFile>, String> {
     const LIMIT: u64 = 128 * 1024 * 1024;
-    if !item.entry.is_jpeg || item.entry.size > LIMIT {
-        return Err("Portable preview requires a JPEG up to 128 MiB".into());
+    let name = Path::new(&item.entry.name);
+    if item.entry.is_dir || !folders::is_image_path(name) || item.entry.size > LIMIT {
+        return Err("Portable preview requires an image up to 128 MiB".into());
     }
     let mut cache = PREVIEWS.lock().map_err(|_| "Device preview unavailable")?;
     if let Some((_, file)) = cache.iter().find(|(key, _)| key == &item.parsing_name) {
         return Ok(file.clone());
     }
-    let mut file = tempfile::Builder::new().suffix(".jpg").make(|path| {
+    let suffix = format!(".{}", name.extension().unwrap_or_default().to_string_lossy());
+    let mut file = tempfile::Builder::new().suffix(&suffix).make(|path| {
         OpenOptions::new().create_new(true).read(true).write(true)
             .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0).open(path)
     }).map_err(|err| err.to_string())?;
@@ -208,9 +211,11 @@ pub fn invoke(cmd: &str, path: &str, hidden: bool) -> Result<Value, String> {
             let mut entries = enumerate(Some(&item))?;
             entries.retain(|e| hidden || !e.is_hidden);
             if cmd == "list_dir" { return Ok(json!(entries)); }
-            let shots: Vec<_> = entries.iter().filter(|e| e.is_jpeg).collect();
+            let shots: Vec<_> = entries.iter()
+                .filter(|e| !e.is_dir && folders::is_image_path(Path::new(&e.name)))
+                .collect();
             Ok(json!({ "path": path, "entries": entries, "shots": shots,
-                "itemCount": entries.len(), "shotCount": shots.len(), "jpegCount": shots.len() }))
+                "itemCount": entries.len(), "shotCount": shots.len(), "jpegCount": shots.iter().filter(|e| e.is_jpeg).count() }))
         }
         "folder_geo_points" => Ok(json!([])),
         "read_metadata_fields" => {

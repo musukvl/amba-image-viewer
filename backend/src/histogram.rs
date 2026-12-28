@@ -50,7 +50,7 @@ pub fn image_histogram(path: &Path) -> Result<Histogram, String> {
         {
             format!("ARW cannot be rendered: {err}")
         } else {
-            format!("JPEG cannot be decoded: {err}")
+            format!("Image cannot be decoded: {err}")
         }
     })?;
     drop(bytes);
@@ -112,6 +112,6 @@ mod tests {
         let path = dir.join("bad.jpg");
         fs::write(&path, b"not-a-jpeg").unwrap();
         let err = image_histogram(&path).unwrap_err();
-        assert!(err.contains("JPEG cannot be decoded") || err.contains("cannot"));
+        assert!(err.contains("Image cannot be decoded") || err.contains("cannot"));
     }
 }

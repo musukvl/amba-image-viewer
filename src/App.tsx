@@ -23,7 +23,7 @@ import { FolderGrid } from "./components/FolderGrid";
 import { GalleryControls, GalleryFilters } from "./components/GalleryControls";
 import { useGallery } from "./useGallery";
 import { noFilter } from "./gallery";
-import { JpegViewer } from "./components/JpegViewer";
+import { ImageViewer } from "./components/ImageViewer";
 import { MapPanel } from "./components/MapPanel";
 import { MetadataPanel } from "./components/MetadataPanel";
 import { RenameDialog } from "./components/RenameDialog";
@@ -33,7 +33,7 @@ import { DeleteDialog } from "./components/DeleteDialog";
 import { AMBA_DRAG_TYPE, formatPath, parentPath } from "./format";
 import { fileShortcut } from "./shortcuts";
 import {
-  actionablePaths, commandPath,
+  actionablePaths, commandPath, isViewable,
   selectedItems,
   selectionAfterClick,
   selectionAfterContextMenu,
@@ -132,15 +132,15 @@ function App() {
     currentFolder, shots, index, visibleShots, folderView, geoPoints,
     points.snapshot === session.folder ? points.scan : "pending",
   );
-  const jpegEntries = gallery.entries;
-  const matches = useMemo(() => new Set(jpegEntries.map(item => item.path)), [jpegEntries]);
+  const imageEntries = gallery.entries;
+  const matches = useMemo(() => new Set(imageEntries.map(item => item.path)), [imageEntries]);
   // A fresh index temporarily has no ratings. Keep the selection until the
   // scan settles, but never let a command act on a hidden or unverified item.
   const selectionBlocked = gallery.active && folderView &&
-    selected.some(item => item.isJpeg && !matches.has(item.path));
+    selected.some(item => isViewable(item) && !matches.has(item.path));
   useEffect(() => {
     if (!selectionBlocked || gallery.loading) return;
-    const remaining = selected.filter(item => !item.isJpeg || matches.has(item.path));
+    const remaining = selected.filter(item => !isViewable(item) || matches.has(item.path));
     if (remaining.length !== selected.length) {
       dispatch({ type: "select", selection: selectionFromItems(remaining, true) });
     }
@@ -178,7 +178,7 @@ function App() {
         setHomeFolder(startup.homeFolder);
         const opened = await navigateTo(
           startup.currentFolder,
-          startup.selectedPath ? { path: startup.selectedPath, mode: "inspect" } : undefined,
+          startup.selectedPath ? { path: startup.selectedPath, mode: "launch", scope: "row" } : undefined,
           // A hidden launch target must be visible even when the preference is off.
           startup.showHidden || undefined,
         );
@@ -336,7 +336,7 @@ function App() {
         if (ready && !event.repeat) setShowHidden(!requestedHidden);
       } else if (key === "a" && mod) {
         event.preventDefault();
-        const items = jpegEntries.map(toSelection);
+        const items = imageEntries.map(toSelection);
         setSelection(selectionFromItems(items, true));
       } else if (event.key === "F2") {
         event.preventDefault();
@@ -357,20 +357,20 @@ function App() {
         event.preventDefault();
         void goUp();
       } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-        if (!primary?.isJpeg || folderView) {
+        if (!primary || folderView) {
           return;
         }
-        const index = jpegEntries.findIndex((entry) => entry.path === primary.path);
+        const index = imageEntries.findIndex((entry) => entry.path === primary.path);
         const nextIndex = event.key === "ArrowRight" ? index + 1 : index - 1;
-        selectJpegAt(nextIndex);
+        selectImageAt(nextIndex);
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  function selectJpegAt(position: number) {
-    const next = jpegEntries[position];
+  function selectImageAt(position: number) {
+    const next = imageEntries[position];
     if (!next) {
       return;
     }
@@ -378,8 +378,8 @@ function App() {
     setSelection(selectionFromItems([item]), previewFile(next, index).path);
   }
 
-  const selectedJpegIndex = primary
-    ? jpegEntries.findIndex((entry) => entry.path === primary.path)
+  const selectedImageIndex = primary
+    ? imageEntries.findIndex((entry) => entry.path === primary.path)
     : -1;
   const selectedGeoCount = selected.filter((item) =>
     geoPoints.some((point) => point.path === item.path),
@@ -508,7 +508,7 @@ function App() {
                 summaries={gallery.summaries}
                 emptyMessage={gallery.loading ? "Filtering photos…" : gallery.active
                   ? "No photos match these filters." : "This folder has no photoshots."}
-                entries={jpegEntries}
+                entries={imageEntries}
                 previewName={(entry) => previewFile(entry, index).name}
                 onVisible={setVisibleShots}
                 selectedPaths={selectedPaths}
@@ -516,7 +516,7 @@ function App() {
                 previewKeys={previewKeys}
                 onSelect={(entry, event) => {
                   applySelection(
-                    toSelection(entry), event, jpegEntries.map(toSelection), previewFile(entry, index).path,
+                    toSelection(entry), event, imageEntries.map(toSelection), previewFile(entry, index).path,
                   );
                 }}
                 onOpen={(entry) => void openItem(previewFile(entry, index), "card")}
@@ -526,15 +526,15 @@ function App() {
                 }}
               />
             ) : (
-              <JpegViewer
+              <ImageViewer
                 src={image.data}
                 error={image.error}
-                canGoPrevious={selectedJpegIndex > 0}
+                canGoPrevious={selectedImageIndex > 0}
                 canGoNext={
-                  selectedJpegIndex >= 0 && selectedJpegIndex < jpegEntries.length - 1
+                  selectedImageIndex >= 0 && selectedImageIndex < imageEntries.length - 1
                 }
-                onPrevious={() => selectJpegAt(selectedJpegIndex - 1)}
-                onNext={() => selectJpegAt(selectedJpegIndex + 1)}
+                onPrevious={() => selectImageAt(selectedImageIndex - 1)}
+                onNext={() => selectImageAt(selectedImageIndex + 1)}
               />
             )}
           </div>
