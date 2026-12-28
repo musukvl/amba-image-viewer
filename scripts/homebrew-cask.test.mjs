@@ -17,31 +17,33 @@ function generate(assets, isPrivate = true) {
   });
 }
 
-test("private cask pairs both asset IDs with their digests and defers authentication to brew", () => {
-  const { status, stdout } = generate([intel, arm]);
+test("private cask uses the ARM64 asset ID and defers authentication to brew", () => {
+  const { status, stdout } = generate([arm]);
   expect(status).toBe(0);
-  expect(stdout).toContain('arch arm: "101", intel: "102"');
   expect(stdout).toContain('version "1.2.3"');
-  expect(stdout).toContain(`arm:   "${"a".repeat(64)}"`);
-  expect(stdout).toContain(`intel: "${"b".repeat(64)}"`);
-  expect(stdout).toContain("https://api.github.com/repos/owner/viewer/releases/assets/#{arch}");
+  expect(stdout).toContain(`sha256 "${"a".repeat(64)}"`);
+  expect(stdout).toContain("depends_on arch: :arm64");
+  expect(stdout).toContain("https://api.github.com/repos/owner/viewer/releases/assets/101");
   expect(stdout).toContain('ENV["HOMEBREW_GITHUB_API_TOKEN"]');
   expect(stdout).not.toContain("test-secret");
 });
 
-test("public releases use direct DMG links without credentials", () => {
-  const { status, stdout } = generate([arm, intel], false);
+test("public cask requires only the Apple Silicon DMG and ignores legacy Intel assets", () => {
+  const { status, stdout } = generate([arm], false);
   expect(status).toBe(0);
-  expect(stdout).toContain('arch arm: "arm64", intel: "x64"');
-  expect(stdout).toContain("https://github.com/owner/viewer/releases/download/v#{version}/Amba-#{version}-mac-#{arch}.dmg");
+  expect(stdout).toContain("depends_on arch: :arm64");
+  expect(stdout).toContain(`sha256 "${"a".repeat(64)}"`);
+  expect(stdout).toContain("https://github.com/owner/viewer/releases/download/v#{version}/Amba-#{version}-mac-arm64.dmg");
   expect(stdout).not.toContain("Authorization");
+  expect(stdout).not.toMatch(/intel|x64|#\{arch\}/);
+  expect(generate([intel, arm], false).stdout).toBe(stdout);
 });
 
-test("missing DMGs and invalid checksums prevent cask generation", () => {
-  for (const assets of [[arm], [arm, { ...intel, digest: "sha256:abcd" }]]) {
+test("a missing ARM64 DMG or invalid checksum prevents cask generation", () => {
+  for (const assets of [[], [intel], [{ ...arm, digest: "sha256:abcd" }]]) {
     const { status, stderr, stdout } = generate(assets);
     expect(status).not.toBe(0);
-    expect(stderr).toContain(intel.name);
+    expect(stderr).toContain(arm.name);
     expect(stdout).toBe("");
   }
 });

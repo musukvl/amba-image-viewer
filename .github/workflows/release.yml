@@ -17,22 +17,13 @@ jobs:
         include:
           - os: ubuntu-latest
             artifact: amba-linux-x64
-            rust_target: ""
             builder_args: "--linux AppImage deb --x64 --publish never"
           - os: windows-latest
             artifact: amba-win-x64
-            rust_target: ""
             builder_args: "--win nsis --x64 --publish never"
           - os: macos-latest
             artifact: amba-mac-arm64
-            mac_arch: arm64
-            rust_target: ""
             builder_args: "--mac dmg --arm64 --publish never"
-          - os: macos-latest
-            artifact: amba-mac-x64
-            mac_arch: x86_64
-            rust_target: "x86_64-apple-darwin"
-            builder_args: "--mac dmg --x64 --publish never"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -61,14 +52,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
       - run: npm run build
-      - if: matrix.rust_target != ''
-        run: rustup target add ${{ matrix.rust_target }} && cargo build --release --manifest-path backend/Cargo.toml --target ${{ matrix.rust_target }}
-      - if: matrix.rust_target == ''
-        run: node scripts/stage-backend.mjs
-      - if: matrix.rust_target != ''
-        env:
-          AMBA_BACKEND_BIN: backend/target/${{ matrix.rust_target }}/release/amba-backend
-        run: node scripts/stage-backend.mjs
+      - run: node scripts/stage-backend.mjs
       - run: npx electron-builder ${{ matrix.builder_args }}
       - name: Test Windows installer
         if: runner.os == 'Windows'
@@ -99,17 +83,15 @@ jobs:
           if ($actual.Trim() -ne $version) { throw "Unexpected Amba version $actual" }
       - name: Verify the app and backend inside the DMG
         if: runner.os == 'macOS'
-        env:
-          ARCH: ${{ matrix.mac_arch }}
         run: |
           mount="$RUNNER_TEMP/amba-dmg"
-          hdiutil attach release/*.dmg -readonly -nobrowse -mountpoint "$mount"
+          hdiutil attach release/*-mac-arm64.dmg -readonly -nobrowse -mountpoint "$mount"
           trap 'hdiutil detach "$mount"' EXIT
           app="$mount/Amba.app/Contents"
           test -s "$app/Resources/app.asar"
           test -x "$app/Resources/amba-backend"
-          lipo "$app/MacOS/Amba" -verify_arch "$ARCH"
-          lipo "$app/Resources/amba-backend" -verify_arch "$ARCH"
+          lipo "$app/MacOS/Amba" -verify_arch arm64
+          lipo "$app/Resources/amba-backend" -verify_arch arm64
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
@@ -118,7 +100,7 @@ jobs:
             release/*.AppImage
             release/*.deb
             release/*.exe
-            release/*.dmg
+            release/*-mac-arm64.dmg
           if-no-files-found: error
 
   publish:
@@ -139,7 +121,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           tag="${GITHUB_REF_NAME}"
-          files=(artifacts/Amba-"${tag#v}"-{linux-amd64.deb,linux-x86_64.AppImage,win-x64.exe,mac-arm64.dmg,mac-x64.dmg})
+          files=(artifacts/Amba-"${tag#v}"-{linux-amd64.deb,linux-x86_64.AppImage,win-x64.exe,mac-arm64.dmg})
           for file in "${files[@]}"; do
             test -s "$file" || { echo "::error::Missing $file"; exit 1; }
           done

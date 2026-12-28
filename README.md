@@ -20,7 +20,7 @@ brew trust --cask musukvl/amba/amba
 brew install --cask musukvl/amba/amba
 ```
 
-Homebrew picks the Apple Silicon or Intel DMG and verifies its SHA-256 digest. To upgrade, run `brew update` followed by `brew upgrade --cask musukvl/amba/amba`.
+Amba for macOS requires Apple Silicon. Homebrew verifies the SHA-256 digest of the ARM64 DMG. To upgrade, run `brew update` followed by `brew upgrade --cask musukvl/amba/amba`.
 
 ### Windows
 
@@ -220,8 +220,8 @@ The frontend talks to the Rust backend through Electron IPC. There is no import 
 
 ## Releases
 
-Run [Release](.github/workflows/release.yml) manually on a branch for a trial build. The workflow uploads the packages as Actions artifacts. It mounts both Mac DMGs to check the app and backend architectures and runs the Windows installer silently to verify the installed files.
+Run [Release](.github/workflows/release.yml) manually on a branch for a trial build. The workflow uploads the packages as Actions artifacts. It mounts the macOS DMG to verify that both the app and the Rust backend run on ARM64. It also runs the Windows installer silently to verify the installed files.
 
-To publish, update the version in `package.json`, `package-lock.json`, `backend/Cargo.toml` and `backend/Cargo.lock`. Push the release commit to GitHub's default branch, then push a matching `vX.Y.Z` tag to GitHub. The workflow publishes both DMGs, the Windows x64 installer, the Linux AppImage and the Debian package.
+To publish, update the version in `package.json`, `package-lock.json`, `backend/Cargo.toml` and `backend/Cargo.lock`. Push the release commit to GitHub's default branch, then push a matching `vX.Y.Z` tag to GitHub. The workflow publishes the macOS ARM64 DMG, the Windows x64 installer, the Linux AppImage and the Debian package.
 
-The Homebrew job reads the latest stable GitHub release, generates [Casks/amba.rb](Casks/amba.rb) with direct DMG links and SHA-256 digests, and fetches both architectures through Homebrew without authentication. It then commits the cask to the default branch using the workflow's `GITHUB_TOKEN`. Allow Actions to write to that branch and pull the bot commit before the next release. To refresh the tap without rebuilding or replacing packages, run [Update Homebrew cask](.github/workflows/homebrew.yml) on the default branch.
+The Homebrew job reads the latest stable GitHub release, generates [Casks/amba.rb](Casks/amba.rb) with the ARM64 DMG link and SHA-256 digest, and verifies the download through Homebrew. It then commits the cask to the default branch using the workflow's `GITHUB_TOKEN`. Allow Actions to write to that branch and pull the bot commit before the next release. To refresh the tap without rebuilding or replacing packages, run [Update Homebrew cask](.github/workflows/homebrew.yml) on the default branch.

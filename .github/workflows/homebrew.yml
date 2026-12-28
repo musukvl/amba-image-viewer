@@ -29,7 +29,7 @@ jobs:
             tag=$(jq -r .tag_name "$RUNNER_TEMP/release.json")
             git commit -m "Update Amba Homebrew cask to $tag"
           fi
-      - name: Verify both Homebrew downloads before updating the tap
+      - name: Verify the Apple Silicon DMG through Homebrew
         env:
           HOMEBREW_GITHUB_API_TOKEN: ${{ github.event.repository.private && github.token || '' }}
           HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -37,6 +37,5 @@ jobs:
           brew tap amba/local "$GITHUB_WORKSPACE"
           brew trust --cask amba/local/amba
           brew fetch --cask --retry --arch=arm amba/local/amba
-          brew fetch --cask --retry --arch=intel amba/local/amba
       - name: Publish the cask
         run: git push origin HEAD

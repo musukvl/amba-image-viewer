@@ -27,7 +27,7 @@ Build the candidate from the recorded clean commit with `npm run dist -- --publi
 | --- | --- |
 | Linux x64 | Run the AppImage directly. Install and launch the deb from the desktop. Check Files integration. |
 | Windows x64 | Check installer identity and signature, launch, file associations and exclusive access to a displayed JPEG. |
-| macOS ARM64 and x64 | Verify architecture, signing and notarization. Install from the DMG. Close all windows, reopen from the Dock and open the position editor twice. |
+| macOS ARM64 (Apple Silicon) | Verify architecture, signing and notarization. Install from the DMG. Close all windows, reopen from the Dock and open the position editor twice. |
 
 1. Check clean launch, upgrade from the previous release, restart and restore of the last folder. Verify uninstall or removal without deleting personal photos.
 2. Open a file through the OS and navigate via Path and the tree. Check long addresses at minimum width, Ctrl selection, RAW previews, both JPEGs, hidden XMP and F2 targets.
