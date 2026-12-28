@@ -248,6 +248,14 @@ fn embedded_jpeg_thumbnail(headers: &[u8]) -> Option<Vec<u8>> {
     let embedded = exif.as_ref().and_then(exif_embedded_thumbnail)
         .or_else(|| scan_embedded_jpeg(headers))?;
 
+    // Binary EXIF data can contain both JPEG markers by chance. Validate even
+    // unrotated previews before publishing them, or fall back to the full photo.
+    let mut reader = image::ImageReader::with_format(Cursor::new(embedded), ImageFormat::Jpeg);
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(32 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
+
     // Cameras commonly store the thumbnail's rotation in IFD1, outside the
     // JPEG stream. A thumbnail can also be pre-rotated relative to the photo.
     let own = jpeg_orientation(embedded);
@@ -259,7 +267,6 @@ fn embedded_jpeg_thumbnail(headers: &[u8]) -> Option<Vec<u8>> {
         return Some(embedded.to_vec());
     }
     // Encoding removes the original EXIF so Chromium won't rotate it again.
-    let image = image::load_from_memory(embedded).ok()?;
     encode_jpeg_raw(apply_orientation(image, transform)).ok()
 }
 
@@ -947,6 +954,24 @@ mod tests {
             image::Rgb(if x < 24 { [255, 0, 0] } else { [0, 0, 255] })
         });
         encode_jpeg_raw(image.into()).unwrap()
+    }
+
+    #[test]
+    fn jpeg_markers_in_metadata_do_not_replace_the_photo_with_a_broken_preview() {
+        let _cache = CacheHomeGuard::new();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("export.codex.jpg");
+        let full = landscape_thumbnail();
+        let metadata = b"Exif\0\0II*\0\x08\0\0\0\0\0\0\0\0\0\xff\xd8\xff\x08\xff\xff\x6d\xf4\xff\xd9";
+        let original = jpeg_with_embedded_thumb(&full, metadata);
+        assert!(scan_embedded_jpeg(&original).is_some());
+        fs::write(&file, &original).unwrap();
+        assert!(try_embedded_thumbnail(&file).unwrap().is_none());
+        let result = load_thumbnail(&file).unwrap();
+        assert!(matches!(result.source.as_str(), "os" | "generated"));
+        let preview = image::open(result.file_path.unwrap()).unwrap().to_rgb8();
+        assert!(preview.get_pixel(0, 0)[0] > 220);
+        assert_eq!(fs::read(&file).unwrap(), original);
     }
 
     #[test]
