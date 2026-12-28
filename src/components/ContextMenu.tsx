@@ -15,6 +15,7 @@ type ContextMenuProps = {
   fileName?: string;
   onOpen: () => void;
   onOpenWith: () => void;
+  onOpenInFileManager?: () => void;
   onOpenAiChat?: (app: AiApp) => void;
   onCopy: () => void;
   onCut: () => void;
@@ -25,6 +26,12 @@ type ContextMenuProps = {
   onSetPosition?: () => void;
   canSetPosition?: boolean;
 };
+
+export function fileManagerLabel(platform: string) {
+  if (platform.startsWith("Win")) return "Open in Explorer";
+  if (platform.startsWith("Mac")) return "Open in Finder";
+  return "Open in File Manager";
+}
 
 export function ContextMenu({
   x,
@@ -38,6 +45,7 @@ export function ContextMenu({
   fileName,
   onOpen,
   onOpenWith,
+  onOpenInFileManager,
   onOpenAiChat,
   onCopy,
   onCut,
@@ -53,7 +61,7 @@ export function ContextMenu({
     const menu = ref.current!;
     menu.style.left = Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth)) + "px";
     menu.style.top = Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight)) + "px";
-  }, [x, y, fileName, renameKind, !!onOpenAiChat]);
+  }, [x, y, fileName, renameKind, !!onOpenInFileManager, !!onOpenAiChat]);
 
   return (
     <div className="context-menu" ref={ref}>
@@ -65,6 +73,11 @@ export function ContextMenu({
           </button>
           <button type="button" className="open-with" onClick={onOpenWith}>Open with…</button>
         </>
+      )}
+      {onOpenInFileManager && (
+        <button type="button" className="open-with" onClick={onOpenInFileManager}>
+          {fileManagerLabel(navigator.platform)}
+        </button>
       )}
       {onOpenAiChat && (
         <div role="group" aria-label="Open with AI" className="open-ai">

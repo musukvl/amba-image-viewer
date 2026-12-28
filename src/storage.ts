@@ -17,6 +17,12 @@ export function devicePath(path: string) {
   return path.startsWith("device://") || /\/gvfs\/(mtp|gphoto2):/.test(path);
 }
 
+export function canOpenInFileManager(path: string) {
+  // Virtual device addresses and SMB server listings have no native directory.
+  return !!path && !path.startsWith("device://") && !path.startsWith("amba-bytes:") &&
+    !/^smb:\/\/[^/]+$/i.test(locationKey(path));
+}
+
 // Paths from clipboard and unopened tree branches may not have a listing yet.
 // Backend authorization always resolves the native target again before writes.
 export function actionsFor(path: string, location?: LocationInfo, index?: FolderIndex,

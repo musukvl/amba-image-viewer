@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { desktopAvailable, errorMessage, loadAppInfo, loadShellSettings, resolveStartupFolder,
-  openAiChat, openDefault, openFolder, openPositionEditor, openWith } from "./backend";
+  openAiChat, openDefault, openFolder, openInFileManager, openPositionEditor, openWith } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
 import { useFolderMap, useMapScan } from "./useFolderMap";
-import { oneDriveRoot } from "./storage";
+import { canOpenInFileManager, oneDriveRoot } from "./storage";
 import { useLocations } from "./useLocations";
 import { useFileActions } from "./useFileActions";
 import { AddressBar } from "./components/AddressBar";
@@ -51,7 +51,9 @@ function App() {
   const [status, setStatus] = useState("Starting…");
   const [statusKind, setStatusKind] = useState<"info" | "error">("info");
   const [operations, setOperations] = useState<Record<string, string>>({});
-  const [menu, setMenu] = useState<{ x: number; y: number; rename?: RenameTarget } | null>(null);
+  const [menu, setMenu] = useState<{
+    x: number; y: number; rename?: RenameTarget; target?: Pick<SelectionItem, "path" | "isDir">;
+  } | null>(null);
   const setOperation = useCallback((id: string, message: string | null) => {
     setOperations((current) => {
       if (message == null) {
@@ -278,6 +280,7 @@ function App() {
     { session, navigateTo, refreshFolder, captureDestination }, targets, rootPaths, notify, setSelection, selectionBlocked, showFailure,
   );
   const menuRename = menu ? menu.rename ?? defaultRename() : null;
+  const menuTarget = menu?.target;
   const treeFile = menu?.rename?.kind === "file" ? menu.rename.path : undefined;
   const menuFile = menu && !selectionBlocked ? openWithTarget(primary, treeFile, index) : null;
   const chatTarget = menu && !selectionBlocked ? aiChatTarget(selected, treeFile, index) : null;
@@ -421,7 +424,8 @@ function App() {
       const rename = context.kind === "folder" && !folderView && preview
         ? { ...context, viewerPath: preview.path }
         : context;
-      setMenu({ x: event.clientX, y: event.clientY, rename });
+      const target = context.kind === "shot" ? index.cards.get(row.path)?.source ?? row : row;
+      setMenu({ x: event.clientX, y: event.clientY, rename, target });
     }
   }
 
@@ -441,7 +445,10 @@ function App() {
         className="main-row"
         onContextMenu={(event) => {
           event.preventDefault();
-          setMenu({ x: event.clientX, y: event.clientY });
+          // Cards handle their own menu. The surrounding grid represents the open folder.
+          const center = (event.target as Element).closest(".center-body");
+          const target = folderView ? { path: currentFolder, isDir: true } : preview;
+          setMenu({ x: event.clientX, y: event.clientY, target: center && target ? target : undefined });
         }}
         onClick={() => setMenu(null)}
       >
@@ -523,8 +530,9 @@ function App() {
                 }}
                 onOpen={(entry) => void openItem(previewFile(entry, index), "card")}
                 onContextMenuItem={(entry, event) => {
-                  applyContextSelection(toSelection(entry), previewFile(entry, index).path);
-                  setMenu({ x: event.clientX, y: event.clientY });
+                  const target = previewFile(entry, index);
+                  applyContextSelection(toSelection(entry), target.path);
+                  setMenu({ x: event.clientX, y: event.clientY, target });
                 }}
               />
             ) : (
@@ -615,6 +623,12 @@ function App() {
           fileName={menuFile?.name}
           onOpen={() => openMenuFile(openDefault)}
           onOpenWith={() => openMenuFile(openWith)}
+          onOpenInFileManager={menuTarget && canOpenInFileManager(menuTarget.path) ? () => {
+            setMenu(null);
+            const action = menuTarget.isDir ? "open folder" : "show file";
+            void openInFileManager(menuTarget.path, menuTarget.isDir).catch(err =>
+              notify(`Could not ${action} ${formatPath(menuTarget.path)}. ${errorMessage(err)}`, true));
+          } : undefined}
           onOpenAiChat={chatTarget ? app => {
             setMenu(null);
             void openAiChat(app, chatTarget).catch(err => notify(errorMessage(err), true));

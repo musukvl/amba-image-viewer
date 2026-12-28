@@ -124,7 +124,7 @@ export function PositionEditor() {
         }
       }
     } catch (err: unknown) {
-      setStatus(errorMessage(err).replace(/^Error invoking remote method 'amba:invoke': (?:Error: )?/, ""));
+      setStatus(errorMessage(err));
       setSaving(false);
     }
   }

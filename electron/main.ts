@@ -164,13 +164,21 @@ app.whenReady().then(() => {
         : thumb;
     }
     if (cmd === "open_ai_chat") return openAiChat(backend, args);
-    if (cmd === "open_default") {
-      // Resolve SMB addresses to native paths and open the original, never a cached preview.
-      const file = await backend.invoke("local_path", { path: args.path });
-      if (typeof file !== "string" || !path.isAbsolute(file) || !(await stat(file)).isFile()) {
-        throw new Error("Open requires an accessible file");
+    if (cmd === "open_default" || cmd === "open_in_file_manager") {
+      // Resolve storage addresses to native paths and verify the target just before opening it.
+      const target = await backend.invoke("local_path", { path: args.path });
+      if (typeof target !== "string" || !path.isAbsolute(target)) {
+        throw new Error("Open requires an absolute filesystem path");
       }
-      const error = await shell.openPath(file);
+      const folder = cmd === "open_in_file_manager" && args.isDir === true;
+      const info = await stat(target).catch(() => null);
+      if (!(folder ? info?.isDirectory() : info?.isFile())) {
+        throw new Error(folder ? "The folder is no longer accessible" : "Open requires an accessible file");
+      }
+      if (cmd === "open_in_file_manager" && !folder) {
+        return shell.showItemInFolder(target);
+      }
+      const error = await shell.openPath(target);
       if (error) throw new Error(error);
       return;
     }

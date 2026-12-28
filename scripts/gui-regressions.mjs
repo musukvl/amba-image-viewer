@@ -151,29 +151,38 @@ try {
   console.log("PASS #150 mixed image thumbnails, transparency, navigation and corrupt file recovery");
 
   const treeFolder = folder("sample.jpg", "sample.xmp", ".hidden.jpg");
+  const fileManagerLabel = process.platform === "win32" ? "Open in Explorer"
+    : process.platform === "darwin" ? "Open in Finder" : "Open in File Manager";
+  const fileManagerButton = page.getByRole("button", { name: fileManagerLabel, exact: true });
   await navigate(treeFolder);
   assert.equal(await cards.count(), 1);
   // Capture the OS handoff without launching a real application on the test machine.
-  async function checkOpen(target, file) {
-    await app.evaluate(({ shell }) => {
-      globalThis.openedFile = new Promise(resolve => {
+  async function checkOpenPath(button, expected, { error = "", reveal = false } = {}) {
+    await app.evaluate(({ shell }, error) => {
+      globalThis.openedPath = new Promise(resolve => {
         shell.openPath = async path => {
-          resolve(path);
-          return "";
+          resolve({ path, reveal: false });
+          return error;
         };
+        shell.showItemInFolder = path => resolve({ path, reveal: true });
       });
-    });
+    }, error);
+    await button.click();
+    await page.locator(".context-menu").waitFor({ state: "detached" });
+    const opened = await Promise.race([
+      app.evaluate(() => globalThis.openedPath),
+      new Promise(resolve => setTimeout(resolve, 5000).unref()),
+    ]);
+    assert.deepEqual(opened, { path: expected, reveal });
+  }
+  async function checkOpen(target, file) {
     await target.click({ button: "right" });
     const menu = page.locator(".context-menu");
     await menu.getByRole("button", { name: "Open with…", exact: true }).waitFor();
     assert.equal(await menu.locator(".open-file-name").textContent(), file);
-    await menu.getByRole("button", { name: "Open", exact: true }).click();
-    await menu.waitFor({ state: "detached" });
-    const opened = await Promise.race([
-      app.evaluate(() => globalThis.openedFile),
-      new Promise(resolve => setTimeout(resolve, 5000).unref()),
-    ]);
-    assert.equal(opened, path.join(treeFolder, file));
+    await checkOpenPath(menu.getByRole("button", { name: "Open", exact: true }), path.join(treeFolder, file));
+    await target.click({ button: "right" });
+    await checkOpenPath(fileManagerButton, path.join(treeFolder, file), { reveal: true });
   }
   await checkOpen(cards.first(), "sample.jpg");
   await options.click();
@@ -190,7 +199,7 @@ try {
   await page.locator(".tree-shot[aria-expanded=true]").first().waitFor();
   await checkOpen(viewer, "sample.jpg");
   await checkOpen(page.locator('.tree-label[title="sample.xmp"]'), "sample.xmp");
-  console.log("PASS Open sends the selected gallery, viewer and tree files to the default app");
+  console.log("PASS gallery, viewer and tree files open in the default app or are revealed in the file manager");
   await options.click();
   await hidden.focus();
   await key("Escape");
@@ -209,6 +218,33 @@ try {
   assert.equal(await address.inputValue(), treeFolder);
   await key("Escape");
   console.log("PASS file tree options and viewer selection");
+
+  const parent = folder("preview.jpg");
+  const child = path.join(parent, "Фото & #1");
+  fs.mkdirSync(child);
+  await navigate(parent);
+  const childRow = page.locator('.tree-label[title="Фото & #1"]');
+  await cards.first().dblclick();
+  await viewer.waitFor();
+  await childRow.click({ button: "right" });
+  await checkOpenPath(fileManagerButton, child);
+  await page.locator(".folder-grid").click({ button: "right", position: { x: 10, y: 180 } });
+  await checkOpenPath(fileManagerButton, parent);
+  assert.equal(await address.inputValue(), parent);
+  await cards.first().click({ modifiers: ["Control"] });
+  assert.equal(await page.locator(".tree-item.selected").count(), 2);
+  await childRow.click({ button: "right" });
+  await checkOpenPath(fileManagerButton, child);
+  await childRow.click({ button: "right" });
+  await checkOpenPath(fileManagerButton, child, { error: "File manager unavailable" });
+  await page.locator(".status-bar.error").filter({ hasText: "File manager unavailable" }).waitFor();
+  assert.equal(await page.locator(".status-text").textContent(), `Could not open folder ${child}. File manager unavailable`);
+  await childRow.click({ button: "right" });
+  await fileManagerButton.waitFor();
+  fs.rmdirSync(child);
+  await fileManagerButton.click();
+  await page.locator(".status-bar.error").filter({ hasText: "no longer accessible" }).waitFor();
+  console.log("PASS #152 folder menu targets the clicked directory or grid background and reports failures");
 
   const treeParent = folder();
   const treeAlbum = path.join(treeParent, "album");
@@ -253,6 +289,8 @@ try {
   await row("two.xmp").click(ctrl);
   assert.deepEqual(await highlightedFiles(), ["one.xmp", "two.xmp"]);
   assert.equal(await page.locator(".thumb-card.selected").count(), 2);
+  await row("one.xmp").click({ button: "right" });
+  await checkOpenPath(fileManagerButton, path.join(treeAlbum, "one.xmp"), { reveal: true });
   await checkChat(row("two.xmp"), ["one.xmp", "two.xmp"]);
   console.log("PASS #151 AI chat uses the selected directory or both physical files");
   await row("two.xmp").click(ctrl);

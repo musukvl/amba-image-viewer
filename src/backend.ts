@@ -146,6 +146,10 @@ export function openDefault(path: string): Promise<void> {
   return invoke("open_default", { path });
 }
 
+export function openInFileManager(path: string, isDir: boolean): Promise<void> {
+  return invoke("open_in_file_manager", { path, isDir });
+}
+
 export function openWith(path: string): Promise<void> {
   return invoke("open_with", { path });
 }
@@ -314,7 +318,7 @@ export function errorMessage(err: unknown): string {
     return err;
   }
   if (err instanceof Error && err.message) {
-    return err.message;
+    return err.message.replace(/^Error invoking remote method 'amba:invoke': (?:Error: )?/, "");
   }
   return "Unexpected error";
 }
