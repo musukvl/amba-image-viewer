@@ -12,6 +12,7 @@ import { electronThumbnailsAvailable, loadThumbnail } from "./thumbnails.js";
 import { viewerReads } from "./viewer-reads.js";
 import { PositionCache } from "./position-cache.js";
 import { parseLaunch } from "./launch.js";
+import { openAiChat } from "./ai-chat.js";
 
 const launch = parseLaunch(process.argv, Boolean(process.defaultApp));
 if (launch.version) {
@@ -162,6 +163,7 @@ app.whenReady().then(() => {
         ? { ...thumb, url: versionedMediaUrl(thumb.url, args.revision) }
         : thumb;
     }
+    if (cmd === "open_ai_chat") return openAiChat(backend, args);
     if (cmd === "open_default") {
       // Resolve SMB addresses to native paths and open the original, never a cached preview.
       const file = await backend.invoke("local_path", { path: args.path });

@@ -150,6 +150,12 @@ export function openWith(path: string): Promise<void> {
   return invoke("open_with", { path });
 }
 
+export type AiApp = "vscode" | "codex";
+
+export function openAiChat(app: AiApp, target: { folder: boolean; paths: string[] }): Promise<void> {
+  return invoke("open_ai_chat", { app, ...target });
+}
+
 export async function imageHistogram(path: string): Promise<Histogram> {
   return invoke<Histogram>("image_histogram", { path });
 }

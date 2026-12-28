@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import type { AiApp } from "../backend";
 import type { RenameTarget } from "../types";
 import { FileName } from "./FileName";
 
@@ -14,6 +15,7 @@ type ContextMenuProps = {
   fileName?: string;
   onOpen: () => void;
   onOpenWith: () => void;
+  onOpenAiChat?: (app: AiApp) => void;
   onCopy: () => void;
   onCut: () => void;
   onPaste: () => void;
@@ -36,6 +38,7 @@ export function ContextMenu({
   fileName,
   onOpen,
   onOpenWith,
+  onOpenAiChat,
   onCopy,
   onCut,
   onPaste,
@@ -50,7 +53,7 @@ export function ContextMenu({
     const menu = ref.current!;
     menu.style.left = Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth)) + "px";
     menu.style.top = Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight)) + "px";
-  }, [x, y, fileName, renameKind]);
+  }, [x, y, fileName, renameKind, !!onOpenAiChat]);
 
   return (
     <div className="context-menu" ref={ref}>
@@ -62,6 +65,12 @@ export function ContextMenu({
           </button>
           <button type="button" className="open-with" onClick={onOpenWith}>Open with…</button>
         </>
+      )}
+      {onOpenAiChat && (
+        <div role="group" aria-label="Open with AI" className="open-ai">
+          <button type="button" onClick={() => onOpenAiChat("vscode")}>Open in VS Code Chat</button>
+          <button type="button" onClick={() => onOpenAiChat("codex")}>Open in Codex</button>
+        </div>
       )}
       <button type="button" disabled={!canTransfer} onClick={onCopy}>
         Copy

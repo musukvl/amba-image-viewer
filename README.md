@@ -54,6 +54,8 @@ Select one photo and scroll down in **Image Info** to search EXIF and XMP by fie
 
 Right-click a single file, shot, thumbnail or the displayed image and choose **Open** to use the system default app or **Open with…** to pick another app. The menu shows which file will open. A camera row targets the original RAW when available. A thumbnail or the viewer targets the displayed image, or the original RAW for an embedded preview. To open a specific member, right-click its file row. This works with local files and accessible SMB shares. Copy files from a portable device to disk first. The Ubuntu chooser uses the system Python 3, `python3-gi` and `gir1.2-gtk-3.0`.
 
+Right-click a folder or one or more selected files and choose **Open in VS Code Chat** or **Open in Codex**. The chat opens in the selected folder or the folder containing the files. VS Code attaches the files to the chat. Codex lists their full paths in an editable draft. Type your question and send it when ready. These actions require a desktop installation of [VS Code with chat support](https://code.visualstudio.com/docs/configure/command-line#_start-chat-from-the-command-line) (`code` on your PATH on Linux) or the [desktop app that handles Codex links](https://learn.chatgpt.com/docs/app/commands#deep-links).
+
 The command line accepts one folder or file, including relative paths and local `file://` URLs. With no path, Amba restores the last folder. Use `--version` to print the app version and exit.
 
 After installing the Debian package, run

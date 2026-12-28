@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aiChatTarget,
   centerMode,
   fileTreeRoots,
   groupTreeEntries,
@@ -169,6 +170,26 @@ describe("folder session", () => {
     const smb = fixture("smb://nas/photo/New%20York");
     expect(openWithTarget(smb.shots[0], undefined, indexFolder(smb))?.path)
       .toBe("smb://nas/photo/New%20York/A.jpg");
+  });
+  it("uses the displayed image or explicit tree member for AI chat", () => {
+    const other = folder.entries[3];
+    expect(aiChatTarget([card], undefined, index)?.paths).toEqual(["/photos/A.jpg"]);
+    expect(aiChatTarget([card], sidecar.path, index)?.paths).toEqual([sidecar.path]);
+    expect(aiChatTarget([card, other], sidecar.path, index)).toEqual({
+      folder: false, paths: [sidecar.path, other.path],
+    });
+    expect(aiChatTarget(folder.shots, undefined, index)?.paths).toEqual(["/photos/A.jpg", other.path]);
+  });
+  it("only offers AI chat for one filesystem folder or a complete file selection", () => {
+    const dir = { ...card, rowPath: undefined, path: "/photos", isDir: true };
+    expect(aiChatTarget([dir], undefined, index)).toEqual({ folder: true, paths: [dir.path] });
+    for (const path of ["device://phone", "smb://nas", "onedrive://account/Photos"]) {
+      expect(aiChatTarget([{ ...dir, path }], undefined, index)).toBeNull();
+    }
+    expect(aiChatTarget([], undefined, index)).toBeNull();
+    expect(aiChatTarget([card, dir], undefined, index)).toBeNull();
+    expect(aiChatTarget([dir, dir], undefined, index)).toBeNull();
+    expect(aiChatTarget([card, { ...card, rowPath: "/photos/missing" }], undefined, index)).toBeNull();
   });
   it("groups real files once in shot order and skips collapsed children in ranges", () => {
     const data = fixture();

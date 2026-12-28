@@ -220,6 +220,28 @@ try {
   const ctrl = { modifiers: ["Control"] };
   const highlightedFiles = () => page.locator(".tree-item.selected .tree-label")
     .evaluateAll(rows => rows.map(row => row.title));
+  async function checkChat(target, files) {
+    await app.evaluate(({ app, shell }) => {
+      app.getApplicationNameForProtocol = () => "Codex";
+      globalThis.chatLink = new Promise(resolve => {
+        shell.openExternal = async url => resolve(url);
+      });
+    });
+    await target.click({ button: "right" });
+    const menu = page.getByRole("group", { name: "Open with AI" });
+    await menu.getByRole("button", { name: "Open in VS Code Chat" }).waitFor();
+    await menu.getByRole("button", { name: "Open in Codex" }).click();
+    await menu.waitFor({ state: "detached" });
+    const link = new URL(await Promise.race([
+      app.evaluate(() => globalThis.chatLink),
+      new Promise(resolve => setTimeout(resolve, 5000).unref()),
+    ]));
+    assert.equal(link.searchParams.get("path"), treeAlbum);
+    const draft = link.searchParams.get("prompt");
+    if (!files.length) assert.equal(draft, null);
+    for (const file of files) assert(draft.includes(JSON.stringify(path.join(treeAlbum, file))));
+  }
+  await checkChat(row("album"), []);
   await row("one.xmp").click();
   await key("ArrowDown");
   assert.deepEqual(await highlightedFiles(), ["two.jpg"]);
@@ -231,6 +253,8 @@ try {
   await row("two.xmp").click(ctrl);
   assert.deepEqual(await highlightedFiles(), ["one.xmp", "two.xmp"]);
   assert.equal(await page.locator(".thumb-card.selected").count(), 2);
+  await checkChat(row("two.xmp"), ["one.xmp", "two.xmp"]);
+  console.log("PASS #151 AI chat uses the selected directory or both physical files");
   await row("two.xmp").click(ctrl);
   assert.deepEqual(await highlightedFiles(), ["one.xmp"]);
   console.log("PASS #124 Ctrl-selection keeps physical sidecars highlighted");

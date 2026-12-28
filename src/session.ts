@@ -58,6 +58,27 @@ export function openWithTarget(
   return file && !file.isDir && actionsFor(path,index.location,index).openWith ? file : null;
 }
 
+export function aiChatTarget(
+  selected: SelectionItem[], treePath: string | undefined, index: FolderIndex,
+) {
+  if (!selected.length) return null;
+  const first = selected[0];
+  if (selected.length === 1 && first.isDir) {
+    // Filesystem roots can be workspaces even though they cannot be renamed.
+    return actionsFor(first.path, index.location, index).create
+      ? { folder: true, paths: [first.path] } : null;
+  }
+  const paths = [];
+  for (const item of selected) {
+    // A viewer context menu follows the displayed preview, even after a tree click.
+    const row = selected.length === 1 ? treePath : item.rowPath;
+    const file = openWithTarget(item, row, index);
+    if (!file) return null;
+    paths.push(file.path);
+  }
+  return { folder: false, paths };
+}
+
 export type TreeEntry = FolderEntry | {
   path: string;
   name: string;

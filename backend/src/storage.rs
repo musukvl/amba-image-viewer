@@ -390,6 +390,40 @@ fn allowed_native(native: &Path, allowed: impl Fn(&Address) -> bool) -> bool {
         && allowed(&Address::parse(&folders::ui_path(&resolved)))
 }
 
+// Resolve the entire selection before handing any paths to an external chat.
+pub fn ai_paths(paths: &[String], folder: bool) -> Result<Vec<String>, String> {
+    if paths.is_empty() || (folder && paths.len() != 1) {
+        return Err("Select one folder or one or more files".into());
+    }
+    let allowed = |address: &Address| {
+        if folder {
+            address.actions().create
+        } else {
+            address.actions().open_with
+        }
+    };
+    paths
+        .iter()
+        .map(|raw| {
+            let address = Address::parse(raw);
+            let unavailable = || format!("Cannot open in AI chat: {raw}");
+            if !allowed(&address) {
+                return Err(unavailable());
+            }
+            let native = address.native()?;
+            let matches_kind = if folder {
+                native.is_dir()
+            } else {
+                native.is_file()
+            };
+            if !matches_kind || !allowed_native(&native, allowed) {
+                return Err(unavailable());
+            }
+            native.to_str().map(str::to_owned).ok_or_else(unavailable)
+        })
+        .collect()
+}
+
 // Permission to create in a directory does not imply permission to replace
 // every existing child (for example a mounted volume or the home directory).
 pub fn can_replace(path: &Path) -> bool {
@@ -488,6 +522,30 @@ mod tests {
             Address::parse("device://123/DCIM").parent().unwrap(),
             "device://123"
         );
+    }
+
+    #[test]
+    fn ai_chat_requires_one_directory_or_a_complete_file_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = folders::local_fs_ui_path(dir.path());
+        let files = ["A & B.jpg", "Photo.xmp"].map(|name| {
+            let file = dir.path().join(name);
+            std::fs::write(&file, []).unwrap();
+            folders::local_fs_ui_path(&file)
+        });
+        assert_eq!(
+            ai_paths(std::slice::from_ref(&folder), true).unwrap(),
+            [folder.clone()]
+        );
+        assert_eq!(ai_paths(&files, false).unwrap(), files);
+        assert!(ai_paths(&[], false).is_err());
+        assert!(ai_paths(&files[..1], true).is_err());
+        assert!(ai_paths(&[folder.clone(), folder.clone()], true).is_err());
+        for invalid in [folder, "device://phone/A.jpg".into(), "smb://nas".into()] {
+            assert!(ai_paths(&[files[0].clone(), invalid], false).is_err());
+        }
+        std::fs::remove_file(&files[1]).unwrap();
+        assert!(ai_paths(&files, false).is_err());
     }
 
     #[test]

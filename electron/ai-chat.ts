@@ -1,0 +1,72 @@
+import { app, shell } from "electron";
+import { spawn } from "node:child_process";
+import path from "node:path";
+import type { BackendProcess } from "./backend-process.js";
+
+export async function openAiChat(backend: Pick<BackendProcess, "invoke">, args: Record<string, unknown>) {
+  const { app: target, folder, paths } = args;
+  if ((target !== "vscode" && target !== "codex") || typeof folder !== "boolean" ||
+      !Array.isArray(paths) || !paths.length || (folder && paths.length !== 1)) {
+    throw new Error("Invalid AI chat request");
+  }
+  const resolved = await backend.invoke("ai_paths", { folder, paths });
+  if (!Array.isArray(resolved) || resolved.length !== paths.length ||
+      !resolved.every(file => typeof file === "string" && path.isAbsolute(file))) {
+    throw new Error("AI chat requires accessible filesystem paths");
+  }
+  const cwd = folder ? resolved[0] : path.dirname(resolved[0]);
+  const files: string[] = folder ? [] : resolved;
+  if (target === "vscode") return openCodeChat(cwd, files);
+
+  const url = new URL("codex://threads/new");
+  url.searchParams.set("path", cwd);
+  if (files.length) {
+    // The prompt parameter pre-fills the composer. Quote filenames as data,
+    // keeping even names with embedded newlines on a single line.
+    url.searchParams.set("prompt", "Selected files:\n" + files.map(file => JSON.stringify(file)).join("\n") + "\n\n");
+  }
+  if (!app.getApplicationNameForProtocol("codex://")) {
+    throw new Error("Install the Codex desktop app to open a chat.");
+  }
+  try {
+    await shell.openExternal(url.href);
+  } catch {
+    throw new Error("Could not open Codex. Check the desktop app or try a smaller selection.");
+  }
+}
+
+async function openCodeChat(cwd: string, files: string[]) {
+  // No positional prompt: VS Code opens the composer with the files attached.
+  const args = ["chat", ...files.flatMap(file => ["--add-file", file])];
+  const windows = process.platform === "win32";
+  try {
+    let executable = "code";
+    if (windows || process.platform === "darwin") {
+      const installation = await app.getApplicationInfoForProtocol("vscode://");
+      // Use Code.exe directly on Windows. The code.cmd wrapper would require
+      // passing user-controlled filenames through a command interpreter.
+      executable = windows ? installation.path :
+        path.join(installation.path, "Contents", "Resources", "app", "bin", "code");
+    }
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(executable, args, {
+        cwd, stdio: "ignore",
+        env: { ...process.env, VSCODE_CWD: cwd, VSCODE_CLI: "1" },
+      });
+      child.once("error", reject);
+      if (windows) {
+        child.once("spawn", () => {
+          child.unref();
+          resolve();
+        });
+      } else {
+        child.once("exit", code => code === 0 ? resolve() : reject());
+      }
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "E2BIG") {
+      throw new Error("Too many paths for VS Code Chat. Select fewer files or open their folder.");
+    }
+    throw new Error("Could not start VS Code Chat. Check that VS Code is installed and supports 'code chat'.");
+  }
+}

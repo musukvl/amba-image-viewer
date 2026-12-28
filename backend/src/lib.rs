@@ -193,6 +193,10 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             let path = arg_path(args, "path")?;
             Ok(Value::String(folders::local_fs_ui_path(&path)))
         }
+        "ai_paths" => Ok(json!(storage::ai_paths(
+            &arg_strings(args, "paths")?,
+            arg_bool(args, "folder"),
+        )?)),
         "open_with" => {
             let path = arg_path(args, "path")?;
             let owner = args["owner"].as_str().and_then(|s| s.parse().ok());

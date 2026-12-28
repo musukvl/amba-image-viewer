@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { desktopAvailable, errorMessage, loadAppInfo, loadShellSettings, resolveStartupFolder,
-  openDefault, openFolder, openPositionEditor, openWith } from "./backend";
+  openAiChat, openDefault, openFolder, openPositionEditor, openWith } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
 import { useFolderMap, useMapScan } from "./useFolderMap";
 import { oneDriveRoot } from "./storage";
@@ -10,7 +10,7 @@ import { AddressBar } from "./components/AddressBar";
 import { ConflictDialog } from "./components/ConflictDialog";
 import { ContextMenu } from "./components/ContextMenu";
 import {
-  centerMode, openWithTarget, previewFile, previewRevision,
+  aiChatTarget, centerMode, openWithTarget, previewFile, previewRevision,
   resolveRow, selectionForOpen, toSelection, treeRange, type SelectionScope,
 } from "./session";
 import { selectionTargets } from "./selectionTargets";
@@ -278,7 +278,9 @@ function App() {
     { session, navigateTo, refreshFolder, captureDestination }, targets, rootPaths, notify, setSelection, selectionBlocked, showFailure,
   );
   const menuRename = menu ? menu.rename ?? defaultRename() : null;
-  const menuFile = selectionBlocked ? null : menu && openWithTarget(primary, menu.rename?.kind === "file" ? menu.rename.path : undefined, index);
+  const treeFile = menu?.rename?.kind === "file" ? menu.rename.path : undefined;
+  const menuFile = menu && !selectionBlocked ? openWithTarget(primary, treeFile, index) : null;
+  const chatTarget = menu && !selectionBlocked ? aiChatTarget(selected, treeFile, index) : null;
 
   function openMenuFile(open: (path: string) => Promise<void>) {
     setMenu(null);
@@ -613,6 +615,10 @@ function App() {
           fileName={menuFile?.name}
           onOpen={() => openMenuFile(openDefault)}
           onOpenWith={() => openMenuFile(openWith)}
+          onOpenAiChat={chatTarget ? app => {
+            setMenu(null);
+            void openAiChat(app, chatTarget).catch(err => notify(errorMessage(err), true));
+          } : undefined}
           canRename={canRename(menuRename)}
           renameKind={menuRename?.kind}
           canTransfer={canTransfer}

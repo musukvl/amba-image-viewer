@@ -1048,7 +1048,8 @@ input {
   white-space: nowrap;
 }
 
-.context-menu .open-with {
+.context-menu .open-with,
+.context-menu .open-ai {
   border-bottom: 1px solid #414141;
 }
 
