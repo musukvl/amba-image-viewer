@@ -236,6 +236,24 @@ pub fn invoke(cmd: &str, path: &str, hidden: bool) -> Result<Value, String> {
             Ok(json!(data))
         }
         "load_thumbnail" => Ok(json!(thumbnails::load_thumbnail(preview(&item)?.path())?)),
+        "read_text_preview" if !entry.is_dir && crate::text_preview::supported(Path::new(&entry.name)) => {
+            let bytes = shell::apartment(|| {
+                let source = item.reopen()?;
+                let stream: IStream = unsafe { source.BindToHandler(None, &BHID_Stream)? };
+                let mut data = vec![0u8; crate::text_preview::LIMIT + 1];
+                let mut used = 0;
+                while used < data.len() {
+                    let mut count = 0;
+                    let buf = &mut data[used..];
+                    unsafe { stream.Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut count)).ok()? };
+                    if count == 0 { break; }
+                    used += count as usize;
+                }
+                data.truncate(used);
+                Ok(data)
+            }).map_err(|e| format!("Cannot read device file: {e}"))?;
+            crate::text_preview::decode(bytes)
+        }
         "read_image_path" => Ok(json!(thumbnails::read_image_path(preview(&item)?.path())?)),
         "image_histogram" => Ok(json!(histogram::image_histogram(preview(&item)?.path())?)),
         "path_exists" => Ok(json!(true)),

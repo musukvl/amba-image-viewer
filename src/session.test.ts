@@ -368,16 +368,17 @@ it("keeps tree file commands separate from grid and viewer commands across refre
   expect(openWithTarget(embedded, undefined, rawOnly)).toBe(raw);
 });
 
-it("keeps the same preview for row and card opens without widening file commands", () => {
+it("opens the physical sidecar as text while the gallery card still previews the JPEG", () => {
   const [raw, jpeg] = folder.entries;
   for (const scope of ["row", "card"] as const) {
     const entry = selectionForOpen(sidecar, index, scope);
     const targets = selectionTargets(selectionFromItems([entry]), index, sidecar.path, folder.path);
     expect(targets.filePaths).toEqual([scope === "row" ? sidecar.path : raw.path]);
-    expect(targets.positionPaths).toEqual([raw.path]);
+    expect(targets.positionPaths).toEqual(scope === "row" ? [] : [raw.path]);
     expect(targets.treePaths).toEqual(new Set([sidecar.path]));
     expect(targets.cardPaths).toEqual(new Set([raw.path]));
-    expect(targets.preview).toBe(jpeg);
+    expect(targets.preview).toBe(scope === "row" ? sidecar : jpeg);
+    expect(targets.textFile).toBe(scope === "row" ? sidecar : null);
   }
 });
 
@@ -420,7 +421,20 @@ it("opens a standalone image from the tree or launch path without enabling GPS w
     expect(targets.filePaths).toEqual([png.path]);
   }
   expect(centerMode(selectionFromItems([{ ...png, isDir: true }]))).toBe("grid");
-  expect(centerMode(sessionReducer(initialSession, {
-    ...accept, target: { path: sidecar.path, mode: "launch" },
-  }).selection)).toBe("grid");
+});
+
+it("opens text files directly on launch, including a paired XMP and files with no gallery card", () => {
+  for (const name of ["A.xmp", "A.detail.print.AMBA", "notes.txt", "notes.md", "unknown.bin"]) {
+    const file = name === sidecar.name ? sidecar : { ...sidecar, name, path: "/photos/" + name };
+    const state = sessionReducer(initialSession, {
+      ...accept, folder: file === sidecar ? folder : { ...folder, entries: [...folder.entries, file] },
+      target: { path: file.path, mode: "launch" },
+    });
+    const targets = selectionTargets(state.selection, state.index, state.focus, folder.path);
+    const supported = name !== "unknown.bin";
+    expect(centerMode(state.selection)).toBe(supported ? "viewer" : "grid");
+    expect(targets.textFile).toBe(supported ? file : null);
+    expect(targets.positionPaths).toEqual([]);
+    expect(targets.filePaths).toEqual([file.path]);
+  }
 });

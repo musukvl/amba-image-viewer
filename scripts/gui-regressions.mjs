@@ -500,7 +500,17 @@ try {
   await viewer.waitFor();
   await page.locator(".tree-shot[aria-expanded=true]").first().waitFor();
   await checkOpen(viewer, "sample.jpg");
+  await page.locator('.tree-label[title="sample.xmp"]').click();
   await checkOpen(page.locator('.tree-label[title="sample.xmp"]'), "sample.xmp");
+  const textViewer = page.locator(".text-viewer");
+  const code = textViewer.locator("code");
+  await code.locator(".hljs-attr").first().waitFor();
+  assert.equal(await code.textContent(), fs.readFileSync(path.join(treeFolder, "sample.xmp"), "utf8"));
+  assert.equal(await page.locator(".viewer-filename").textContent(), "sample.xmp");
+  await textViewer.getByRole("button", { name: "Open with…" }).waitFor();
+  await checkOpen(textViewer.locator("pre"), "sample.xmp");
+  await page.locator('.tree-label[title="sample.jpg"]').click();
+  await checkViewer("sample.jpg");
   console.log("PASS gallery, viewer and tree files open in the default app or are revealed in the file manager");
   await options.click();
   await hidden.focus();
@@ -520,6 +530,57 @@ try {
   assert.equal(await address.inputValue(), treeFolder);
   await key("Escape");
   console.log("PASS file tree options and viewer selection");
+
+  {
+    const dir = folder("A.ARW.jpg");
+    const recipe = path.join(dir, "A.square.amba");
+    const source = `version: 2
+recipes:
+  square.jpg:
+    source: ARW.jpg
+    size: [640, 360]
+    steps:
+      - op: rotate
+        degrees: 90
+      - op: crop
+        aspectRatio: "1:1"
+        x: 0
+        y: 140
+        width: 360
+        height: 360
+`;
+    fs.writeFileSync(recipe, source);
+    await navigate(dir);
+    await page.getByRole("button", { name: "Folders", exact: true }).click();
+    await page.locator('.tree-label[title="A.square.amba"]').dblclick();
+    await code.locator(".hljs-number").first().waitFor();
+    assert.equal(await code.textContent(), source);
+    assert.equal(await textViewer.locator("textarea, [contenteditable=true]").count(), 0);
+    await textViewer.getByLabel("Wrap lines").uncheck();
+    assert.equal(await textViewer.locator("pre.wrap").count(), 0);
+    await code.click();
+    await key("Control+a");
+    assert.equal(await page.evaluate(() => getSelection().getRangeAt(0).toString()), source);
+    await key("ControlOrMeta+c");
+    const copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+    assert.equal(copied.replaceAll("\r\n", "\n").trimEnd(), source.trimEnd());
+    const updated = source + "# Изменено <img src=x>\n";
+    fs.writeFileSync(recipe, updated);
+    await code.filter({ hasText: "Изменено" }).waitFor();
+    assert.equal(await code.textContent(), updated);
+    assert.equal(await code.locator("img").count(), 0);
+    await key("Escape");
+    await cards.first().waitFor();
+    assert.equal(await cards.count(), 1);
+    const notes = path.join(dir, "notes.txt");
+    fs.writeFileSync(notes, "plain <text>");
+    await address.fill(notes);
+    await address.press("Enter");
+    await code.waitFor();
+    assert.equal(await code.textContent(), "plain <text>");
+    await key("Escape");
+    console.log("PASS read-only XML and YAML preview, selection, wrapping and external changes");
+  }
 
   const parent = folder("preview.jpg");
   const child = path.join(parent, "Фото & #1");
@@ -604,7 +665,7 @@ try {
   await key("Escape");
   for (const [from, tab, target, preview] of [
     ["one.xmp", "Tab", "two.jpg", "two.jpg"],
-    ["two.jpg", "Shift+Tab", "one.xmp", "one.jpg"],
+    ["two.jpg", "Shift+Tab", "one.xmp", "one.xmp"],
   ]) {
     await row(from).click();
     await key(tab);
@@ -626,7 +687,7 @@ try {
   }
   await checkDeletePreview(["one.xmp"]);
   await row("one.xmp").dblclick();
-  await viewer.waitFor();
+  await code.waitFor();
   await key("Escape");
   await checkDeletePreview(["one.xmp"]);
   await cards.first().dblclick();

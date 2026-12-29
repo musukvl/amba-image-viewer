@@ -326,7 +326,7 @@ export function sessionReducer(state: Session, action: SessionAction): Session {
   const row = target && index.files.get(target.path);
   const inspect = target?.mode === "inspect" ||
     (target?.mode === "launch" && row && !isViewable(row) && !row.isArw);
-  const scope = target?.scope ?? (inspect ? "row" : "card");
+  const scope = target?.scope ?? (inspect || target?.mode === "launch" ? "row" : "card");
   const selection = row
     ? selectionFromItems([selectionForOpen(row, index, scope)], inspect)
     : selectionFromItems([...remaining.values()], isFolderView(state.selection));

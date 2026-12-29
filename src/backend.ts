@@ -324,6 +324,10 @@ export function errorMessage(err: unknown): string {
   return "Unexpected error";
 }
 
+export function readTextPreview(path: string) {
+  return invoke<{ text: string; truncated: boolean }>("read_text_preview", { path });
+}
+
 export function readCrop(path: string) {
   return invoke<CropState>("read_crop", { path });
 }

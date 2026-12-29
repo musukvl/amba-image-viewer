@@ -855,6 +855,51 @@ input {
   }
 }
 
+.text-viewer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  color: #bfbfbf;
+}
+
+.text-viewer .viewer-toolbar {
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+}
+
+.text-viewer .text-format { color: #9cdcfe; }
+.text-viewer label { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.text-viewer input { accent-color: #2685c3; }
+.text-viewer button { border-radius: 3px; }
+.text-viewer [role="status"] { padding: 8px 0; }
+.text-viewer [role="alert"] { color: #ffb4a8; overflow-wrap: anywhere; }
+
+.text-viewer pre {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid #333;
+  background: #191919;
+  color: #dedede;
+  font: 13px/1.65 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  tab-size: 4;
+  user-select: text;
+}
+
+.text-viewer code { font: inherit; }
+.text-viewer pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.text-viewer pre:focus-visible { outline: 1px solid #6099c3; }
+.text-viewer .hljs-tag, .text-viewer .hljs-punctuation { color: #aaa; }
+.text-viewer .hljs-name, .text-viewer .hljs-meta { color: #73b5ec; }
+.text-viewer .hljs-attr, .text-viewer .hljs-attribute { color: #9cdcfe; }
+.text-viewer .hljs-string { color: #e6a184; }
+.text-viewer .hljs-number { color: #b5cea8; }
+.text-viewer .hljs-literal, .text-viewer .hljs-keyword { color: #d7a3df; }
+.text-viewer .hljs-comment { color: #84ad6c; }
+
 .jpeg-viewer-shell {
   display: flex;
   flex-direction: column;

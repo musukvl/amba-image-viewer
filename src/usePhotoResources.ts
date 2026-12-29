@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { errorMessage, imageHistogram, readImageUrl, readMetadata } from "./backend";
+import { errorMessage, imageHistogram, readImageUrl, readMetadata, readTextPreview } from "./backend";
 import type { SelectionTargets } from "./selectionTargets";
 import { metadataRevision, previewRevision, type FolderIndex } from "./session";
 import {
@@ -63,7 +63,7 @@ export function usePhotoResources(
   viewer: boolean,
   setOperation: Operation,
 ) {
-  const { card, preview, inspector: file, selected } = targets;
+  const { card, preview, textFile, inspector: file, selected } = targets;
   const pixelKey = card ? previewRevision(card, index) : "";
   const metadataPath = selected.length > 1 ? "" : (file?.path ?? folder);
   const details = useResource(
@@ -84,11 +84,19 @@ export function usePhotoResources(
   );
   const image = useResource(
     "image",
-    viewer && preview ? preview.path : "",
+    viewer && preview && !textFile ? preview.path : "",
     pixelKey,
     loadingImageStatus(preview?.name ?? ""),
     readImageUrl,
     setOperation,
   );
-  return { details, histogram, image };
+  const text = useResource(
+    "text",
+    textFile?.path ?? "",
+    textFile ? JSON.stringify([textFile.modifiedMs, textFile.size, index.location?.revision]) : "",
+    "Loading text…",
+    readTextPreview,
+    setOperation,
+  );
+  return { details, histogram, image, text };
 }

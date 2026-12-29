@@ -92,7 +92,7 @@ impl Workers {
         let (lane, cancel) = match cmd {
             // A disconnected share or device must leave local navigation available.
             "list_roots" | "list_network" | "list_storage" => (&self.discovery, false),
-            "read_crop" | "read_image_path" | "image_histogram" | "read_metadata" | "photo_geo_point" => (&self.foreground, true),
+            "read_text_preview" | "read_crop" | "read_image_path" | "image_histogram" | "read_metadata" | "photo_geo_point" => (&self.foreground, true),
             "load_thumbnail" | "try_embedded_thumbnail" | "read_metadata_fields" => (&self.background, true),
             "folder_geo_points" => (&self.scans, true),
             "set_photo_positions"

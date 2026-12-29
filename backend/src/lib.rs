@@ -27,6 +27,7 @@ mod portable;
 mod shell;
 mod state;
 mod storage;
+mod text_preview;
 mod thumbnails;
 mod watch;
 mod workers;
@@ -234,6 +235,7 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
                 thumbnails::load_thumbnail(arg_path(args, "path")?.as_path())?;
             Ok(serde_json::to_value(thumb).unwrap())
         }
+        "read_text_preview" => text_preview::read(&arg_path(args, "path")?),
         "read_crop" => recipe::read(&arg_path(args, "path")?),
         "save_crop" => recipe::save(&arg_path(args, "path")?, args),
         "read_image_path" => {

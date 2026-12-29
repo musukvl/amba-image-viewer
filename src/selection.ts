@@ -1,4 +1,5 @@
 import formats from "../electron/image-formats.json";
+import textFormats from "../electron/text-formats.json";
 import { locationKey, parentPath } from "./format";
 import type { SelectionItem } from "./types";
 
@@ -85,9 +86,16 @@ export function isViewable(item: SelectionItem): boolean {
   return hasViewerExtension(item.name);
 }
 
+export function textFormat(name: string): string | null {
+  const dot = name.lastIndexOf(".");
+  const ext = name.slice(dot + 1).toLowerCase();
+  return dot > 0 && Object.prototype.hasOwnProperty.call(textFormats, ext)
+    ? textFormats[ext as keyof typeof textFormats] : null;
+}
+
 export function hasViewerExtension(name: string): boolean {
   const dot = name.lastIndexOf(".");
-  return dot > 0 && Object.prototype.hasOwnProperty.call(formats, name.slice(dot + 1).toLowerCase());
+  return textFormat(name) !== null || (dot > 0 && Object.prototype.hasOwnProperty.call(formats, name.slice(dot + 1).toLowerCase()));
 }
 
 export function selectionFromItems(

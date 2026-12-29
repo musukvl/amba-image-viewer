@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { desktopAvailable, errorMessage, loadAppInfo, loadShellSettings, resolveStartupFolder,
   openAiChat, openDefault, openFolder, openInFileManager, openPositionEditor, openWith } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
@@ -33,7 +33,7 @@ import { DeleteDialog } from "./components/DeleteDialog";
 import { AMBA_DRAG_TYPE, formatPath, parentPath } from "./format";
 import { fileShortcut } from "./shortcuts";
 import {
-  actionablePaths, commandPath, isViewable,
+  actionablePaths, commandPath, textFormat,
   selectedItems,
   selectionAfterClick,
   selectionAfterContextMenu,
@@ -43,6 +43,8 @@ import {
 import { operationsStatus, selectionStatus } from "./status";
 import type { FolderEntry, RenameTarget, SelectionItem } from "./types";
 import "./App.css";
+
+const TextViewer = lazy(() => import("./components/TextViewer"));
 
 function App() {
   const [ready, setReady] = useState(false);
@@ -103,7 +105,7 @@ function App() {
     () => selectionTargets(selection, index, session.focus, currentFolder),
     [selection, index, session.focus, currentFolder],
   );
-  const { selected, primary, preview, treePaths, cardPaths: selectedPaths } = targets;
+  const { selected, primary, preview, textFile, treePaths, cardPaths: selectedPaths } = targets;
   const folderView = centerMode(selection) === "grid";
   const geoPoints = useMemo(
     () =>
@@ -115,7 +117,7 @@ function App() {
   const {
     details,
     histogram: chart,
-    image,
+    image, text,
   } = usePhotoResources(
     currentFolder,
     treeRefreshKey,
@@ -139,14 +141,14 @@ function App() {
   // A fresh index temporarily has no ratings. Keep the selection until the
   // scan settles, but never let a command act on a hidden or unverified item.
   const selectionBlocked = gallery.active && folderView &&
-    selected.some(item => isViewable(item) && !matches.has(item.path));
+    selected.some(item => index.cards.has(item.path) && !matches.has(item.path));
   useEffect(() => {
     if (!selectionBlocked || gallery.loading) return;
-    const remaining = selected.filter(item => !isViewable(item) || matches.has(item.path));
+    const remaining = selected.filter(item => !index.cards.has(item.path) || matches.has(item.path));
     if (remaining.length !== selected.length) {
       dispatch({ type: "select", selection: selectionFromItems(remaining, true) });
     }
-  }, [dispatch, selectionBlocked, gallery.loading, matches, selected]);
+  }, [dispatch, selectionBlocked, gallery.loading, index, matches, selected]);
   const readOnly = !session.folder.location?.capabilities.create;
   const thumbnails = useThumbnails(
     visibleShots, previewKeys, folderView, setOperation,
@@ -253,7 +255,7 @@ function App() {
       return;
     }
     const card = selectionForOpen(item, index, scope);
-    if (!matches.has(card.path)) gallery.setFilter(noFilter);
+    if (index.cards.has(card.path) && !matches.has(card.path)) gallery.setFilter(noFilter);
     setSelection(selectionFromItems([card]), item.path);
   }
 
@@ -282,8 +284,10 @@ function App() {
   const menuRename = menu ? menu.rename ?? defaultRename() : null;
   const menuTarget = menu?.target;
   const treeFile = menu?.rename?.kind === "file" ? menu.rename.path : undefined;
-  const menuFile = menu && !selectionBlocked ? openWithTarget(primary, treeFile, index) : null;
-  const chatTarget = menu && !selectionBlocked ? aiChatTarget(selected, treeFile, index) : null;
+  const filePath = treeFile ?? textFile?.path;
+  const openFile = menu || textFile ? openWithTarget(primary, filePath, index) : null;
+  const menuFile = menu && !selectionBlocked ? openFile : null;
+  const chatTarget = menu && !selectionBlocked ? aiChatTarget(selected, filePath, index) : null;
 
   function openMenuFile(open: (path: string) => Promise<void>) {
     setMenu(null);
@@ -363,7 +367,7 @@ function App() {
         event.preventDefault();
         void goUp();
       } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-        if (!primary || folderView) {
+        if (!primary || folderView || textFile) {
           return;
         }
         const index = imageEntries.findIndex((entry) => entry.path === primary.path);
@@ -536,6 +540,13 @@ function App() {
                   setMenu({ x: event.clientX, y: event.clientY, target });
                 }}
               />
+            ) : textFile ? (
+              <Suspense fallback={<div role="status">Loading text…</div>}>
+                <TextViewer key={textFile.path} format={textFormat(textFile.name)!}
+                  data={text.data} error={text.error}
+                  onOpenWith={openFile ? () => void openWith(textFile.path).catch(err => notify(errorMessage(err), true)) : undefined}
+                />
+              </Suspense>
             ) : (
               <ImageViewer
                 path={readOnly ? undefined : preview?.path}

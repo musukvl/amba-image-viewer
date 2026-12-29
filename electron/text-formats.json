@@ -1,0 +1,12 @@
+{
+  "xmp": "xml",
+  "xml": "xml",
+  "amba": "yaml",
+  "yaml": "yaml",
+  "yml": "yaml",
+  "json": "json",
+  "txt": "text",
+  "log": "text",
+  "md": "text",
+  "csv": "text"
+}
