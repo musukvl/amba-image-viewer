@@ -7,17 +7,16 @@ type Props = {
   photo: Photo;
   source: string;
   initial: Edit;
-  pending: "apply" | "save" | null;
+  saving: boolean;
   error: string;
-  onCommit: (recipe: Recipe | null, action: "apply" | "save") => void;
+  onSave: (recipe: Recipe) => void;
   onClose: () => void;
 };
 
-export function CropDialog({ path, photo, source, initial, pending, error, onCommit, onClose }: Props) {
+export function CropDialog({ path, photo, source, initial, saving, error, onSave, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [base, setBase] = useState(initial);
   const [edit, setEdit] = useState(initial);
-  const saving = !!pending;
   const recipe = asRecipe(source, photo.size, edit);
   const turns = Math.round(base.degrees / 90);
   const angle = ((edit.degrees - turns * 90 + 540) % 360) - 180;
@@ -40,19 +39,7 @@ export function CropDialog({ path, photo, source, initial, pending, error, onCom
   return (
     <dialog ref={dialog} className="crop-dialog" aria-label="Crop & Rotate"
       onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}
-      onClick={event => {
-        // After a mouse click Enter applies the edit. Keyboard focus on
-        // a button keeps its native Enter/Space activation.
-        if (event.detail && (event.target as Element).closest("button")) dialog.current?.focus();
-      }}
       onCancel={event => { event.preventDefault(); if (!saving) onClose(); }}
-      onKeyDown={event => {
-        if (event.key === "Enter" && !event.repeat && !event.nativeEvent.isComposing &&
-            !(event.target as HTMLElement).closest("button, select")) {
-          event.preventDefault();
-          onCommit(recipe, "apply");
-        }
-      }}
     >
       <div className="crop-header">
         <strong>Crop &amp; Rotate</strong>
@@ -90,11 +77,9 @@ export function CropDialog({ path, photo, source, initial, pending, error, onCom
       <fieldset className="viewer-toolbar crop-actions" disabled={saving}>
         <button type="button" onClick={() => change(original(size))}>Reset</button>
         <button type="button" onClick={() => onClose()}>Cancel</button>
-        <button type="button" title="Update the .amba recipe only"
-          onClick={() => onCommit(recipe, "apply")}>{pending === "apply" ? "Applying…" : "Apply"}</button>
         <button type="button" className="crop-save" disabled={!recipe}
           title="Save the recipe and a .crop.jpg copy"
-          onClick={() => onCommit(recipe, "save")}>{pending === "save" ? "Saving…" : "Save"}</button>
+          onClick={() => recipe && onSave(recipe)}>{saving ? "Saving…" : "Save"}</button>
       </fieldset>
     </dialog>
   );

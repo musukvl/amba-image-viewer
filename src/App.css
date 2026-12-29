@@ -1225,8 +1225,7 @@ input {
   cursor: pointer;
 }
 
-.viewer-toolbar button:hover:enabled,
-.viewer-toolbar button[aria-pressed="true"] {
+.viewer-toolbar button:hover:enabled {
   background: #39434c;
   border-color: #6099c3;
 }

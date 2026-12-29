@@ -1,12 +1,11 @@
 import { type Ref, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import type { Application, Graphics, Sprite } from "pixi.js";
-import { bounds, drag, handles, type Edit, type Size } from "../crop";
+import type { Application, Sprite } from "pixi.js";
+import { bounds, drag, handles, original, type Edit, type Size } from "../crop";
 
 export type Photo = {
   app: Application;
   sprite: Sprite;
   image: HTMLImageElement;
-  mask: Graphics;
   size: Size;
 };
 
@@ -15,27 +14,27 @@ export type ViewControls = { fit: () => void; zoomBy: (factor: number) => void }
 type Props = {
   ref?: Ref<ViewControls>;
   photo: Photo;
-  edit: Edit;
-  onEdit?: (edit: Edit) => void;
-};
+} & (
+  | { edit?: never; onEdit?: never }
+  | { edit: Edit; onEdit: (edit: Edit) => void }
+);
 
 // The viewer and modal take turns hosting the same canvas and texture.
 export function PhotoSurface({ photo, edit, onEdit, ref }: Props) {
-  const { app, sprite, mask, size } = photo;
+  const { app, sprite, size } = photo;
   const host = useRef<HTMLDivElement>(null);
   const [screen, setScreen] = useState({ width: 1, height: 1 });
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const gesture = useRef<((dx: number, dy: number) => void) | null>(null);
-  const { crop, degrees } = edit;
+  const { crop, degrees } = edit ?? original(size);
   const box = bounds(size, degrees);
-  const frame = onEdit ? { ...box, x: 0, y: 0 } : crop;
   const padding = onEdit ? 40 : 0;
-  const fit = Math.min(Math.max(1, screen.width - padding) / frame.width,
-    Math.max(1, screen.height - padding) / frame.height);
+  const fit = Math.min(Math.max(1, screen.width - padding) / box.width,
+    Math.max(1, screen.height - padding) / box.height);
   const scale = fit * zoom;
-  const left = screen.width / 2 + pan.x - (frame.x + frame.width / 2) * scale;
-  const top = screen.height / 2 + pan.y - (frame.y + frame.height / 2) * scale;
+  const left = screen.width / 2 + pan.x - box.width * scale / 2;
+  const top = screen.height / 2 + pan.y - box.height * scale / 2;
   const x = left + crop.x * scale, y = top + crop.y * scale;
   const width = crop.width * scale, height = crop.height * scale;
 
@@ -75,14 +74,7 @@ export function PhotoSurface({ photo, edit, onEdit, ref }: Props) {
   useLayoutEffect(() => {
     sprite.angle = degrees;
     sprite.scale.set(scale);
-    sprite.position.set(left + box.width * scale / 2, top + box.height * scale / 2);
-    if (!onEdit && (crop.width < box.width || crop.height < box.height)) {
-      mask.clear().rect(x, y, width, height).fill(0xffffff);
-      sprite.mask = mask;
-    } else {
-      sprite.mask = null;
-      mask.clear();
-    }
+    sprite.position.set(screen.width / 2 + pan.x, screen.height / 2 + pan.y);
   });
 
   function start(event: PointerEvent<HTMLDivElement>) {

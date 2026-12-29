@@ -1,4 +1,4 @@
-//! Per-source viewer recipes in the capture's shared YAML sidecar.
+//! Export recipes keyed by output suffix in the capture's shared YAML sidecar.
 use crate::{folders, outcome, photo_io, photo_write, photoshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -9,13 +9,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const CROP_OUTPUT: &str = "crop.jpg";
 const MAX_BYTES: usize = 1024 * 1024;
 
 #[derive(Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct Document {
     version: u32,
-    // Preserve named recipes even if their steps are unrelated to the viewer.
+    // Preserve named recipes even if their steps are unrelated to cropping.
     recipes: BTreeMap<String, Value>,
 }
 
@@ -46,12 +47,12 @@ struct Crop {
 }
 
 impl Recipe {
-    fn parse(value: Value, source: &str) -> Result<Self, String> {
+    fn parse(value: Value) -> Result<Self, String> {
         let recipe: Self = serde_json::from_value(value)
-            .map_err(|e| format!("Unsupported .amba viewer recipe: {e}"))?;
+            .map_err(|e| format!("Unsupported .amba crop recipe: {e}"))?;
         let (rotate, crop) = &recipe.steps;
         let [w, h] = recipe.size.map(f64::from);
-        if recipe.source != source
+        if recipe.source.is_empty()
             || rotate.op != "rotate"
             || crop.op != "crop"
             || !(0.0..360.0).contains(&rotate.degrees)
@@ -87,7 +88,6 @@ impl Recipe {
 struct Sidecar {
     path: PathBuf,
     source: String,
-    key: String,
     revision: String,
     original: Option<Vec<u8>>,
     doc: Document,
@@ -110,7 +110,6 @@ impl Sidecar {
         )
         .map_err(|_| "Invalid image suffix")?
         .to_owned();
-        let key = format!("viewer.{source}");
         let original = match fs::symlink_metadata(&path) {
             Ok(m) if !m.is_file() => return Err("The .amba path is a link or directory".into()),
             Ok(_) => Some(photo_io::prefix(&path, MAX_BYTES + 1).map_err(|e| e.to_string())?),
@@ -125,9 +124,6 @@ impl Sidecar {
                 serde_saphyr::from_slice(bytes).map_err(|e| format!("Cannot read .amba: {e}"))?;
             if doc.version != 1 {
                 return Err(format!("Unsupported .amba version {}", doc.version));
-            }
-            if let Some(value) = doc.recipes.get(&key) {
-                Recipe::parse(value.clone(), &source)?;
             }
             doc
         } else {
@@ -144,27 +140,39 @@ impl Sidecar {
         Ok(Self {
             path,
             source,
-            key,
             revision,
             original,
             doc,
         })
     }
 
-    fn view(&self) -> Value {
-        json!({"source":self.source, "revision":self.revision, "recipe":self.doc.recipes.get(&self.key)})
+    // Before exports were keyed by destination, the editor used viewer.<source>.
+    // Only consult those drafts when no recipe exists for this output yet.
+    fn crop(&self) -> Result<Option<Recipe>, String> {
+        let value = self
+            .doc
+            .recipes
+            .get(CROP_OUTPUT)
+            .or_else(|| self.doc.recipes.get(&format!("viewer.{}", self.source)));
+        Ok(value
+            .cloned()
+            .map(Recipe::parse)
+            .transpose()?
+            .filter(|recipe| recipe.source == self.source))
     }
 }
 
 pub fn read(photo: &Path) -> Result<Value, String> {
-    Ok(Sidecar::load(photo)?.view())
+    let file = Sidecar::load(photo)?;
+    Ok(json!({"source":file.source, "revision":file.revision, "recipe":file.crop()?}))
 }
 
 // The renderer supplies pixels. Only the backend chooses a destination,
 // including for processed JPEGs such as DSC01260.ARW.jpg.
 fn crop_path(photo: &Path) -> PathBuf {
     let mut name = photoshot::capture(photo).to_owned();
-    name.push(".crop.jpg");
+    name.push(".");
+    name.push(CROP_OUTPUT);
     photo.with_file_name(name)
 }
 
@@ -192,61 +200,52 @@ pub fn save(photo: &Path, args: &Value) -> Result<Value, String> {
     if args["revision"].as_str() != Some(&file.revision) {
         return Err("Image or .amba file changed. Cancel and reopen Crop & Rotate.".into());
     }
-    let recipe = match args.get("recipe").ok_or("Missing recipe")? {
-        Value::Null => None,
-        value => Some(Recipe::parse(value.clone(), &file.source)?),
-    };
-
+    file.crop()?;
+    let recipe = Recipe::parse(args["recipe"].clone())?;
+    if recipe.source != file.source {
+        return Err("The crop source does not match the image".into());
+    }
+    let data = args.get("jpeg").ok_or("Missing JPEG data")?;
     let output = crop_path(photo);
     let name = output.file_name().unwrap().to_string_lossy();
     let mut previous = None;
-    let jpeg = if let Some(data) = args.get("jpeg") {
-        let recipe = recipe.as_ref().ok_or("Make an edit before saving a JPEG")?;
-        match fs::symlink_metadata(&output) {
-            Ok(meta) => {
-                if !meta.is_file()
-                    || meta.permissions().readonly()
-                    || !crate::storage::can_replace(&output)
-                {
-                    return Err(format!(
-                        "Cannot replace {name}. Check file permissions or links."
-                    ));
-                }
-                // A source symlink can resolve to its own proposed output.
-                if photo.is_symlink()
-                    && fs::canonicalize(photo).map_err(|e| e.to_string())?
-                        == fs::canonicalize(&output).map_err(|e| e.to_string())?
-                {
-                    return Err("The JPEG destination is the source image".into());
-                }
-                let revision = outcome::revision(&output);
-                if args.get("replace").is_none() {
-                    return Ok(json!({"conflict": {"name": name, "revision": revision}}));
-                }
-                if args["replace"] != revision {
-                    return Err(format!("{name} changed. Review it and try again."));
-                }
-                previous = Some(photo_io::bytes(&output).map_err(|e| e.to_string())?);
-                if outcome::revision(&output) != revision {
-                    return Err(format!("{name} changed during save."));
-                }
+    match fs::symlink_metadata(&output) {
+        Ok(meta) => {
+            if !meta.is_file()
+                || meta.permissions().readonly()
+                || !crate::storage::can_replace(&output)
+            {
+                return Err(format!(
+                    "Cannot replace {name}. Check file permissions or links."
+                ));
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound && args.get("replace").is_none() => {}
-            Err(e) => return Err(format!("Cannot check {name}: {e}")),
+            // A source symlink can resolve to its own proposed output.
+            if photo.is_symlink()
+                && fs::canonicalize(photo).map_err(|e| e.to_string())?
+                    == fs::canonicalize(&output).map_err(|e| e.to_string())?
+            {
+                return Err("The JPEG destination is the source image".into());
+            }
+            let revision = outcome::revision(&output);
+            if args.get("replace").is_none() {
+                return Ok(json!({"conflict": {"name": name, "revision": revision}}));
+            }
+            if args["replace"] != revision {
+                return Err(format!("{name} changed. Review it and try again."));
+            }
+            previous = Some(photo_io::bytes(&output).map_err(|e| e.to_string())?);
+            if outcome::revision(&output) != revision {
+                return Err(format!("{name} changed during save."));
+            }
         }
-        Some(decode_export(data, recipe)?)
-    } else {
-        None
-    };
-
-    let value = recipe.map(|r| json!(r));
-    let changed = file.doc.recipes.get(&file.key) != value.as_ref();
-    if changed {
-        if let Some(value) = value {
-            file.doc.recipes.insert(file.key.clone(), value);
-        } else {
-            file.doc.recipes.remove(&file.key);
-        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound && args.get("replace").is_none() => {}
+        Err(e) => return Err(format!("Cannot check {name}: {e}")),
+    }
+    let jpeg = decode_export(data, &recipe)?;
+    let value = json!(recipe);
+    let changed = file.doc.recipes.get(CROP_OUTPUT) != Some(&value);
+    let yaml = if changed {
+        file.doc.recipes.insert(CROP_OUTPUT.into(), value);
         let yaml = serde_saphyr::to_string(&file.doc).map_err(|e| e.to_string())?;
         if yaml.len() > MAX_BYTES
             || serde_saphyr::from_str::<Document>(&yaml).as_ref().ok() != Some(&file.doc)
@@ -254,36 +253,56 @@ pub fn save(photo: &Path, args: &Value) -> Result<Value, String> {
             return Err("Cannot safely rewrite this .amba file".into());
         }
         photo_write::replace_file(&file.path, yaml.as_bytes(), file.original.as_deref())?;
-    }
+        Some(yaml)
+    } else {
+        None
+    };
 
-    // Keep the new sidecar revision available for a retry if only the JPEG
-    // publication fails (e.g. another file appeared after the initial check).
-    let mut view = if changed { read(photo)? } else { file.view() };
-    if let Some(bytes) = jpeg {
-        match photo_write::replace_file(&output, &bytes, previous.as_deref()) {
-            Ok(()) => view["exported"] = json!(name),
-            Err(err) => {
-                view["exportError"] = json!(format!("Recipe saved. Could not save {name}: {err}"))
-            }
+    if let Err(err) = photo_write::replace_file(&output, &jpeg, previous.as_deref()) {
+        // Two separate renames cannot be atomic. Undo our recipe change only
+        // if the sidecar still contains exactly the bytes we published.
+        if let Some(yaml) = yaml
+            && let Err(rollback) =
+                restore_sidecar(&file.path, file.original.as_deref(), yaml.as_bytes())
+        {
+            return Err(format!(
+                "Could not save {name}: {err}. Could not restore .amba: {rollback}"
+            ));
         }
+        return Err(format!("Could not save {name}: {err}"));
     }
-    Ok(view)
+    Ok(json!({"exported":name, "exportedPath":folders::ui_path(&output)}))
+}
+
+fn restore_sidecar(path: &Path, original: Option<&[u8]>, written: &[u8]) -> Result<(), String> {
+    if let Some(bytes) = original {
+        return photo_write::replace_file(path, bytes, Some(written));
+    }
+    if photo_io::bytes(path).map_err(|e| e.to_string())? != written {
+        return Err("The .amba file changed during save".into());
+    }
+    photo_io::change(|| fs::remove_file(path)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn apply(photo: &Path) -> Value {
+    fn export_args(photo: &Path) -> Value {
+        use base64::prelude::*;
+        let mut jpeg = vec![];
+        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
+            .encode_image(&image::RgbImage::new(360, 360))
+            .unwrap();
         let view = read(photo).unwrap();
-        json!({"revision":view["revision"],"recipe":{"source":view["source"],"size":[640,360],"steps":[
+        json!({"jpeg":BASE64_STANDARD.encode(jpeg),"revision":view["revision"],"recipe":{"source":view["source"],"size":[640,360],"steps":[
             {"op":"rotate","degrees":90.0},
             {"op":"crop","aspectRatio":"1:1","x":0.0,"y":12.5,"width":360.0,"height":360.0}
         ]}})
     }
 
     #[test]
-    fn siblings_do_not_inherit_or_overwrite_each_others_crops() {
+    fn crop_recipe_tracks_the_export_source_and_preserves_unrelated_recipes() {
         let (_temp, dir) = crate::test_dir();
         let file = dir.join("A.amba");
         let images = ["A.ARW", "A.JPG", "A.ARW.jpg"].map(|name| dir.join(name));
@@ -299,23 +318,45 @@ mod tests {
         )
         .unwrap();
         for image in &images {
-            let args = apply(image);
+            let mut args = export_args(image);
             assert!(read(image).unwrap()["recipe"].is_null());
-            assert_eq!(save(image, &args).unwrap()["recipe"], args["recipe"]);
+            let target = dir.join("A.crop.jpg");
+            if target.exists() {
+                args["replace"] = json!(outcome::revision(&target));
+            }
+            save(image, &args).unwrap();
+            assert_eq!(read(image).unwrap()["recipe"], args["recipe"]);
             assert!(save(image, &args).is_err());
         }
-        let mut reset = apply(&images[1]);
-        reset["recipe"] = Value::Null;
-        save(&images[1], &reset).unwrap();
         let doc = Sidecar::load(&images[0]).unwrap().doc;
-        assert_eq!(doc.recipes.len(), 3);
-        assert!(doc.recipes.contains_key("viewer.ARW.jpg"));
-        assert_eq!(doc.recipes["web"]["steps"][0]["longEdge"], 800);
+        assert_eq!(doc.recipes.len(), 2);
+        assert_eq!(doc.recipes["crop.jpg"]["source"], "ARW.jpg");
+        assert!(read(&images[0]).unwrap()["recipe"].is_null());
         assert!(read(&images[1]).unwrap()["recipe"].is_null());
+        assert_eq!(doc.recipes["web"]["steps"][0]["longEdge"], 800);
         for image in &images {
             assert_eq!(fs::read(image).unwrap(), b"photo");
         }
         assert_eq!(fs::read(dir.join("A.xmp")).unwrap(), b"external");
+    }
+
+    #[test]
+    fn legacy_draft_is_read_only_until_export() {
+        let (_temp, dir) = crate::test_dir();
+        let photo = dir.join("A.JPG");
+        fs::write(&photo, "photo").unwrap();
+        let file = dir.join("A.amba");
+        let draft = export_args(&photo)["recipe"].clone();
+        let old = json!({"version":1,"recipes":{"viewer.JPG":draft}}).to_string();
+        fs::write(&file, &old).unwrap();
+        assert_eq!(read(&photo).unwrap()["recipe"], draft);
+        assert_eq!(fs::read_to_string(&file).unwrap(), old);
+        assert!(!dir.join("A.crop.jpg").exists());
+        let mut args = export_args(&photo);
+        args["recipe"]["steps"][1]["y"] = json!(20.0);
+        save(&photo, &args).unwrap();
+        assert_eq!(read(&photo).unwrap()["recipe"], args["recipe"]);
+        assert!(dir.join("A.crop.jpg").exists());
     }
 
     #[test]
@@ -330,22 +371,24 @@ mod tests {
         assert_eq!(crop_path(&target), dir.join("DSC01260.crop.crop.jpg"));
         let original = include_bytes!("../../scripts/fixtures/alpha.jpg");
         fs::write(&photo, original).unwrap();
-        let mut args = apply(&photo);
-        args["jpeg"] = json!(BASE64_STANDARD.encode(original));
+        let mut args = export_args(&photo);
+        let jpeg = args.as_object_mut().unwrap().remove("jpeg").unwrap();
+        assert!(save(&photo, &args).is_err());
         // A 640x360 JPEG cannot represent the requested square.
+        args["jpeg"] = json!(BASE64_STANDARD.encode(original));
         assert!(save(&photo, &args).is_err());
         assert!(!target.exists());
         assert!(!dir.join("DSC01260.amba").exists());
 
-        let mut jpeg = vec![];
-        image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
-            .encode_image(&image::RgbImage::new(360, 360))
+        args["jpeg"] = jpeg;
+        let jpeg = BASE64_STANDARD
+            .decode(args["jpeg"].as_str().unwrap())
             .unwrap();
-        args["jpeg"] = json!(BASE64_STANDARD.encode(&jpeg));
         let result = save(&photo, &args).unwrap();
         assert_eq!(result["exported"], "DSC01260.crop.jpg");
         assert_eq!(fs::read(&target).unwrap(), jpeg);
-        args["revision"] = result["revision"].clone();
+        assert_eq!(result["exportedPath"], folders::ui_path(&target));
+        args["revision"] = read(&photo).unwrap()["revision"].clone();
         let conflict = save(&photo, &args).unwrap();
         assert_eq!(conflict["conflict"]["name"], "DSC01260.crop.jpg");
         args["replace"] = conflict["conflict"]["revision"].clone();
@@ -366,11 +409,25 @@ mod tests {
         let target = dir.join("A.crop.jpg");
         fs::write(&target, b"source").unwrap();
         std::os::unix::fs::symlink(&target, &photo).unwrap();
-        let mut args = apply(&photo);
+        let mut args = export_args(&photo);
         args["jpeg"] = json!("invalid");
         assert!(save(&photo, &args).unwrap_err().contains("source image"));
         assert_eq!(fs::read(&target).unwrap(), b"source");
         assert!(!dir.join("A.amba").exists());
+    }
+
+    #[test]
+    fn failed_export_can_only_undo_its_own_sidecar_changes() {
+        let (_temp, dir) = crate::test_dir();
+        let file = dir.join("A.amba");
+        fs::write(&file, b"saved").unwrap();
+        restore_sidecar(&file, None, b"saved").unwrap();
+        assert!(!file.exists());
+        fs::write(&file, b"saved").unwrap();
+        restore_sidecar(&file, Some(b"previous"), b"saved").unwrap();
+        assert!(restore_sidecar(&file, None, b"saved").is_err());
+        assert!(restore_sidecar(&file, Some(b"older"), b"saved").is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"previous");
     }
 
     #[test]
@@ -379,7 +436,7 @@ mod tests {
         let photo = dir.join("A.edit.jpg");
         let file = dir.join("A.edit.amba");
         fs::write(&photo, "original").unwrap();
-        let args = apply(&photo);
+        let args = export_args(&photo);
         let mut invalid = args.clone();
         invalid["recipe"]["steps"][1]["x"] = json!(10.0);
         assert!(save(&photo, &invalid).is_err());
@@ -391,6 +448,7 @@ mod tests {
             "recipes: [",
             "version: 1\nrecipes: {}\nrecipes: {}",
             "version: 1\nrecipes: {viewer.jpg: {unknown: true}}",
+            "version: 1\nrecipes: {crop.jpg: {unknown: true}}",
         ] {
             fs::write(&file, data).unwrap();
             assert!(read(&photo).is_err());

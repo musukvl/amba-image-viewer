@@ -83,19 +83,18 @@ From a built checkout, use `npm start -- ./Photos` or `npm start -- --version`.
 
 Open an image in a writable folder and choose **Crop & Rotate**. Drag the frame to move it or use the eight handles to resize it. Choose **Free**, **Original** or a fixed aspect ratio. The 90° buttons turn the selection with the image. **Straighten** adjusts the horizon in 0.1° steps and keeps the frame inside the photo.
 
-- **Save** writes both the recipe and a JPEG copy next to the source. For example, `DSC01260.JPG`, `DSC01260.ARW` and `DSC01260.ARW.jpg` all export to `DSC01260.crop.jpg`. Amba asks before replacing an existing copy.
-- **Apply** or **Enter** saves only the recipe. You can also choose **Save** in the viewer later to export the current edit. **Cancel** or **Esc** discards the draft.
+- Changes stay in the editor until you choose **Save**. **Reset** starts over with the full frame. **Cancel** or **Esc** discards the draft and leaves any existing files untouched.
+- **Save** writes a YAML export recipe and a JPEG next to the source, then opens the exported JPEG. For example, cropping `DSC01260.ARW.jpg` produces `DSC01260.amba` and `DSC01260.crop.jpg`. Amba asks before replacing an existing JPEG. Declining keeps the draft open and both files unchanged.
 - The JPEG uses the crop’s pixel dimensions at 95% quality, independent of viewer zoom. Transparent areas become white. The copy does not inherit the original EXIF or XMP. For RAW without a companion JPEG, export uses the embedded preview.
-- **Show original** and **Show edit** switch between views. Reopen **Crop & Rotate** to refine the framing. **Reset** followed by **Apply** clears this source’s recipe.
-- The viewer applies the saved recipe when you reopen the image. Gallery thumbnails, the histogram, XMP and the source file stay unchanged. External apps open the original file.
+- Opening the RAW or its companion JPEG always shows the full preview. Amba reads the recipe only when you open **Crop & Rotate** to refine an export from the same source. The original, its XMP and its thumbnail stay unchanged.
 
-Amba writes a UTF-8 YAML sidecar such as `DSC06315.amba`. It follows a photoshot rename. Select it separately when copying or moving photos. The viewer keeps separate recipes for each displayed suffix, including `ARW` (embedded preview), `JPG` and `ARW.jpg`. A named image like `DSC06315.web.jpg` uses `DSC06315.web.amba`.
+The UTF-8 YAML file names each export by its output suffix. For a shot named `DSC06315`, the recipe below uses `DSC06315.ARW.jpg` to create `DSC06315.crop.jpg`. Saving a crop from `DSC06315.JPG` replaces that export and updates its source after confirmation. The sidecar follows a photoshot rename. Select it separately when copying or moving photos. A named image like `DSC06315.web.jpg` uses `DSC06315.web.amba`.
 
 ```yaml
 version: 1
 recipes:
-  viewer.JPG:
-    source: JPG
+  crop.jpg:
+    source: ARW.jpg
     size: [640, 360]
     steps:
       - op: rotate
@@ -108,7 +107,7 @@ recipes:
         height: 360
 ```
 
-`size` records the width and height in pixels after EXIF orientation. Rotation is clockwise about the image center. The crop starts at `(x, y)` relative to the upper left of the rotated image’s bounding box. If the source dimensions change, the viewer shows the original and a warning. Saving rewrites YAML formatting and comments. Other named recipes are retained. Amba refuses to overwrite a malformed, newer or concurrently edited sidecar.
+`size` records the width and height in pixels after EXIF orientation. Rotation is clockwise about the image center. The crop starts at `(x, y)` relative to the upper left of the rotated image’s bounding box. If the source dimensions change, the editor opens the full frame with a warning. Saving rewrites YAML formatting and comments. Other named recipes are retained. Amba refuses to overwrite a malformed, newer or concurrently edited sidecar.
 
 ## Photoshots and metadata
 

@@ -539,11 +539,13 @@ function App() {
             ) : (
               <ImageViewer
                 path={readOnly ? undefined : preview?.path}
-                onExported={name => {
-                  notify(`Saved ${name}`);
-                  void refreshFolder(currentFolder);
+                onExported={async (name, path) => {
+                  if (gallery.active && !matches.has(path)) gallery.setFilter(noFilter);
+                  const folder = await navigateTo(currentFolder, { path, mode: "open", scope: "row" });
+                  if (!folder) return;
+                  if (folder.entries.some(entry => entry.path === path)) notify(`Saved ${name}`);
+                  else notify(`Saved ${name}, but could not open it.`, true);
                 }}
-                revision={treeRefreshKey}
                 src={image.data}
                 error={image.error}
                 canGoPrevious={selectedImageIndex > 0}

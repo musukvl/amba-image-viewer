@@ -149,7 +149,6 @@ app.whenReady().then(() => {
     }
     if (cmd === "save_crop") {
       const { path, revision, recipe, jpeg } = args;
-      if (jpeg === undefined) return backend.invoke(cmd, { path, revision, recipe });
       if (!(jpeg instanceof ArrayBuffer) || !sender) throw new Error("Missing rendered JPEG");
       const request = { path, revision, recipe, jpeg: Buffer.from(jpeg).toString("base64") };
       const result = await backend.invoke(cmd, request) as { conflict?: { name: string; revision: string } };
