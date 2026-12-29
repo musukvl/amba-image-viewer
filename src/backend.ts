@@ -1,3 +1,4 @@
+import type { CropState, Recipe } from "./crop";
 import type {
   ConflictChoice,
   FileMetadata,
@@ -321,4 +322,12 @@ export function errorMessage(err: unknown): string {
     return err.message.replace(/^Error invoking remote method 'amba:invoke': (?:Error: )?/, "");
   }
   return "Unexpected error";
+}
+
+export function readCrop(path: string) {
+  return invoke<CropState>("read_crop", { path });
+}
+
+export function saveCrop(path: string, revision: string, recipe: Recipe | null) {
+  return invoke<CropState>("save_crop", { path, revision, recipe });
 }

@@ -79,6 +79,35 @@ $amba = "$env:LOCALAPPDATA\Programs\amba-image-viewer\Amba.exe"
 
 From a built checkout, use `npm start -- ./Photos` or `npm start -- --version`.
 
+## Crop & Rotate
+
+Open an image in a writable folder and choose **Crop & Rotate**. Drag the frame to move it or use the eight handles to resize it. Choose **Free**, **Original** or a fixed aspect ratio. The 90° buttons turn the selection with the image. **Straighten** adjusts the horizon in 0.1° steps and keeps the frame inside the photo.
+
+- **Apply** or **Enter** saves the recipe. **Cancel** or **Esc** discards the draft.
+- **Show original** and **Show edit** switch between views. Reopen **Crop & Rotate** to refine the framing. **Reset** followed by **Apply** clears this source’s recipe.
+- The viewer applies the saved recipe when you reopen the image. Gallery thumbnails, the histogram, XMP and the source file stay unchanged. External apps open the original file.
+
+Amba writes a UTF-8 YAML sidecar such as `DSC06315.amba`. It follows a photoshot rename. Select it separately when copying or moving photos. The viewer keeps separate recipes for each displayed suffix, including `ARW` (embedded preview), `JPG` and `ARW.jpg`. A named image like `DSC06315.web.jpg` uses `DSC06315.web.amba`.
+
+```yaml
+version: 1
+recipes:
+  viewer.JPG:
+    source: JPG
+    size: [640, 360]
+    steps:
+      - op: rotate
+        degrees: 90
+      - op: crop
+        aspectRatio: "1:1"
+        x: 0
+        y: 140
+        width: 360
+        height: 360
+```
+
+`size` records the width and height in pixels after EXIF orientation. Rotation is clockwise about the image center. The crop starts at `(x, y)` relative to the upper left of the rotated image’s bounding box. If the source dimensions change, the viewer shows the original and a warning. Saving rewrites YAML formatting and comments. Other named recipes are retained. Amba refuses to overwrite a malformed, newer or concurrently edited sidecar.
+
 ## Photoshots and metadata
 
 Amba groups a Sony RAW file and its companions in the same folder into one **photoshot**. The filename before `.ARW` gives the shot its name, here `DSC06315`.

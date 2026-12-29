@@ -299,6 +299,7 @@ function App() {
           (target.tagName === "INPUT" && (target as HTMLInputElement).type !== "checkbox"));
       if (
         event.defaultPrevented ||
+        target?.closest(".crop-dialog") ||
         event.isComposing ||
         typingTarget ||
         target?.isContentEditable
@@ -537,6 +538,8 @@ function App() {
               />
             ) : (
               <ImageViewer
+                path={readOnly ? undefined : preview?.path}
+                revision={treeRefreshKey}
                 src={image.data}
                 error={image.error}
                 canGoPrevious={selectedImageIndex > 0}

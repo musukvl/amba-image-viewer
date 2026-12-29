@@ -882,6 +882,9 @@ input {
 }
 
 .jpeg-viewer {
+  touch-action: none;
+  user-select: none;
+  overscroll-behavior: contain;
   position: relative;
   flex: 1 1 auto;
   width: 100%;
@@ -1221,3 +1224,141 @@ input {
   border: 1px solid #666;
   cursor: pointer;
 }
+
+.viewer-toolbar button:hover:enabled,
+.viewer-toolbar button[aria-pressed="true"] {
+  background: #39434c;
+  border-color: #6099c3;
+}
+
+.viewer-toolbar .crop-open {
+  margin-left: auto;
+}
+
+.crop-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: #202020;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.crop-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+  background: #252526;
+  border-bottom: 1px solid #383838;
+}
+
+.crop-header span {
+  color: #bfbfbf;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  flex: 1;
+}
+
+.crop-header output {
+  white-space: nowrap;
+}
+
+.crop-dialog fieldset {
+  align-items: center;
+  padding: 10px 16px;
+  margin: 0;
+  border: none;
+  min-width: 0;
+}
+
+.crop-dialog button,
+.crop-dialog select {
+  border-radius: 3px;
+  height: 28px;
+  padding: 3px 10px;
+  background: #303030;
+  border: 1px solid #505050;
+  color: inherit;
+  font: inherit;
+}
+
+.crop-tools button,
+.crop-tools label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.crop-tools label { margin-left: 12px; }
+
+.crop-tools input {
+  width: clamp(110px, 20vw, 260px);
+  accent-color: #70bafa;
+}
+
+.crop-tools output {
+  min-width: 6ch;
+  text-align: right;
+}
+
+.crop-actions button:first-child { margin-right: auto; }
+.crop-actions button { min-width: 76px; }
+.crop-actions .crop-apply { background: #0e639c; border-color: #2685c3; color: white; }
+.crop-actions .crop-apply:hover:enabled { background: #137abc; }
+.crop-error { color: #ffb4a8; padding: 6px 12px; max-height: 7em; overflow: auto; overflow-wrap: anywhere; }
+.crop-dialog .jpeg-viewer { cursor: default; background: #181818; }
+.crop-dialog:has(fieldset:disabled) .jpeg-viewer { pointer-events: none; }
+
+.crop-frame {
+  position: absolute;
+  cursor: move;
+  outline: 1px solid white;
+  box-shadow: 0 0 0 100vmax #0009;
+}
+
+.crop-frame::before,
+.crop-frame::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  border: solid #ffffff99;
+}
+
+.crop-frame::before { inset: 0 33.333%; border-width: 0 1px; }
+.crop-frame::after { inset: 33.333% 0; border-width: 1px 0; }
+.crop-frame span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+}
+
+.crop-frame span::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  box-shadow: 0 0 3px #000b;
+  background: white;
+}
+
+.crop-frame [data-handle^="n"] { top: 0; cursor: ns-resize; }
+.crop-frame [data-handle^="s"] { top: 100%; cursor: ns-resize; }
+.crop-frame [data-handle$="w"] { left: 0; cursor: ew-resize; }
+.crop-frame [data-handle$="e"] { left: 100%; cursor: ew-resize; }
+.crop-frame [data-handle="nw"], .crop-frame [data-handle="se"] { cursor: nwse-resize; }
+.crop-frame [data-handle="ne"], .crop-frame [data-handle="sw"] { cursor: nesw-resize; }

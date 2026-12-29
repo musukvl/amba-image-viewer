@@ -1,7 +1,7 @@
 const viewer = [
   "load_shell_settings", "save_shell_state", "app_info", "resolve_startup_folder",
   "list_roots", "list_network", "list_storage", "list_dir", "open_folder", "parent_folder",
-  "path_exists", "watch_folder", "load_thumbnail", "read_image_url", "image_histogram",
+  "path_exists", "watch_folder", "load_thumbnail", "read_image_url", "read_crop", "save_crop", "image_histogram",
   "read_metadata", "read_metadata_fields", "open_default", "open_with", "open_in_file_manager",
   "open_ai_chat", "folder_geo_points",
   "photo_geo_point", "open_position_editor", "rename_path", "create_folder",

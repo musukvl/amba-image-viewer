@@ -18,7 +18,9 @@ mod operation_plan;
 mod ops;
 mod outcome;
 mod photo_io;
+mod photo_write;
 mod photoshot;
+mod recipe;
 #[cfg(windows)]
 mod portable;
 #[cfg(windows)]
@@ -120,7 +122,7 @@ fn arg_strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
 
 fn invalidate_after_command(cmd: &str, args: &Value) {
     match cmd {
-        "rename_path" => {
+        "rename_path" | "save_crop" => {
             if let Ok(path) = arg_path(args, "path") {
                 folder_cache::invalidate(&path);
             }
@@ -232,6 +234,8 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
                 thumbnails::load_thumbnail(arg_path(args, "path")?.as_path())?;
             Ok(serde_json::to_value(thumb).unwrap())
         }
+        "read_crop" => recipe::read(&arg_path(args, "path")?),
+        "save_crop" => recipe::save(&arg_path(args, "path")?, args),
         "read_image_path" => {
             let image_path = thumbnails::read_image_path(arg_path(args, "path")?.as_path())?;
             Ok(Value::String(image_path))

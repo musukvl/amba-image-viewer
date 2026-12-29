@@ -443,6 +443,7 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
                     "rename_path" => actions.rename,
                     "delete_paths" | "preview_delete" => actions.remove,
                     "preview_positions" | "set_photo_positions" => actions.position,
+                    "save_crop" | "read_crop" => actions.create && !a.root,
                     "open_with" => actions.open_with,
                     "move_paths" => actions.transfer && actions.remove,
                     "write_clipboard_files" => actions.transfer && a.provider != Provider::Onedrive,
@@ -465,7 +466,9 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
         Ok(())
     };
     match cmd {
-        "rename_path" | "open_with" => check(&crate::arg_string(args, "path")?, false)?,
+        "rename_path" | "open_with" | "save_crop" | "read_crop" => {
+            check(&crate::arg_string(args, "path")?, false)?;
+        }
         "create_folder" => check(&crate::arg_string(args, "parent")?, true)?,
         "plan_transfer" | "move_paths" | "copy_paths" => {
             check(&crate::arg_string(args, "destDir")?, true)?;
