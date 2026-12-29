@@ -9,7 +9,13 @@ export type Recipe = {
   size: [number, number];
   steps: [{ op: "rotate"; degrees: number }, Crop & { op: "crop" }];
 };
-export type CropState = { source: string; recipe: Recipe | null; revision: string };
+export type CropState = {
+  source: string;
+  sourcePath: string;
+  outputName: string;
+  recipe: Recipe | null;
+  revision: string;
+};
 
 export const ratios = ["free", "original", "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"];
 export const handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];

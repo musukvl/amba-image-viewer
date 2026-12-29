@@ -4,6 +4,7 @@ import { PhotoSurface, type Photo } from "./PhotoSurface";
 
 type Props = {
   path: string;
+  outputName: string;
   photo: Photo;
   source: string;
   initial: Edit;
@@ -13,7 +14,7 @@ type Props = {
   onClose: () => void;
 };
 
-export function CropDialog({ path, photo, source, initial, saving, error, onSave, onClose }: Props) {
+export function CropDialog({ path, outputName, photo, source, initial, saving, error, onSave, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [base, setBase] = useState(initial);
   const [edit, setEdit] = useState(initial);
@@ -43,7 +44,7 @@ export function CropDialog({ path, photo, source, initial, saving, error, onSave
     >
       <div className="crop-header">
         <strong>Crop &amp; Rotate</strong>
-        <span>{path.split(/[\\/]/).pop()}</span>
+        <span>{path.split(/[\\/]/).pop()} → {outputName}</span>
         <output>{Math.round(edit.crop.width)} × {Math.round(edit.crop.height)} px</output>
       </div>
       <fieldset className="viewer-toolbar crop-tools" disabled={saving}>
@@ -78,7 +79,7 @@ export function CropDialog({ path, photo, source, initial, saving, error, onSave
         <button type="button" onClick={() => change(original(size))}>Reset</button>
         <button type="button" onClick={() => onClose()}>Cancel</button>
         <button type="button" className="crop-save" disabled={!recipe}
-          title="Save the recipe and a .crop.jpg copy"
+          title={`Save the recipe and render ${outputName}`}
           onClick={() => recipe && onSave(recipe)}>{saving ? "Saving…" : "Save"}</button>
       </fieldset>
     </dialog>

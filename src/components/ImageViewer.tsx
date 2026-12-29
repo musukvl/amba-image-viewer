@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import "pixi.js/unsafe-eval";
 import { Application, Sprite, Texture } from "pixi.js";
-import { errorMessage, readCrop, saveCrop } from "../backend";
+import { errorMessage, readCrop, readImageUrl, saveCrop } from "../backend";
 import { original, renderCrop, type CropState, type Recipe } from "../crop";
 import { CropDialog } from "./CropDialog";
 import { PhotoSurface, type Photo, type ViewControls } from "./PhotoSurface";
@@ -17,12 +17,52 @@ type ImageViewerProps = {
   onNext?: () => void;
 };
 
+function usePhoto(app: Application | null, src: string | null) {
+  const [photo, setPhoto] = useState<(Photo & { src: string }) | null>(null);
+  const [decodeError, setDecodeError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPhoto(null);
+    setDecodeError(null);
+    if (!app || !src) return;
+    const image = new Image();
+    let sprite: Sprite | undefined;
+    image.crossOrigin = "anonymous";
+    image.onload = () => {
+      const width = image.naturalWidth, height = image.naturalHeight;
+      const gl = "gl" in app.renderer ? app.renderer.gl : null;
+      const max = gl?.getParameter(gl.MAX_TEXTURE_SIZE) ?? 4096;
+      if (width > max || height > max) {
+        setDecodeError(`This photo is too large to display (${width}×${height}).`);
+        return;
+      }
+      try {
+        sprite = new Sprite(Texture.from(image));
+        sprite.anchor.set(0.5);
+        setPhoto({ src, app, sprite, image, size: { width, height } });
+      } catch (err) {
+        setDecodeError(errorMessage(err));
+      }
+    };
+    image.onerror = () => setDecodeError("Image cannot be decoded.");
+    image.src = src;
+    return () => {
+      image.onload = image.onerror = null;
+      if (!image.complete) image.removeAttribute("src");
+      if (sprite && !sprite.destroyed) {
+        sprite.destroy({ texture: true, textureSource: true });
+      }
+    };
+  }, [app, src]);
+
+  return { photo: photo?.src === src ? photo : null, decodeError };
+}
+
 export function ImageViewer({
   src, path, onExported, error, canGoPrevious, canGoNext, onPrevious, onNext,
 }: ImageViewerProps) {
   const [app, setApp] = useState<Application | null>(null);
-  const [photo, setPhoto] = useState<(Photo & { src: string }) | null>(null);
-  const [decodeError, setDecodeError] = useState<string | null>(null);
+  const { photo, decodeError } = usePhoto(app, src);
   const [initError, setInitError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -48,41 +88,6 @@ export function ImageViewer({
     };
   }, []);
 
-  useEffect(() => {
-    setPhoto(null);
-    setDecodeError(null);
-    if (!app || !src) return;
-    const image = new Image();
-    let sprite: Sprite | undefined;
-    image.crossOrigin = "anonymous";
-    image.onload = () => {
-      const width = image.naturalWidth, height = image.naturalHeight;
-      const gl = "gl" in app.renderer ? app.renderer.gl : null;
-      const max = gl?.getParameter(gl.MAX_TEXTURE_SIZE) ?? 4096;
-      if (width > max || height > max) {
-        setDecodeError(`This photo is too large to display (${width}×${height}).`);
-        return;
-      }
-      try {
-        sprite = new Sprite(Texture.from(image));
-        sprite.anchor.set(0.5);
-        app.stage.addChild(sprite);
-        setPhoto({ src, app, sprite, image, size: { width, height } });
-      } catch (err) {
-        setDecodeError(errorMessage(err));
-      }
-    };
-    image.onerror = () => setDecodeError("Image cannot be decoded.");
-    image.src = src;
-    return () => {
-      image.onload = image.onerror = null;
-      if (!image.complete) image.removeAttribute("src");
-      if (sprite && !sprite.destroyed) {
-        sprite.destroy({ texture: true, textureSource: true });
-      }
-    };
-  }, [app, src]);
-
   const shownError = error ?? initError ?? decodeError;
   const navigation = <>
     <button type="button" onClick={onPrevious} disabled={!canGoPrevious}>Previous</button>
@@ -90,7 +95,7 @@ export function ImageViewer({
   </>;
   return (
     <div className="jpeg-viewer-shell">
-      {!shownError && photo && photo.src === src
+      {!shownError && photo
         ? <LoadedViewer key={src} photo={photo} path={path} onExported={onExported}>{navigation}</LoadedViewer>
         : <>
           <div className="viewer-toolbar">{navigation}</div>
@@ -107,7 +112,9 @@ function LoadedViewer({ photo, path, onExported, children }: {
   onExported: ImageViewerProps["onExported"];
   photo: Photo; path?: string; children: ReactNode;
 }) {
-  const [editing, setEditing] = useState<CropState | null>(null);
+  const [editing, setEditing] = useState<(CropState & { sourceUrl: string | null }) | null>(null);
+  const originalPhoto = usePhoto(photo.app, editing?.sourceUrl ?? null);
+  const input = editing?.sourceUrl ? originalPhoto.photo : photo;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const view = useRef<ViewControls>(null);
@@ -117,7 +124,9 @@ function LoadedViewer({ photo, path, onExported, children }: {
     setPending(true);
     setError("");
     try {
-      setEditing(await readCrop(path));
+      const state = await readCrop(path);
+      const sourceUrl = state.sourcePath === path ? null : await readImageUrl(state.sourcePath, state.revision);
+      setEditing({ ...state, sourceUrl });
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -126,7 +135,14 @@ function LoadedViewer({ photo, path, onExported, children }: {
   }
 
   useEffect(() => {
-    if (editing) return;
+    if (originalPhoto.decodeError) {
+      setEditing(null);
+      setError(originalPhoto.decodeError);
+    }
+  }, [originalPhoto.decodeError]);
+
+  useEffect(() => {
+    if (editing && input) return;
     function key(event: KeyboardEvent) {
       if (event.defaultPrevented || (event.target as HTMLElement)?.closest("input,textarea,select,dialog")) return;
       if (event.key === "+" || event.key === "=") view.current?.zoomBy(1.15);
@@ -137,14 +153,14 @@ function LoadedViewer({ photo, path, onExported, children }: {
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [editing]);
+  }, [editing, input]);
 
   async function save(next: Recipe) {
-    if (!path || !editing || pending) return;
+    if (!path || !editing || !input || pending) return;
     setPending(true);
     setError("");
     try {
-      const jpeg = await renderCrop(photo.image, next);
+      const jpeg = await renderCrop(input.image, next);
       const saved = await saveCrop(path, editing.revision, next, jpeg);
       if (!saved) return;
       setEditing(null);
@@ -156,14 +172,14 @@ function LoadedViewer({ photo, path, onExported, children }: {
     }
   }
 
-  if (editing && path) {
+  if (editing && input && path) {
     const { recipe, source } = editing;
-    const { size } = photo;
+    const { size } = input;
     const stale = recipe && (recipe.size[0] !== size.width || recipe.size[1] !== size.height);
     const initial = recipe && !stale
       ? { degrees: recipe.steps[0].degrees, crop: recipe.steps[1] }
       : original(size);
-    return <CropDialog path={path} photo={photo} source={source} initial={initial}
+    return <CropDialog path={editing.sourcePath} outputName={editing.outputName} photo={input} source={source} initial={initial}
       saving={pending} error={error || (stale ? "Image dimensions changed. Choose a new crop." : "")}
       onSave={save} onClose={() => { setEditing(null); setError(""); }} />;
   }
@@ -174,8 +190,8 @@ function LoadedViewer({ photo, path, onExported, children }: {
       <button type="button" onClick={() => view.current?.zoomBy(1.15)}>Zoom in</button>
       <button type="button" onClick={() => view.current?.zoomBy(1 / 1.15)}>Zoom out</button>
       <button type="button" onClick={() => view.current?.fit()}>Fit</button>
-      {path && <button type="button" className="crop-open" disabled={pending}
-        onClick={openEditor}>Crop &amp; Rotate</button>}
+      {path && <button type="button" className="crop-open" disabled={pending || !!editing}
+        onClick={openEditor}>{pending || editing ? "Opening original…" : "Crop & Rotate"}</button>}
     </div>
     {error && <div role="alert" className="crop-error">{error}</div>}
     <PhotoSurface ref={view} photo={photo} />

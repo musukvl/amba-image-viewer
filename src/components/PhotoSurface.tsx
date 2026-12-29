@@ -19,7 +19,7 @@ type Props = {
   | { edit: Edit; onEdit: (edit: Edit) => void }
 );
 
-// The viewer and modal take turns hosting the same canvas and texture.
+// The viewer and editor share a canvas. Only attach the active image.
 export function PhotoSurface({ photo, edit, onEdit, ref }: Props) {
   const { app, sprite, size } = photo;
   const host = useRef<HTMLDivElement>(null);
@@ -54,6 +54,7 @@ export function PhotoSurface({ photo, edit, onEdit, ref }: Props) {
 
   useLayoutEffect(() => {
     const node = host.current!;
+    app.stage.addChild(sprite);
     node.appendChild(app.canvas);
     const resize = () => {
       const width = node.clientWidth, height = node.clientHeight;
@@ -67,9 +68,10 @@ export function PhotoSurface({ photo, edit, onEdit, ref }: Props) {
     observer.observe(node);
     return () => {
       observer.disconnect();
+      app.stage.removeChild(sprite);
       app.canvas.remove();
     };
-  }, [app]);
+  }, [app, sprite]);
 
   useLayoutEffect(() => {
     sprite.angle = degrees;
