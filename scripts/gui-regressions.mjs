@@ -130,15 +130,31 @@ try {
     }
   }
   page.off("response", recordMime);
+  const viewerButton = name => page.locator(".viewer-toolbar").getByRole("button", { name, exact: true });
+  for (const name of ["Previous", "Next", "Zoom in", "Zoom out", "Fit"]) {
+    const button = viewerButton(name);
+    assert.equal(await button.getAttribute("title"), name);
+    assert(await button.locator("svg").isVisible());
+    assert.equal(await button.textContent(), "");
+  }
+  assert(await viewerButton("Next").isDisabled());
+  await viewerButton("Previous").click();
+  await checkViewer(names.at(-2));
+  await viewerButton("Next").click();
+  await checkViewer(names.at(-1));
   await key("ArrowLeft");
   await checkViewer("square.svg");
   await page.locator('.tree-label[title="square.PnG"]').click();
   await checkViewer("square.PnG");
   const zoom = page.locator(".viewer-zoom");
   const fitted = await zoom.textContent();
-  await page.locator(".viewer-toolbar").getByRole("button", { name: "Zoom in", exact: true }).click();
+  await viewerButton("Zoom in").click();
   assert(parseInt(await zoom.textContent()) > parseInt(fitted));
-  await page.getByRole("button", { name: "Fit", exact: true }).click();
+  await viewerButton("Fit").click();
+  assert.equal(await zoom.textContent(), fitted);
+  await viewerButton("Zoom out").click();
+  assert(parseInt(await zoom.textContent()) < parseInt(fitted));
+  await viewerButton("Fit").click();
   assert.equal(await zoom.textContent(), fitted);
   await key("Escape");
   await page.locator('img[alt="square.WebP"]').dblclick();

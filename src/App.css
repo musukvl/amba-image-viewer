@@ -876,6 +876,15 @@ input {
   cursor: pointer;
 }
 
+.viewer-toolbar .viewer-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 3px;
+}
+
 .viewer-toolbar button:disabled {
   opacity: 0.45;
   cursor: default;

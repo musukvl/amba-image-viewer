@@ -17,6 +17,23 @@ type ImageViewerProps = {
   onNext?: () => void;
 };
 
+function ViewerButton({ label, onClick, disabled, children }: {
+  label: string;
+  onClick?: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button type="button" className="viewer-icon" title={label} aria-label={label}
+      onClick={onClick} disabled={disabled}>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+        strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {children}
+      </svg>
+    </button>
+  );
+}
+
 function makePhoto(app: Application, image: HTMLImageElement): Photo {
   const width = image.naturalWidth, height = image.naturalHeight;
   const gl = "gl" in app.renderer ? app.renderer.gl : null;
@@ -95,8 +112,12 @@ export function ImageViewer({
 
   const shownError = error ?? initError ?? decodeError;
   const navigation = <>
-    <button type="button" onClick={onPrevious} disabled={!canGoPrevious}>Previous</button>
-    <button type="button" onClick={onNext} disabled={!canGoNext}>Next</button>
+    <ViewerButton label="Previous" onClick={onPrevious} disabled={!canGoPrevious}>
+      <path d="M10 3 5 8l5 5" />
+    </ViewerButton>
+    <ViewerButton label="Next" onClick={onNext} disabled={!canGoNext}>
+      <path d="m6 3 5 5-5 5" />
+    </ViewerButton>
   </>;
   return (
     <div className="jpeg-viewer-shell">
@@ -221,9 +242,18 @@ function LoadedViewer({ photo, path, onExported, children }: {
   return <>
     <div className="viewer-toolbar">
       {children}
-      <button type="button" onClick={() => view.current?.zoomBy(1.15)}>Zoom in</button>
-      <button type="button" onClick={() => view.current?.zoomBy(1 / 1.15)}>Zoom out</button>
-      <button type="button" onClick={() => view.current?.fit()}>Fit</button>
+      <ViewerButton label="Zoom in" onClick={() => view.current?.zoomBy(1.15)}>
+        <circle cx="6.5" cy="6.5" r="5" />
+        <path d="m10 10 4.5 4.5M4.5 6.5h4m-2-2v4" />
+      </ViewerButton>
+      <ViewerButton label="Zoom out" onClick={() => view.current?.zoomBy(1 / 1.15)}>
+        <circle cx="6.5" cy="6.5" r="5" />
+        <path d="m10 10 4.5 4.5M4.5 6.5h4" />
+      </ViewerButton>
+      <ViewerButton label="Fit" onClick={() => view.current?.fit()}>
+        <path d="M5 2H1.5v3.5M11 2h3.5v3.5M5 14H1.5v-3.5M11 14h3.5v-3.5" />
+        <rect x="4.5" y="5.5" width="7" height="5" rx=".5" strokeWidth="1" />
+      </ViewerButton>
       {path && <button type="button" className="crop-open" disabled={pending || !!request}
         onClick={openEditor}>{pending || request ? "Opening original…" : "Edit"}</button>}
     </div>
