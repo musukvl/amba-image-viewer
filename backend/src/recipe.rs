@@ -90,7 +90,7 @@ struct Sidecar {
     path: PathBuf,
     source_path: PathBuf,
     output: PathBuf,
-    key: &'static str,
+    key: String,
     source: String,
     recipe: Option<Recipe>,
     revision: String,
@@ -116,7 +116,23 @@ fn read_document(path: &Path) -> Result<Option<(Vec<u8>, Document)>, String> {
     Ok(Some((bytes, doc)))
 }
 
-fn is_export(photo: &Path) -> bool {
+fn validate_profile(profile: &str) -> Result<(), String> {
+    if profile.split('.').any(|part| {
+        part.is_empty()
+            || part.eq_ignore_ascii_case("arw")
+            || !part
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+    }) {
+        return Err(
+            "Use letters, numbers, underscores, hyphens or dots for the profile. ARW is reserved."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn is_crop(photo: &Path) -> bool {
     folders::is_jpeg_path(photo)
         && photo
             .file_stem()
@@ -142,7 +158,7 @@ fn source_for(output: &Path, base: &OsStr, suffix: &str) -> Result<PathBuf, Stri
     let source = sibling(output, base, suffix);
     if photoshot::capture(&source) != base
         || !(folders::is_image_path(&source) || photoshot::is_arw_path(&source))
-        || is_export(&source)
+        || is_crop(&source)
     {
         return Err("Invalid .amba source suffix".into());
     }
@@ -170,15 +186,39 @@ impl Document {
         Ok(())
     }
 
-    fn destination(&self) -> Result<Option<&'static str>, String> {
+    // Match the whole output suffix in the recipe. Both the capture and
+    // profile may contain dots, e.g. A.v1.detail.print.jpg.
+    fn export_base<'a>(&self, photo: &'a Path) -> Result<&'a OsStr, String> {
+        let mut stem = photo.file_stem().unwrap();
+        while let Some(parent) = Path::new(stem).file_stem() {
+            if stem == parent {
+                break;
+            }
+            stem = parent;
+            let suffix = image_suffix(photo, stem)?;
+            let profile = suffix.rsplit_once('.').unwrap().0;
+            if self.recipes.contains_key(&format!("{profile}.jpg"))
+                || self.recipes.contains_key(&format!("{profile}.jpeg"))
+            {
+                validate_profile(profile)?;
+                return Ok(stem);
+            }
+        }
+        Err("The .amba file does not describe this JPEG.".into())
+    }
+
+    fn destination(&self, profile: &str, prefer_jpeg: bool) -> Result<String, String> {
+        let jpg = format!("{profile}.jpg");
+        let jpeg = format!("{profile}.jpeg");
         match (
-            self.recipes.contains_key(CROP_OUTPUT),
-            self.recipes.contains_key("crop.jpeg"),
+            self.recipes.contains_key(&jpg),
+            self.recipes.contains_key(&jpeg),
         ) {
-            (true, true) => Err("Conflicting crop destinations in .amba".into()),
-            (true, false) => Ok(Some(CROP_OUTPUT)),
-            (false, true) => Ok(Some("crop.jpeg")),
-            _ => Ok(None),
+            (true, true) => Err("Conflicting export destinations in .amba".into()),
+            (true, _) => Ok(jpg),
+            (_, true) => Ok(jpeg),
+            _ if prefer_jpeg => Ok(jpeg),
+            _ => Ok(jpg),
         }
     }
 
@@ -207,22 +247,64 @@ impl Document {
 }
 
 impl Sidecar {
+    fn profile(&self) -> &str {
+        self.key.rsplit_once('.').unwrap().0
+    }
+
+    // Changing the name forks the current settings. Existing exports must
+    // be opened explicitly so their own source and revision are checked.
+    fn select_profile(&mut self, profile: &str) -> Result<(), String> {
+        if profile == self.profile() {
+            return Ok(());
+        }
+        validate_profile(profile)?;
+        let base = photoshot::capture(&self.source_path);
+        let destination = |suffix| sibling(&self.source_path, base, &format!("{profile}.{suffix}"));
+        for ext in ["amba", "jpg", "jpeg"] {
+            if destination(ext).try_exists().map_err(|e| e.to_string())? {
+                return Err(format!(
+                    "Profile {profile} already exists. Open its JPEG to edit it or choose another name."
+                ));
+            }
+        }
+        let extension = self.key.rsplit_once('.').unwrap().1;
+        self.output = destination(extension);
+        self.path = destination("amba");
+        self.key = format!("{profile}.{extension}");
+        self.original = None;
+        self.doc.recipes.clear();
+        Ok(())
+    }
+
     fn load(photo: &Path) -> Result<Self, String> {
         if !(folders::is_image_path(photo) || photoshot::is_arw_path(photo)) || !photo.is_file() {
             return Err("The source image is unavailable".into());
         }
-        let editing_export = is_export(photo);
-        let base = if editing_export {
-            Path::new(photo.file_stem().unwrap()).file_stem().unwrap()
+        let paired = if folders::is_jpeg_path(photo)
+            && photo
+                .file_stem()
+                .is_some_and(|s| Path::new(s).extension().is_some())
+            && photoshot::capture(photo) == photo.file_stem().unwrap()
+        {
+            read_document(&photo.with_extension("amba"))?
         } else {
-            photoshot::capture(photo)
+            None
         };
-        let path = if editing_export {
-            photo.with_extension("amba")
+        let editing_export =
+            is_crop(photo) || paired.as_ref().is_some_and(|(_, doc)| doc.version == 2);
+        let (base, profile, path, current) = if editing_export {
+            let base = match &paired {
+                Some((_, doc)) if doc.version == 2 => doc.export_base(photo)?,
+                _ => Path::new(photo.file_stem().unwrap()).file_stem().unwrap(),
+            };
+            let profile = image_suffix(photo, base)?.rsplit_once('.').unwrap().0;
+            (base, profile, photo.with_extension("amba"), paired)
         } else {
-            sibling(photo, base, "crop.amba")
+            let base = photoshot::capture(photo);
+            let path = sibling(photo, base, "crop.amba");
+            let current = read_document(&path)?;
+            (base, "crop", path, current)
         };
-        let current = read_document(&path)?;
         // v1 stored the first export in A.amba. Never modify it, even on Save.
         let legacy = if current.as_ref().is_none_or(|(_, doc)| doc.version == 1) {
             read_document(&sibling(photo, base, "amba"))?.filter(|(_, doc)| doc.version == 1)
@@ -244,19 +326,16 @@ impl Sidecar {
         let jpeg = photo
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("jpeg"));
-        let key = definitions.destination()?.unwrap_or_else(|| {
-            if jpeg && (editing_export || !sibling(photo, base, CROP_OUTPUT).exists()) {
-                "crop.jpeg"
-            } else {
-                CROP_OUTPUT
-            }
-        });
+        let key = definitions.destination(
+            profile,
+            jpeg && (editing_export || !sibling(photo, base, CROP_OUTPUT).exists()),
+        )?;
         let (source_path, output, recipe) = if editing_export {
-            if jpeg != (key == "crop.jpeg") {
+            if jpeg != key.ends_with(".jpeg") {
                 return Err("The .amba recipe belongs to a different JPEG.".into());
             }
             let recipe = definitions
-                .crop(key, None)?
+                .crop(&key, None)?
                 .ok_or("No export recipe found. Open the original to create a crop.")?;
             (
                 source_for(photo, base, &recipe.source)?,
@@ -267,8 +346,8 @@ impl Sidecar {
             let suffix = image_suffix(photo, base)?;
             (
                 photo.to_owned(),
-                sibling(photo, base, key),
-                definitions.crop(key, Some(suffix))?,
+                sibling(photo, base, &key),
+                definitions.crop(&key, Some(suffix))?,
             )
         };
         let source = image_suffix(&source_path, base)?.to_owned();
@@ -309,6 +388,7 @@ pub fn read(photo: &Path) -> Result<Value, String> {
     let file = Sidecar::load(photo)?;
     Ok(
         json!({"source":file.source, "sourcePath":folders::ui_path(&file.source_path),
+        "profile":file.profile(), "sourceName":file.source_path.file_name().unwrap().to_string_lossy(),
         "outputName":file.output.file_name().unwrap().to_string_lossy(),
         "revision":file.revision, "recipe":file.recipe}),
     )
@@ -336,11 +416,14 @@ fn decode_export(encoded: &Value, recipe: &Recipe) -> Result<Vec<u8>, String> {
 pub fn save(photo: &Path, args: &Value) -> Result<Value, String> {
     let mut file = Sidecar::load(photo)?;
     if args["revision"].as_str() != Some(&file.revision) {
-        return Err("Image or .amba file changed. Cancel and reopen Crop & Rotate.".into());
+        return Err("Image or .amba file changed. Cancel and reopen Edit.".into());
     }
     let recipe = Recipe::parse(args["recipe"].clone())?;
     if recipe.source != file.source {
         return Err("The crop source does not match the image".into());
+    }
+    if let Some(profile) = args.get("profile") {
+        file.select_profile(profile.as_str().ok_or("Invalid profile name")?)?;
     }
     let data = args.get("jpeg").ok_or("Missing JPEG data")?;
     let output = file.output;
@@ -380,9 +463,9 @@ pub fn save(photo: &Path, args: &Value) -> Result<Value, String> {
     }
     let jpeg = decode_export(data, &recipe)?;
     let value = json!(recipe);
-    let changed = file.doc.recipes.get(file.key) != Some(&value);
+    let changed = file.doc.recipes.get(&file.key) != Some(&value);
     let yaml = if changed {
-        file.doc.recipes.insert(file.key.into(), value);
+        file.doc.recipes.insert(file.key, value);
         let yaml = serde_saphyr::to_string(&file.doc).map_err(|e| e.to_string())?;
         if yaml.len() > MAX_BYTES
             || serde_saphyr::from_str::<Document>(&yaml).as_ref().ok() != Some(&file.doc)
@@ -475,6 +558,63 @@ mod tests {
             assert_eq!(fs::read(image).unwrap(), b"photo");
         }
         assert_eq!(fs::read(dir.join("A.xmp")).unwrap(), b"external");
+    }
+
+    #[test]
+    fn named_profiles_share_only_the_input_and_accept_dotted_names() {
+        let (_temp, dir) = crate::test_dir();
+        let photo = dir.join("A.v1.ARW.jpeg");
+        fs::write(&photo, "photo").unwrap();
+        let mut args = export_args(&photo);
+        assert_eq!(read(&photo).unwrap()["profile"], "crop");
+        args["profile"] = json!("square");
+        save(&photo, &args).unwrap();
+        let square = dir.join("A.v1.square.jpeg");
+        let settings = dir.join("A.v1.square.amba");
+        let first = fs::read(&settings).unwrap();
+        let view = read(&square).unwrap();
+        assert_eq!(view["profile"], "square");
+        assert_eq!(view["sourceName"], "A.v1.ARW.jpeg");
+        assert_eq!(view["recipe"], args["recipe"]);
+        assert!(save(&photo, &args).is_err());
+        let mut second = export_args(&square);
+        second["profile"] = json!("detail.print");
+        second["recipe"]["steps"][1]["y"] = json!(22.0);
+        save(&square, &second).unwrap();
+        let print = dir.join("A.v1.detail.print.jpeg");
+        let view = read(&print).unwrap();
+        assert_eq!(view["sourcePath"], folders::ui_path(&photo));
+        assert_eq!(view["profile"], "detail.print");
+        assert_eq!(view["recipe"], second["recipe"]);
+        assert_eq!(view["outputName"], "A.v1.detail.print.jpeg");
+        let mut edit = export_args(&print);
+        edit["profile"] = json!("detail.print");
+        edit["replace"] = json!(outcome::revision(&print));
+        save(&print, &edit).unwrap();
+        assert_eq!(read(&print).unwrap()["recipe"], edit["recipe"]);
+        assert_eq!(fs::read(&settings).unwrap(), first);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 5);
+        assert!(read(&photo).unwrap()["recipe"].is_null());
+    }
+
+    #[test]
+    fn a_profile_cannot_replace_the_source_or_existing_files() {
+        let (_temp, dir) = crate::test_dir();
+        let photo = dir.join("A.ARW.jpg");
+        fs::write(&photo, "photo").unwrap();
+        fs::write(dir.join("A.print.amba"), "settings").unwrap();
+        fs::write(dir.join("A.square.jpg"), "image").unwrap();
+        let mut args = export_args(&photo);
+        for name in [
+            "ARW", "arw", "../path", "A/B", "A\\B", ".x", "x.", "x..y", "", "print", "square",
+        ] {
+            args["profile"] = json!(name);
+            assert!(save(&photo, &args).is_err(), "{name}");
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        assert_eq!(fs::read(&photo).unwrap(), b"photo");
+        assert_eq!(fs::read(dir.join("A.print.amba")).unwrap(), b"settings");
+        assert_eq!(fs::read(dir.join("A.square.jpg")).unwrap(), b"image");
     }
 
     #[test]

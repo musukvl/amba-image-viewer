@@ -12,6 +12,8 @@ export type Recipe = {
 export type CropState = {
   source: string;
   sourcePath: string;
+  sourceName: string;
+  profile: string;
   outputName: string;
   recipe: Recipe | null;
   revision: string;

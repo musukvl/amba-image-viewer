@@ -3,7 +3,7 @@ import "pixi.js/unsafe-eval";
 import { Application, Sprite, Texture } from "pixi.js";
 import { errorMessage, readCrop, readImageUrl, saveCrop } from "../backend";
 import { original, renderCrop, type CropState, type Recipe } from "../crop";
-import { CropDialog } from "./CropDialog";
+import { EditDialog } from "./EditDialog";
 import { PhotoSurface, type Photo, type ViewControls } from "./PhotoSurface";
 
 type ImageViewerProps = {
@@ -155,13 +155,13 @@ function LoadedViewer({ photo, path, onExported, children }: {
     return () => window.removeEventListener("keydown", key);
   }, [editing, input]);
 
-  async function save(next: Recipe) {
+  async function save(next: Recipe, profile: string) {
     if (!path || !editing || !input || pending) return;
     setPending(true);
     setError("");
     try {
       const jpeg = await renderCrop(input.image, next);
-      const saved = await saveCrop(path, editing.revision, next, jpeg);
+      const saved = await saveCrop(path, editing.revision, profile, next, jpeg);
       if (!saved) return;
       setEditing(null);
       onExported(saved.exported, saved.exportedPath);
@@ -173,15 +173,15 @@ function LoadedViewer({ photo, path, onExported, children }: {
   }
 
   if (editing && input && path) {
-    const { recipe, source } = editing;
+    const { recipe } = editing;
     const { size } = input;
     const stale = recipe && (recipe.size[0] !== size.width || recipe.size[1] !== size.height);
     const initial = recipe && !stale
       ? { degrees: recipe.steps[0].degrees, crop: recipe.steps[1] }
       : original(size);
-    return <CropDialog path={editing.sourcePath} outputName={editing.outputName} photo={input} source={source} initial={initial}
+    return <EditDialog settings={editing} photo={input} initial={initial}
       saving={pending} error={error || (stale ? "Image dimensions changed. Choose a new crop." : "")}
-      onSave={save} onClose={() => { setEditing(null); setError(""); }} />;
+      onProfileChange={() => setError("")} onSave={save} onClose={() => { setEditing(null); setError(""); }} />;
   }
 
   return <>
@@ -191,7 +191,7 @@ function LoadedViewer({ photo, path, onExported, children }: {
       <button type="button" onClick={() => view.current?.zoomBy(1 / 1.15)}>Zoom out</button>
       <button type="button" onClick={() => view.current?.fit()}>Fit</button>
       {path && <button type="button" className="crop-open" disabled={pending || !!editing}
-        onClick={openEditor}>{pending || editing ? "Opening original…" : "Crop & Rotate"}</button>}
+        onClick={openEditor}>{pending || editing ? "Opening original…" : "Edit"}</button>}
     </div>
     {error && <div role="alert" className="crop-error">{error}</div>}
     <PhotoSurface ref={view} photo={photo} />

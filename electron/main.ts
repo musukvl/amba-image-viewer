@@ -148,9 +148,9 @@ app.whenReady().then(() => {
       return settings.save(args);
     }
     if (cmd === "save_crop") {
-      const { path, revision, recipe, jpeg } = args;
+      const { path, revision, profile, recipe, jpeg } = args;
       if (!(jpeg instanceof ArrayBuffer) || !sender) throw new Error("Missing rendered JPEG");
-      const request = { path, revision, recipe, jpeg: Buffer.from(jpeg).toString("base64") };
+      const request = { path, revision, profile, recipe, jpeg: Buffer.from(jpeg).toString("base64") };
       const result = await backend.invoke(cmd, request) as { conflict?: { name: string; revision: string } };
       if (!result.conflict) return result;
       // Only a native confirmation can authorize replacing this exact revision.

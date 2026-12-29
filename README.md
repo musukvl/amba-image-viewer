@@ -79,22 +79,28 @@ $amba = "$env:LOCALAPPDATA\Programs\amba-image-viewer\Amba.exe"
 
 From a built checkout, use `npm start -- ./Photos` or `npm start -- --version`.
 
-## Crop & Rotate
+## Edit and export profiles
 
-Open an image in a writable folder and choose **Crop & Rotate**. Drag the frame to move it or use the eight handles to resize it. Choose **Free**, **Original** or a fixed aspect ratio. The 90° buttons turn the selection with the image. **Straighten** adjusts the horizon in 0.1° steps and keeps the frame inside the photo.
+Open an image in a writable folder and choose **Edit**. The header shows the input file, the editable profile name and the JPEG to be written. The settings filename appears next to **Save**.
+
+- Keep the default profile `crop` or enter a name like `square` or `detail.print`. A new name saves the current adjustments as a separate export. Changing the name leaves the previous profile and JPEG untouched.
+- To update an existing profile, open its exported JPEG and choose **Edit**. For example, editing `DSC01260.detail.print.jpg` loads `DSC01260.detail.print.amba` and displays the original with the saved frame. You can expand it beyond the previous crop.
+- Use letters, numbers, underscores, hyphens and dots in profile names. The `ARW` suffix is reserved for camera files.
+
+Drag the frame to move it or use the eight handles to resize it. Choose **Free**, **Original** or a fixed aspect ratio. The 90° buttons turn the selection with the image. **Straighten** adjusts the horizon in 0.1° steps and keeps the frame inside the photo.
 
 - Changes stay in the editor until you choose **Save**. **Reset** starts over with the full frame. **Cancel** or **Esc** discards the draft and leaves any existing files untouched.
 - **Save** writes a YAML export recipe and a JPEG next to the source, then opens the exported JPEG. For example, cropping `DSC01260.ARW.jpg` produces `DSC01260.crop.amba` and `DSC01260.crop.jpg`. A new export from `DSC01260.ARW.jpeg` uses `DSC01260.crop.jpeg`. Amba asks before replacing an existing JPEG. Declining keeps the draft open and both files unchanged.
 - The JPEG uses the crop’s pixel dimensions at 95% quality, independent of viewer zoom. Transparent areas become white. The copy does not inherit the original EXIF or XMP. For RAW without a companion JPEG, export uses the embedded preview.
 - Opening the RAW or its companion JPEG always shows the full preview. The original, its XMP and its thumbnail stay unchanged.
-- Choose **Crop & Rotate** on the exported JPEG to reopen the original with the saved rotation and frame. You can expand the frame beyond the previous crop. **Save** renders from the original again and updates the same JPEG and recipe. If the original or recipe is missing, the JPEG is still viewable. Restore the missing file to resume editing.
+- **Save** always renders from the input shown in the header. Keep the source and settings alongside the exported JPEG to resume editing.
 
-The UTF-8 YAML recipe shares the exported JPEG’s stem. For example, `DSC06315.crop.amba` records how to render `DSC06315.crop.jpg` from `DSC06315.ARW.jpg`. Names are relative to the shot so renaming it preserves the link. Include the recipe and source when moving an editable crop. Cropping a named image such as `DSC06315.web.jpg` creates `DSC06315.web.crop.amba` and `DSC06315.web.crop.jpg`.
+The `.amba` file stores export settings in UTF-8 YAML and shares the JPEG’s stem. For example, `DSC06315.square.amba` records how to render `DSC06315.square.jpg` from `DSC06315.ARW.jpg`. Names are relative to the shot so renaming it preserves the link. Include the recipe and source when moving an editable crop. Cropping a named image such as `DSC06315.web.jpg` creates `DSC06315.web.crop.amba` and `DSC06315.web.crop.jpg`.
 
 ```yaml
 version: 2
 recipes:
-  crop.jpg:
+  square.jpg:
     source: ARW.jpg
     size: [640, 360]
     steps:

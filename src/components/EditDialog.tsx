@@ -1,20 +1,27 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { asRecipe, original, preset, quarterTurn, ratios, straighten, type Recipe, type Edit } from "../crop";
+import { asRecipe, original, preset, quarterTurn, ratios, straighten, type Recipe, type CropState, type Edit } from "../crop";
 import { PhotoSurface, type Photo } from "./PhotoSurface";
 
 type Props = {
-  path: string;
-  outputName: string;
+  settings: CropState;
   photo: Photo;
-  source: string;
   initial: Edit;
   saving: boolean;
   error: string;
-  onSave: (recipe: Recipe) => void;
+  onProfileChange: () => void;
+  onSave: (recipe: Recipe, profile: string) => void;
   onClose: () => void;
 };
 
-export function CropDialog({ path, outputName, photo, source, initial, saving, error, onSave, onClose }: Props) {
+export function EditDialog({ settings, photo, initial, saving, error, onProfileChange, onSave, onClose }: Props) {
+  const { sourceName, source, outputName } = settings;
+  const [profile, setProfile] = useState(settings.profile);
+  const valid = profile.split(".").every(part =>
+    /^[\p{L}\p{N}_-]+$/u.test(part) && part.toLowerCase() !== "arw");
+  const stem = sourceName.slice(0, -source.length - 1);
+  const extension = outputName.slice(outputName.lastIndexOf("."));
+  const destination = profile === settings.profile ? outputName : `${stem}.${profile}${extension}`;
+  const settingsName = `${stem}.${profile}.amba`;
   const dialog = useRef<HTMLDialogElement>(null);
   const [base, setBase] = useState(initial);
   const [edit, setEdit] = useState(initial);
@@ -38,13 +45,19 @@ export function CropDialog({ path, outputName, photo, source, initial, saving, e
   }
 
   return (
-    <dialog ref={dialog} className="crop-dialog" aria-label="Crop & Rotate"
+    <dialog ref={dialog} className="crop-dialog" aria-label="Edit"
       onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}
       onCancel={event => { event.preventDefault(); if (!saving) onClose(); }}
     >
       <div className="crop-header">
-        <strong>Crop &amp; Rotate</strong>
-        <span>{path.split(/[\\/]/).pop()} → {outputName}</span>
+        <strong>Edit</strong>
+        <div className="edit-file">Input <span title={sourceName}>{sourceName}</span></div>
+        <label>Profile
+          <input type="text" value={profile} disabled={saving} aria-invalid={!valid}
+            spellCheck={false} autoComplete="off" onFocus={event => event.target.select()}
+            onChange={event => { setProfile(event.target.value); onProfileChange(); }} />
+        </label>
+        <div className="edit-file">Output <span title={valid ? destination : undefined}>{valid ? destination : "—"}</span></div>
         <output>{Math.round(edit.crop.width)} × {Math.round(edit.crop.height)} px</output>
       </div>
       <fieldset className="viewer-toolbar crop-tools" disabled={saving}>
@@ -74,13 +87,16 @@ export function CropDialog({ path, outputName, photo, source, initial, saving, e
         </label>
       </fieldset>
       <PhotoSurface photo={photo} edit={edit} onEdit={change} />
-      {error && <div role="alert" className="crop-error">{error}</div>}
+      {!valid ? <div role="alert" className="crop-error">
+        Enter a profile like square or detail.print. Use letters, numbers, underscores or hyphens between dots. ARW is reserved.
+      </div> : error && <div role="alert" className="crop-error">{error}</div>}
       <fieldset className="viewer-toolbar crop-actions" disabled={saving}>
         <button type="button" onClick={() => change(original(size))}>Reset</button>
-        <button type="button" onClick={() => onClose()}>Cancel</button>
-        <button type="button" className="crop-save" disabled={!recipe}
-          title={`Save the recipe and render ${outputName}`}
-          onClick={() => recipe && onSave(recipe)}>{saving ? "Saving…" : "Save"}</button>
+        {valid && <span className="edit-settings" title={settingsName}>Settings · {settingsName}</span>}
+        <button type="button" onClick={onClose}>Cancel</button>
+        <button type="button" className="crop-save" disabled={!recipe || !valid}
+          title={valid ? `Save ${settingsName} and render ${destination}` : undefined}
+          onClick={() => recipe && onSave(recipe, profile)}>{saving ? "Saving…" : "Save"}</button>
       </fieldset>
     </dialog>
   );

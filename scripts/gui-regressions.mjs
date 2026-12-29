@@ -156,22 +156,23 @@ try {
   const beforeEdit = originals.map(file => fs.readFileSync(file));
   await navigate(editDir);
   await cards.first().dblclick();
-  const openCrop = page.getByRole("button", { name: "Crop & Rotate" });
-  const cropDialog = page.getByRole("dialog", { name: "Crop & Rotate" });
-  const frame = cropDialog.locator(".crop-frame");
-  const saveButton = cropDialog.getByRole("button", { name: "Save", exact: true });
-  await openCrop.click();
-  await cropDialog.getByRole("button", { name: "Rotate right 90°" }).click();
+  const openEdit = page.getByRole("button", { name: "Edit", exact: true });
+  const editDialog = page.getByRole("dialog", { name: "Edit", exact: true });
+  const profile = editDialog.getByRole("textbox", { name: "Profile" });
+  const frame = editDialog.locator(".crop-frame");
+  const saveButton = editDialog.getByRole("button", { name: "Save", exact: true });
+  await openEdit.click();
+  await editDialog.getByRole("button", { name: "Rotate right 90°" }).click();
   await key("Escape");
-  await cropDialog.waitFor({ state: "hidden" });
+  await editDialog.waitFor({ state: "hidden" });
   assert(!fs.existsSync(sidecar));
   assert(!fs.existsSync(path.join(editDir, "landscape.amba")));
   assert(!fs.existsSync(output));
-  await openCrop.click();
-  await cropDialog.getByRole("button", { name: "Rotate right 90°" }).click();
-  await cropDialog.locator("select").selectOption("1:1");
-  await cropDialog.locator("input").press("ArrowRight");
-  await cropDialog.getByText("0.1°", { exact: true }).waitFor();
+  await openEdit.click();
+  await editDialog.getByRole("button", { name: "Rotate right 90°" }).click();
+  await editDialog.locator("select").selectOption("1:1");
+  await editDialog.getByRole("slider").press("ArrowRight");
+  await editDialog.getByText("0.1°", { exact: true }).waitFor();
   const handle = await frame.locator('[data-handle="se"]').boundingBox();
   const startCrop = await frame.boundingBox();
   await page.mouse.move(handle.x + 10, handle.y + 10);
@@ -183,7 +184,7 @@ try {
   assert(Math.abs(cropped.width - cropped.height) < 1);
   await frame.click();
   await key("Enter");
-  assert(await cropDialog.isVisible());
+  assert(await editDialog.isVisible());
   assert(!fs.existsSync(sidecar));
   assert(!fs.existsSync(path.join(editDir, "landscape.amba")));
   assert(!fs.existsSync(output));
@@ -195,28 +196,28 @@ try {
   assert.match(savedYaml, /crop\.jpg:/);
   await page.locator('.tree-label[title="landscape.jpg"]').click();
   await checkViewer("landscape.jpg");
-  await openCrop.click();
-  assert.equal(await cropDialog.locator("select").inputValue(), "1:1");
+  await openEdit.click();
+  assert.equal(await editDialog.locator("select").inputValue(), "1:1");
   // The dialog opens before the first ResizeObserver layout of its canvas.
   await page.waitForFunction(expected => {
     const rect = document.querySelector(".crop-frame")?.getBoundingClientRect();
     return rect && Math.abs(rect.width - expected.width) < 1 && Math.abs(rect.height - expected.height) < 1;
   }, cropped);
-  await cropDialog.getByRole("button", { name: "Reset" }).click();
+  await editDialog.getByRole("button", { name: "Reset" }).click();
   assert(await saveButton.isDisabled());
-  await cropDialog.getByRole("button", { name: "Cancel" }).click();
-  await cropDialog.waitFor({ state: "hidden" });
+  await editDialog.getByRole("button", { name: "Cancel" }).click();
+  await editDialog.waitFor({ state: "hidden" });
   assert.equal(fs.readFileSync(sidecar, "utf8"), savedYaml);
   assert.deepEqual(fs.readFileSync(output), savedImage);
-  await openCrop.click();
+  await openEdit.click();
   const external = "version: 1\nrecipes: {web: {source: jpg}}\n";
   fs.writeFileSync(sidecar, external);
-  await cropDialog.getByRole("button", { name: "Rotate left 90°" }).click();
+  await editDialog.getByRole("button", { name: "Rotate left 90°" }).click();
   await saveButton.click();
-  await cropDialog.getByText(/file changed/i).waitFor();
+  await editDialog.getByText(/file changed/i).waitFor();
   assert.equal(fs.readFileSync(sidecar, "utf8"), external);
   assert.deepEqual(fs.readFileSync(output), savedImage);
-  await cropDialog.getByRole("button", { name: "Cancel" }).click();
+  await editDialog.getByRole("button", { name: "Cancel" }).click();
   assert.deepEqual(originals.map(file => fs.readFileSync(file)), beforeEdit);
   await key("Escape");
   console.log("PASS #153 cancel, rotate, straighten, resize, save, reopen, reset and protect concurrent edits");
@@ -244,10 +245,10 @@ try {
     await navigate(exportDir);
     await cards.first().dblclick();
     await checkViewer("DSC01260.ARW.jpg");
-    await openCrop.click();
+    await openEdit.click();
     assert(await saveButton.isDisabled());
-    await cropDialog.getByRole("button", { name: "Rotate right 90°" }).click();
-    await cropDialog.locator("select").selectOption("1:1");
+    await editDialog.getByRole("button", { name: "Rotate right 90°" }).click();
+    await editDialog.locator("select").selectOption("1:1");
     await saveButton.click();
     await checkViewer("DSC01260.crop.jpg");
     // The rotated export is red above center. The source is red on the left.
@@ -282,19 +283,21 @@ try {
       await checkViewer("DSC01260.crop.jpg");
       await checkSplit(true);
     }
-    await openCrop.click();
-    await cropDialog.getByText("DSC01260.ARW.jpg → DSC01260.crop.jpg").waitFor();
-    assert.equal(await cropDialog.locator("select").inputValue(), "1:1");
-    await cropDialog.locator("select").selectOption("original");
-    await cropDialog.getByText("360 × 640 px").waitFor();
+    await openEdit.click();
+    await editDialog.getByText("DSC01260.ARW.jpg", { exact: true }).waitFor();
+    await editDialog.getByText("DSC01260.crop.jpg", { exact: true }).waitFor();
+    assert.equal(await profile.inputValue(), "crop");
+    assert.equal(await editDialog.locator("select").inputValue(), "1:1");
+    await editDialog.locator("select").selectOption("original");
+    await editDialog.getByText("360 × 640 px").waitFor();
     await key("Escape");
     await checkViewer("DSC01260.crop.jpg");
     await checkSplit(true);
     assert.equal(fs.readFileSync(savedRecipe, "utf8"), firstRecipe);
     assert.deepEqual(fs.readFileSync(jpeg), rendered);
-    await openCrop.click();
-    assert.equal(await cropDialog.locator("select").inputValue(), "1:1");
-    await cropDialog.locator("select").selectOption("original");
+    await openEdit.click();
+    assert.equal(await editDialog.locator("select").inputValue(), "1:1");
+    await editDialog.locator("select").selectOption("original");
     await app.evaluate(({ dialog }) => {
       globalThis.originalMessageBox = dialog.showMessageBox;
       dialog.showMessageBox = async (_window, options) => {
@@ -307,7 +310,7 @@ try {
     assert.equal(await app.evaluate(() => globalThis.cropPrompt), "Replace DSC01260.crop.jpg?");
     assert.deepEqual(fs.readFileSync(jpeg), rendered);
     assert.equal(fs.readFileSync(savedRecipe, "utf8"), firstRecipe);
-    assert(await cropDialog.isVisible());
+    assert(await editDialog.isVisible());
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
     await saveButton.click();
     await checkViewer("DSC01260.crop.jpg");
@@ -324,9 +327,9 @@ try {
     assert.deepEqual(fs.readdirSync(exportDir).sort(), [
       "DSC01260.ARW", "DSC01260.ARW.jpg", "DSC01260.crop.amba", "DSC01260.crop.jpg",
     ]);
-    await openCrop.click();
-    await cropDialog.getByText("360 × 640 px").waitFor();
-    assert.equal(await cropDialog.locator("select").inputValue(), "original");
+    await openEdit.click();
+    await editDialog.getByText("360 × 640 px").waitFor();
+    assert.equal(await editDialog.locator("select").inputValue(), "original");
     await key("Escape");
     await checkViewer("DSC01260.crop.jpg");
     assert.equal(fs.readFileSync(source).toString("base64"), splitImage);
@@ -337,6 +340,48 @@ try {
     await checkSplit(false);
     await key("Escape");
     console.log("PASS #153 re-editing a crop restores original pixels, updates one pair and preserves RAW and JPEG views");
+  }
+
+  {
+    const dir = folder("A.v1.ARW", "A.v1.ARW.jpg");
+    await navigate(dir);
+    await cards.first().dblclick();
+    await openEdit.click();
+    await editDialog.locator("select").selectOption("1:1");
+    await profile.fill("../test");
+    assert(await saveButton.isDisabled());
+    await profile.fill("square");
+    await editDialog.getByText("A.v1.square.jpg", { exact: true }).waitFor();
+    await saveButton.click();
+    await checkViewer("A.v1.square.jpg");
+    const settings = fs.readFileSync(path.join(dir, "A.v1.square.amba"), "utf8");
+    const square = fs.readFileSync(path.join(dir, "A.v1.square.jpg"));
+    await openEdit.click();
+    assert.equal(await profile.inputValue(), "square");
+    await profile.fill("detail.print");
+    await editDialog.locator("select").selectOption("3:2");
+    await editDialog.getByText("A.v1.detail.print.jpg", { exact: true }).waitFor();
+    await editDialog.getByText("Settings · A.v1.detail.print.amba").waitFor();
+    await saveButton.click();
+    await checkViewer("A.v1.detail.print.jpg");
+    await openEdit.click();
+    await editDialog.getByText("A.v1.ARW.jpg", { exact: true }).waitFor();
+    assert.equal(await profile.inputValue(), "detail.print");
+    assert.equal(await editDialog.locator("select").inputValue(), "3:2");
+    await profile.fill("square");
+    await saveButton.click();
+    await editDialog.getByText(/already exists/).waitFor();
+    await profile.fill("another");
+    assert.equal(await editDialog.getByRole("alert").count(), 0);
+    await key("Escape");
+    assert.equal(fs.readFileSync(path.join(dir, "A.v1.square.amba"), "utf8"), settings);
+    assert.deepEqual(fs.readFileSync(path.join(dir, "A.v1.square.jpg")), square);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [
+      "A.v1.ARW", "A.v1.ARW.jpg", "A.v1.detail.print.amba", "A.v1.detail.print.jpg",
+      "A.v1.square.amba", "A.v1.square.jpg",
+    ]);
+    await key("Escape");
+    console.log("PASS #153 Edit shows the source and saves independent named export profiles");
   }
 
   const treeFolder = folder("sample.jpg", "sample.xmp", ".hidden.jpg");
