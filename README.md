@@ -81,9 +81,10 @@ From a built checkout, use `npm start -- ./Photos` or `npm start -- --version`.
 
 ## Edit and export profiles
 
-Open an image in a writable folder and choose **Edit**. The header shows the input file, the editable profile name and the JPEG to be written. The settings filename appears next to **Save**.
+Open an image in a writable folder and choose **Edit**. The header shows **Input**, **Profile** and the output JPEG. The settings filename appears next to **Save**.
 
-- Keep the default profile `crop` or enter a name like `square` or `detail.print`. A new name saves the current adjustments as a separate export. Changing the name leaves the previous profile and JPEG untouched.
+- Choose a JPEG from the current photoshot in **Input**. The list includes the camera JPEG, processed JPEG and other JPEG renderings, excluding the current output. Switching inputs updates the preview and keeps the profile name. The frame scales with the resolution. A different aspect ratio refits the frame.
+- **Profile** is a text field. Keep the default `crop` or enter a name like `square` or `detail.print`. A new name saves the current adjustments as a separate export. Changing the name leaves the previous profile and JPEG untouched.
 - To update an existing profile, open its exported JPEG and choose **Edit**. For example, editing `DSC01260.detail.print.jpg` loads `DSC01260.detail.print.amba` and displays the original with the saved frame. You can expand it beyond the previous crop.
 - Use letters, numbers, underscores, hyphens and dots in profile names. The `ARW` suffix is reserved for camera files.
 

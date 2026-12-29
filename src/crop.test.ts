@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { asRecipe, bounds, drag, handles, inside, original, preset, quarterTurn, ratios, straighten } from "./crop";
+import { asRecipe, bounds, drag, handles, inside, original, preset, quarterTurn, ratios, reframe, straighten } from "./crop";
 
 const size = { width: 640, height: 360 };
 
@@ -43,4 +43,15 @@ it("keeps every handle inside the rotated image, including near 45 degrees", () 
     }
   }
   expect(bounds(size, 90).width).toBeCloseTo(size.height);
+});
+
+it("keeps relative framing across JPEG resolutions and fits a different aspect ratio", () => {
+  const edit = { degrees: 90, crop: { x: 25, y: 145, width: 250, height: 250, aspectRatio: "1:1" } };
+  const half = reframe(edit, size, { width: 320, height: 180 });
+  expect(half).toEqual({ degrees: 90, crop: { x: 12.5, y: 72.5, width: 125, height: 125, aspectRatio: "1:1" } });
+  const different = { width: 300, height: 400 };
+  const square = reframe(edit, size, different);
+  expect(square.degrees).toBe(90);
+  expect(square.crop).toMatchObject({ width: 300, height: 300, aspectRatio: "1:1" });
+  expect(inside(different, square.degrees, square.crop)).toBe(true);
 });

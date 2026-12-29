@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import "pixi.js/unsafe-eval";
 import { Application, Sprite, Texture } from "pixi.js";
 import { errorMessage, readCrop, readImageUrl, saveCrop } from "../backend";
-import { original, renderCrop, type CropState, type Recipe } from "../crop";
+import { original, renderCrop, type CropState, type EditInput, type Recipe } from "../crop";
 import { EditDialog } from "./EditDialog";
 import { PhotoSurface, type Photo, type ViewControls } from "./PhotoSurface";
 
@@ -17,6 +17,18 @@ type ImageViewerProps = {
   onNext?: () => void;
 };
 
+function makePhoto(app: Application, image: HTMLImageElement): Photo {
+  const width = image.naturalWidth, height = image.naturalHeight;
+  const gl = "gl" in app.renderer ? app.renderer.gl : null;
+  const max = gl?.getParameter(gl.MAX_TEXTURE_SIZE) ?? 4096;
+  if (width > max || height > max) {
+    throw new Error(`This photo is too large to display (${width}×${height}).`);
+  }
+  const sprite = new Sprite(Texture.from(image));
+  sprite.anchor.set(0.5);
+  return { app, sprite, image, size: { width, height } };
+}
+
 function usePhoto(app: Application | null, src: string | null) {
   const [photo, setPhoto] = useState<(Photo & { src: string }) | null>(null);
   const [decodeError, setDecodeError] = useState<string | null>(null);
@@ -29,17 +41,10 @@ function usePhoto(app: Application | null, src: string | null) {
     let sprite: Sprite | undefined;
     image.crossOrigin = "anonymous";
     image.onload = () => {
-      const width = image.naturalWidth, height = image.naturalHeight;
-      const gl = "gl" in app.renderer ? app.renderer.gl : null;
-      const max = gl?.getParameter(gl.MAX_TEXTURE_SIZE) ?? 4096;
-      if (width > max || height > max) {
-        setDecodeError(`This photo is too large to display (${width}×${height}).`);
-        return;
-      }
       try {
-        sprite = new Sprite(Texture.from(image));
-        sprite.anchor.set(0.5);
-        setPhoto({ src, app, sprite, image, size: { width, height } });
+        const loaded = makePhoto(app, image);
+        sprite = loaded.sprite;
+        setPhoto({ src, ...loaded });
       } catch (err) {
         setDecodeError(errorMessage(err));
       }
@@ -112,9 +117,10 @@ function LoadedViewer({ photo, path, onExported, children }: {
   onExported: ImageViewerProps["onExported"];
   photo: Photo; path?: string; children: ReactNode;
 }) {
-  const [editing, setEditing] = useState<(CropState & { sourceUrl: string | null }) | null>(null);
-  const originalPhoto = usePhoto(photo.app, editing?.sourceUrl ?? null);
-  const input = editing?.sourceUrl ? originalPhoto.photo : photo;
+  type InputRequest = { settings: CropState; selected: EditInput };
+  const [request, setRequest] = useState<InputRequest | null>(null);
+  const [editing, setEditing] = useState<(InputRequest & { photo: Photo }) | null>(null);
+  const input = editing?.photo;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const view = useRef<ViewControls>(null);
@@ -125,8 +131,9 @@ function LoadedViewer({ photo, path, onExported, children }: {
     setError("");
     try {
       const state = await readCrop(path);
-      const sourceUrl = state.sourcePath === path ? null : await readImageUrl(state.sourcePath, state.revision);
-      setEditing({ ...state, sourceUrl });
+      const selected = state.inputs.find(item => item.path === state.sourcePath);
+      if (!selected) throw new Error("The input image is unavailable.");
+      setRequest({ settings: state, selected });
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -134,15 +141,37 @@ function LoadedViewer({ photo, path, onExported, children }: {
     }
   }
 
+  // Keep the draft and last working texture until the next JPEG has decoded.
   useEffect(() => {
-    if (originalPhoto.decodeError) {
-      setEditing(null);
-      setError(originalPhoto.decodeError);
+    if (!request) return;
+    let active = true;
+    const { selected } = request;
+    async function load() {
+      if (selected.path === path) return photo;
+      const url = await readImageUrl(selected.path, selected.revision);
+      if (!active) return;
+      const image = new Image();
+      image.crossOrigin = "anonymous";
+      image.src = url;
+      await image.decode();
+      if (active) return makePhoto(photo.app, image);
     }
-  }, [originalPhoto.decodeError]);
+    void load().then(loaded => {
+      if (active && loaded) setEditing({ ...request, photo: loaded });
+    }, err => {
+      if (active) setError(errorMessage(err));
+    }).finally(() => { if (active) setRequest(null); });
+    return () => { active = false; };
+  }, [request, path, photo]);
+
+  useEffect(() => () => {
+    if (input && input !== photo && !input.sprite.destroyed) {
+      input.sprite.destroy({ texture: true, textureSource: true });
+    }
+  }, [input, photo]);
 
   useEffect(() => {
-    if (editing && input) return;
+    if (editing) return;
     function key(event: KeyboardEvent) {
       if (event.defaultPrevented || (event.target as HTMLElement)?.closest("input,textarea,select,dialog")) return;
       if (event.key === "+" || event.key === "=") view.current?.zoomBy(1.15);
@@ -153,15 +182,15 @@ function LoadedViewer({ photo, path, onExported, children }: {
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [editing, input]);
+  }, [editing]);
 
   async function save(next: Recipe, profile: string) {
-    if (!path || !editing || !input || pending) return;
+    if (!path || !editing || !input || pending || request) return;
     setPending(true);
     setError("");
     try {
       const jpeg = await renderCrop(input.image, next);
-      const saved = await saveCrop(path, editing.revision, profile, next, jpeg);
+      const saved = await saveCrop(path, editing.selected.revision, profile, next, jpeg);
       if (!saved) return;
       setEditing(null);
       onExported(saved.exported, saved.exportedPath);
@@ -173,15 +202,20 @@ function LoadedViewer({ photo, path, onExported, children }: {
   }
 
   if (editing && input && path) {
-    const { recipe } = editing;
+    const { settings, selected } = editing;
+    const { recipe } = settings;
     const { size } = input;
-    const stale = recipe && (recipe.size[0] !== size.width || recipe.size[1] !== size.height);
+    const stale = recipe && selected.path === settings.sourcePath && (recipe.size[0] !== size.width || recipe.size[1] !== size.height);
     const initial = recipe && !stale
       ? { degrees: recipe.steps[0].degrees, crop: recipe.steps[1] }
       : original(size);
-    return <EditDialog settings={editing} photo={input} initial={initial}
+    return <EditDialog settings={settings} photo={input} initial={initial} selected={selected}
+      loading={request?.selected} onInputChange={next => {
+        setError("");
+        setRequest({ settings, selected: next });
+      }}
       saving={pending} error={error || (stale ? "Image dimensions changed. Choose a new crop." : "")}
-      onProfileChange={() => setError("")} onSave={save} onClose={() => { setEditing(null); setError(""); }} />;
+      onProfileChange={() => setError("")} onSave={save} onClose={() => { setRequest(null); setEditing(null); setError(""); }} />;
   }
 
   return <>
@@ -190,8 +224,8 @@ function LoadedViewer({ photo, path, onExported, children }: {
       <button type="button" onClick={() => view.current?.zoomBy(1.15)}>Zoom in</button>
       <button type="button" onClick={() => view.current?.zoomBy(1 / 1.15)}>Zoom out</button>
       <button type="button" onClick={() => view.current?.fit()}>Fit</button>
-      {path && <button type="button" className="crop-open" disabled={pending || !!editing}
-        onClick={openEditor}>{pending || editing ? "Opening original…" : "Edit"}</button>}
+      {path && <button type="button" className="crop-open" disabled={pending || !!request}
+        onClick={openEditor}>{pending || request ? "Opening original…" : "Edit"}</button>}
     </div>
     {error && <div role="alert" className="crop-error">{error}</div>}
     <PhotoSurface ref={view} photo={photo} />

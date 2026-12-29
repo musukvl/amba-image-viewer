@@ -1,9 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { asRecipe, original, preset, quarterTurn, ratios, straighten, type Recipe, type CropState, type Edit } from "../crop";
+import { asRecipe, original, preset, quarterTurn, ratios, reframe, straighten, type Recipe, type CropState, type EditInput, type Edit } from "../crop";
 import { PhotoSurface, type Photo } from "./PhotoSurface";
 
 type Props = {
   settings: CropState;
+  selected: EditInput;
+  loading?: EditInput;
+  onInputChange: (input: EditInput) => void;
   photo: Photo;
   initial: Edit;
   saving: boolean;
@@ -13,22 +16,35 @@ type Props = {
   onClose: () => void;
 };
 
-export function EditDialog({ settings, photo, initial, saving, error, onProfileChange, onSave, onClose }: Props) {
-  const { sourceName, source, outputName } = settings;
+export function EditDialog({
+  settings, selected, loading, onInputChange, photo, initial, saving, error, onProfileChange, onSave, onClose,
+}: Props) {
+  const { outputName } = settings;
+  const busy = saving || !!loading;
   const [profile, setProfile] = useState(settings.profile);
   const valid = profile.split(".").every(part =>
     /^[\p{L}\p{N}_-]+$/u.test(part) && part.toLowerCase() !== "arw");
-  const stem = sourceName.slice(0, -source.length - 1);
   const extension = outputName.slice(outputName.lastIndexOf("."));
+  const stem = outputName.slice(0, -extension.length - settings.profile.length - 1);
   const destination = profile === settings.profile ? outputName : `${stem}.${profile}${extension}`;
   const settingsName = `${stem}.${profile}.amba`;
   const dialog = useRef<HTMLDialogElement>(null);
   const [base, setBase] = useState(initial);
   const [edit, setEdit] = useState(initial);
-  const recipe = asRecipe(source, photo.size, edit);
+  const recipe = asRecipe(selected.source, photo.size, edit);
   const turns = Math.round(base.degrees / 90);
   const angle = ((edit.degrees - turns * 90 + 540) % 360) - 180;
   const { size } = photo;
+  const lastSize = useRef(size);
+
+  useLayoutEffect(() => {
+    const previous = lastSize.current;
+    lastSize.current = size;
+    if (previous.width !== size.width || previous.height !== size.height) {
+      setEdit(current => reframe(current, previous, size));
+      setBase(current => reframe(current, previous, size));
+    }
+  }, [size]);
 
   useLayoutEffect(() => {
     const node = dialog.current!;
@@ -51,7 +67,16 @@ export function EditDialog({ settings, photo, initial, saving, error, onProfileC
     >
       <div className="crop-header">
         <strong>Edit</strong>
-        <div className="edit-file">Input <span title={sourceName}>{sourceName}</span></div>
+        <label className="edit-file">Input
+          <select value={(loading ?? selected).path} title={(loading ?? selected).name}
+            disabled={busy || settings.inputs.length === 1}
+            onChange={event => {
+              const next = settings.inputs.find(item => item.path === event.target.value);
+              if (next) onInputChange(next);
+            }}>
+            {settings.inputs.map(item => <option key={item.path} value={item.path}>{item.name}</option>)}
+          </select>
+        </label>
         <label>Profile
           <input type="text" value={profile} disabled={saving} aria-invalid={!valid}
             spellCheck={false} autoComplete="off" onFocus={event => event.target.select()}
@@ -60,7 +85,7 @@ export function EditDialog({ settings, photo, initial, saving, error, onProfileC
         <div className="edit-file">Output <span title={valid ? destination : undefined}>{valid ? destination : "—"}</span></div>
         <output>{Math.round(edit.crop.width)} × {Math.round(edit.crop.height)} px</output>
       </div>
-      <fieldset className="viewer-toolbar crop-tools" disabled={saving}>
+      <fieldset className="viewer-toolbar crop-tools" disabled={busy}>
         {[false, true].map(clockwise => (
           <button type="button" key={String(clockwise)} onClick={() => change(quarterTurn(size, edit, clockwise))}
             aria-label={clockwise ? "Rotate right 90°" : "Rotate left 90°"}>
@@ -94,9 +119,9 @@ export function EditDialog({ settings, photo, initial, saving, error, onProfileC
         <button type="button" onClick={() => change(original(size))}>Reset</button>
         {valid && <span className="edit-settings" title={settingsName}>Settings · {settingsName}</span>}
         <button type="button" onClick={onClose}>Cancel</button>
-        <button type="button" className="crop-save" disabled={!recipe || !valid}
+        <button type="button" className="crop-save" disabled={busy || !recipe || !valid}
           title={valid ? `Save ${settingsName} and render ${destination}` : undefined}
-          onClick={() => recipe && onSave(recipe, profile)}>{saving ? "Saving…" : "Save"}</button>
+          onClick={() => recipe && onSave(recipe, profile)}>{saving ? "Saving…" : loading ? "Loading…" : "Save"}</button>
       </fieldset>
     </dialog>
   );

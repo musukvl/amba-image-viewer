@@ -1281,6 +1281,13 @@ input {
 }
 
 .edit-file span { color: #f0f0f0; }
+.edit-file select {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1;
+  text-overflow: ellipsis;
+  color: #fff;
+}
 .edit-settings { color: #bfbfbf; margin-right: 8px; }
 
 .crop-header input {
@@ -1300,7 +1307,7 @@ input {
 @media (max-width: 930px) {
   .crop-header { flex-wrap: wrap; gap: 8px 16px; }
   .crop-header label { flex: 1; }
-  .edit-file { order: 1; flex-basis: 45%; }
+  .crop-header .edit-file { order: 1; flex-basis: 45%; }
 }
 
 .crop-header output {

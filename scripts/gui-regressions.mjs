@@ -158,6 +158,8 @@ try {
   await cards.first().dblclick();
   const openEdit = page.getByRole("button", { name: "Edit", exact: true });
   const editDialog = page.getByRole("dialog", { name: "Edit", exact: true });
+  const input = editDialog.getByRole("combobox", { name: "Input" });
+  const aspect = editDialog.getByRole("combobox", { name: "Aspect" });
   const profile = editDialog.getByRole("textbox", { name: "Profile" });
   const frame = editDialog.locator(".crop-frame");
   const saveButton = editDialog.getByRole("button", { name: "Save", exact: true });
@@ -170,7 +172,7 @@ try {
   assert(!fs.existsSync(output));
   await openEdit.click();
   await editDialog.getByRole("button", { name: "Rotate right 90°" }).click();
-  await editDialog.locator("select").selectOption("1:1");
+  await aspect.selectOption("1:1");
   await editDialog.getByRole("slider").press("ArrowRight");
   await editDialog.getByText("0.1°", { exact: true }).waitFor();
   const handle = await frame.locator('[data-handle="se"]').boundingBox();
@@ -197,7 +199,7 @@ try {
   await page.locator('.tree-label[title="landscape.jpg"]').click();
   await checkViewer("landscape.jpg");
   await openEdit.click();
-  assert.equal(await editDialog.locator("select").inputValue(), "1:1");
+  assert.equal(await aspect.inputValue(), "1:1");
   // The dialog opens before the first ResizeObserver layout of its canvas.
   await page.waitForFunction(expected => {
     const rect = document.querySelector(".crop-frame")?.getBoundingClientRect();
@@ -248,7 +250,7 @@ try {
     await openEdit.click();
     assert(await saveButton.isDisabled());
     await editDialog.getByRole("button", { name: "Rotate right 90°" }).click();
-    await editDialog.locator("select").selectOption("1:1");
+    await aspect.selectOption("1:1");
     await saveButton.click();
     await checkViewer("DSC01260.crop.jpg");
     // The rotated export is red above center. The source is red on the left.
@@ -284,11 +286,11 @@ try {
       await checkSplit(true);
     }
     await openEdit.click();
-    await editDialog.getByText("DSC01260.ARW.jpg", { exact: true }).waitFor();
+    assert.equal(path.basename(await input.inputValue()), "DSC01260.ARW.jpg");
     await editDialog.getByText("DSC01260.crop.jpg", { exact: true }).waitFor();
     assert.equal(await profile.inputValue(), "crop");
-    assert.equal(await editDialog.locator("select").inputValue(), "1:1");
-    await editDialog.locator("select").selectOption("original");
+    assert.equal(await aspect.inputValue(), "1:1");
+    await aspect.selectOption("original");
     await editDialog.getByText("360 × 640 px").waitFor();
     await key("Escape");
     await checkViewer("DSC01260.crop.jpg");
@@ -296,8 +298,8 @@ try {
     assert.equal(fs.readFileSync(savedRecipe, "utf8"), firstRecipe);
     assert.deepEqual(fs.readFileSync(jpeg), rendered);
     await openEdit.click();
-    assert.equal(await editDialog.locator("select").inputValue(), "1:1");
-    await editDialog.locator("select").selectOption("original");
+    assert.equal(await aspect.inputValue(), "1:1");
+    await aspect.selectOption("original");
     await app.evaluate(({ dialog }) => {
       globalThis.originalMessageBox = dialog.showMessageBox;
       dialog.showMessageBox = async (_window, options) => {
@@ -329,7 +331,7 @@ try {
     ]);
     await openEdit.click();
     await editDialog.getByText("360 × 640 px").waitFor();
-    assert.equal(await editDialog.locator("select").inputValue(), "original");
+    assert.equal(await aspect.inputValue(), "original");
     await key("Escape");
     await checkViewer("DSC01260.crop.jpg");
     assert.equal(fs.readFileSync(source).toString("base64"), splitImage);
@@ -347,7 +349,7 @@ try {
     await navigate(dir);
     await cards.first().dblclick();
     await openEdit.click();
-    await editDialog.locator("select").selectOption("1:1");
+    await aspect.selectOption("1:1");
     await profile.fill("../test");
     assert(await saveButton.isDisabled());
     await profile.fill("square");
@@ -359,15 +361,15 @@ try {
     await openEdit.click();
     assert.equal(await profile.inputValue(), "square");
     await profile.fill("detail.print");
-    await editDialog.locator("select").selectOption("3:2");
+    await aspect.selectOption("3:2");
     await editDialog.getByText("A.v1.detail.print.jpg", { exact: true }).waitFor();
     await editDialog.getByText("Settings · A.v1.detail.print.amba").waitFor();
     await saveButton.click();
     await checkViewer("A.v1.detail.print.jpg");
     await openEdit.click();
-    await editDialog.getByText("A.v1.ARW.jpg", { exact: true }).waitFor();
+    assert.equal(path.basename(await input.inputValue()), "A.v1.ARW.jpg");
     assert.equal(await profile.inputValue(), "detail.print");
-    assert.equal(await editDialog.locator("select").inputValue(), "3:2");
+    assert.equal(await aspect.inputValue(), "3:2");
     await profile.fill("square");
     await saveButton.click();
     await editDialog.getByText(/already exists/).waitFor();
@@ -382,6 +384,56 @@ try {
     ]);
     await key("Escape");
     console.log("PASS #153 Edit shows the source and saves independent named export profiles");
+  }
+
+  {
+    const dir = folder("A.ARW", "A.ARW.jpg", "A.JPG", "A.web.jpeg", "A.xmp", "B.JPG");
+    const camera = path.join(dir, "A.JPG");
+    const red = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 320;
+      canvas.height = 180;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "red";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/jpeg").split(",")[1];
+    });
+    fs.writeFileSync(camera, Buffer.from(red, "base64"));
+    await navigate(dir);
+    await page.locator('img[alt="A.ARW.jpg"]').dblclick();
+    await checkViewer("A.ARW.jpg");
+    await openEdit.click();
+    assert.equal(await profile.inputValue(), "crop");
+    assert.equal(await input.inputValue(), path.join(dir, "A.ARW.jpg"));
+    assert.deepEqual((await input.locator("option").allTextContents()).sort(), ["A.ARW.jpg", "A.JPG", "A.web.jpeg"]);
+    await aspect.selectOption("1:1");
+    await profile.fill("detail.print");
+    await input.selectOption({ label: "A.JPG" });
+    await editDialog.getByText("180 × 180 px").waitFor();
+    assert.equal(await profile.inputValue(), "detail.print");
+    assert(await viewerIsRed());
+    await input.selectOption({ label: "A.web.jpeg" });
+    await editDialog.getByText("360 × 360 px").waitFor();
+    assert.equal(await aspect.inputValue(), "1:1");
+    assert(!(await viewerIsRed()));
+    await input.selectOption({ label: "A.JPG" });
+    await editDialog.getByText("180 × 180 px").waitFor();
+    await saveButton.click();
+    await checkViewer("A.detail.print.jpg");
+    assert(await viewerIsRed());
+    assert.match(fs.readFileSync(path.join(dir, "A.detail.print.amba"), "utf8"), /source: JPG/);
+    await openEdit.click();
+    assert.equal(await input.inputValue(), camera);
+    assert.equal(await profile.inputValue(), "detail.print");
+    assert.deepEqual((await input.locator("option").allTextContents()).sort(), ["A.ARW.jpg", "A.JPG", "A.web.jpeg"]);
+    await input.selectOption({ label: "A.ARW.jpg" });
+    await editDialog.getByText("360 × 360 px").waitFor();
+    await key("Escape");
+    await checkViewer("A.detail.print.jpg");
+    assert(await viewerIsRed());
+    assert.match(fs.readFileSync(path.join(dir, "A.detail.print.amba"), "utf8"), /source: JPG/);
+    await key("Escape");
+    console.log("PASS #153 Input switches JPEGs within a photoshot and keeps the selected profile and framing");
   }
 
   const treeFolder = folder("sample.jpg", "sample.xmp", ".hidden.jpg");

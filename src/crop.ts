@@ -9,14 +9,13 @@ export type Recipe = {
   size: [number, number];
   steps: [{ op: "rotate"; degrees: number }, Crop & { op: "crop" }];
 };
+export type EditInput = { source: string; path: string; name: string; revision: string };
 export type CropState = {
-  source: string;
   sourcePath: string;
-  sourceName: string;
+  inputs: EditInput[];
   profile: string;
   outputName: string;
   recipe: Recipe | null;
-  revision: string;
 };
 
 export const ratios = ["free", "original", "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"];
@@ -113,6 +112,19 @@ export function preset(size: Size, edit: Edit, aspectRatio: string): Edit {
   const k = Math.min(size.width / (c * w + s * h), size.height / (s * w + c * h));
   const width = w * k, height = h * k;
   return { ...edit, crop: { aspectRatio, width, height, x: (box.width - width) / 2, y: (box.height - height) / 2 } };
+}
+
+// Keep the same framing across different resolutions of the same photo.
+// A different aspect ratio requires a fresh fit to avoid cropping outside it.
+export function reframe(edit: Edit, from: Size, to: Size): Edit {
+  const { crop, degrees } = edit;
+  if (from.width * to.height === from.height * to.width) {
+    const k = to.width / from.width;
+    return { degrees, crop: { ...crop, x: crop.x * k, y: crop.y * k,
+      width: crop.width * k, height: crop.height * k } };
+  }
+  if (crop.aspectRatio === "free") return straighten(to, original(to), degrees);
+  return preset(to, edit, crop.aspectRatio);
 }
 
 export function drag(size: Size, edit: Edit, handle: string, dx: number, dy: number, minimum: number): Crop {
