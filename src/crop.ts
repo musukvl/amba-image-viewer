@@ -146,3 +146,28 @@ export function drag(size: Size, edit: Edit, handle: string, dx: number, dy: num
   }
   return at(lo);
 }
+
+// Use the same decoded, EXIF-oriented source as Pixi. The displayed canvas
+// includes pan and zoom, so it cannot supply the full-resolution JPEG.
+export async function renderCrop(image: HTMLImageElement, recipe: Recipe): Promise<ArrayBuffer> {
+  const [w, h] = recipe.size;
+  const [{ degrees }, crop] = recipe.steps;
+  const box = bounds({ width: w, height: h }, degrees);
+  const width = Math.round(crop.width), height = Math.round(crop.height);
+  if (!width || !height) throw new Error("Select at least one pixel in each direction.");
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext("2d", { alpha: false });
+  if (!ctx) throw new Error("Could not create an image for export.");
+  try {
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, width, height);
+    ctx.scale(width / crop.width, height / crop.height);
+    ctx.translate(box.width / 2 - crop.x, box.height / 2 - crop.y);
+    ctx.rotate(degrees * Math.PI / 180);
+    ctx.drawImage(image, -w / 2, -h / 2, w, h);
+    const jpeg = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.95 });
+    return await jpeg.arrayBuffer();
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}

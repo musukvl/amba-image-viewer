@@ -539,6 +539,10 @@ function App() {
             ) : (
               <ImageViewer
                 path={readOnly ? undefined : preview?.path}
+                onExported={name => {
+                  notify(`Saved ${name}`);
+                  void refreshFolder(currentFolder);
+                }}
                 revision={treeRefreshKey}
                 src={image.data}
                 error={image.error}

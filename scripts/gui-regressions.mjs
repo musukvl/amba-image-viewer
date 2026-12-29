@@ -186,7 +186,11 @@ try {
   await page.getByRole("button", { name: "Show original" }).waitFor();
   await openCrop.click();
   assert.equal(await cropDialog.locator("select").inputValue(), "1:1");
-  assert(Math.abs((await frame.boundingBox()).width - cropped.width) < 1);
+  // The dialog opens before the first ResizeObserver layout of its canvas.
+  await page.waitForFunction(expected => {
+    const rect = document.querySelector(".crop-frame")?.getBoundingClientRect();
+    return rect && Math.abs(rect.width - expected.width) < 1 && Math.abs(rect.height - expected.height) < 1;
+  }, cropped);
   await cropDialog.getByRole("button", { name: "Reset" }).click();
   await cropDialog.getByRole("button", { name: "Apply" }).click();
   await cropDialog.waitFor({ state: "hidden" });
@@ -203,6 +207,74 @@ try {
   await key("Escape");
   console.log("PASS #153 cancel, rotate, straighten, resize, save, reopen, reset and protect concurrent edits");
 
+  {
+    const exportDir = folder("DSC01260.ARW", "DSC01260.ARW.jpg");
+    const source = path.join(exportDir, "DSC01260.ARW.jpg");
+    const jpeg = path.join(exportDir, "DSC01260.crop.jpg");
+    const savedRecipe = path.join(exportDir, "DSC01260.amba");
+    const splitImage = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 360;
+      const context = canvas.getContext("2d");
+      context.fillStyle = "red";
+      context.fillRect(0, 0, 320, 360);
+      context.fillStyle = "blue";
+      context.fillRect(320, 0, 320, 360);
+      return canvas.toDataURL("image/jpeg").split(",")[1];
+    });
+    fs.writeFileSync(source, Buffer.from(splitImage, "base64"));
+    await navigate(exportDir);
+    await cards.first().dblclick();
+    await checkViewer("DSC01260.ARW.jpg");
+    await openCrop.click();
+    const saveButton = page.getByRole("button", { name: "Save", exact: true });
+    assert(await saveButton.isDisabled());
+    await cropDialog.getByRole("button", { name: "Rotate right 90°" }).click();
+    await cropDialog.locator("select").selectOption("1:1");
+    await saveButton.click();
+    await cropDialog.waitFor({ state: "hidden" });
+    assert.match(fs.readFileSync(savedRecipe, "utf8"), /source: ARW.jpg/);
+    const rendered = fs.readFileSync(jpeg);
+    assert.deepEqual([...rendered.subarray(0, 2)], [255, 216]);
+    const pixels = await app.evaluate(({ nativeImage }, file) => {
+      const image = nativeImage.createFromPath(file);
+      const { width, height } = image.getSize();
+      const data = image.toBitmap();
+      const sample = y => [...data.subarray((y * width + 100) * 4, (y * width + 100) * 4 + 3)];
+      return { width, height, top: sample(20), bottom: sample(340) };
+    }, jpeg);
+    assert.equal(pixels.width, 360);
+    assert.equal(pixels.height, 360);
+    assert(pixels.top[2] > 220 && pixels.bottom[0] > 220);
+    await key("Escape");
+    await page.locator('img[alt="DSC01260.crop.jpg"]').waitFor();
+    await page.locator('img[alt="DSC01260.ARW.jpg"]').dblclick();
+    await app.evaluate(({ dialog }) => {
+      globalThis.originalMessageBox = dialog.showMessageBox;
+      dialog.showMessageBox = async (_window, options) => {
+        globalThis.cropPrompt = options.message;
+        return { response: 0 };
+      };
+    });
+    await saveButton.click();
+    await page.waitForFunction(() => document.querySelector(".crop-save")?.disabled === false);
+    assert.equal(await app.evaluate(() => globalThis.cropPrompt), "Replace DSC01260.crop.jpg?");
+    assert.deepEqual(fs.readFileSync(jpeg), rendered);
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
+    await openCrop.click();
+    await cropDialog.locator("select").selectOption("original");
+    await cropDialog.getByRole("button", { name: "Apply" }).click();
+    assert.deepEqual(fs.readFileSync(jpeg), rendered);
+    await saveButton.click();
+    await page.waitForFunction(() => document.querySelector(".crop-save")?.disabled === false);
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.originalMessageBox; });
+    const replaced = await app.evaluate(({ nativeImage }, file) => nativeImage.createFromPath(file).getSize(), jpeg);
+    assert.deepEqual(replaced, { width: 360, height: 640 });
+    assert.equal(fs.readFileSync(source).toString("base64"), splitImage);
+    await key("Escape");
+    console.log("PASS #153 Save renders rotated pixels at source resolution and confirms JPEG replacement");
+  }
 
   const treeFolder = folder("sample.jpg", "sample.xmp", ".hidden.jpg");
   const fileManagerLabel = process.platform === "win32" ? "Open in Explorer"

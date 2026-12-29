@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, ipcMain, nativeImage, shell } from "electron";
+import { app, BrowserWindow, dialog, Menu, ipcMain, nativeImage, shell } from "electron";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { acceptsCommand, commands, externalMapLink, LiveWindow, viewerEntry, type Role } from "./window-policy.js";
@@ -146,6 +146,22 @@ app.whenReady().then(() => {
     }
     if (cmd === "save_shell_state") {
       return settings.save(args);
+    }
+    if (cmd === "save_crop") {
+      const { path, revision, recipe, jpeg } = args;
+      if (jpeg === undefined) return backend.invoke(cmd, { path, revision, recipe });
+      if (!(jpeg instanceof ArrayBuffer) || !sender) throw new Error("Missing rendered JPEG");
+      const request = { path, revision, recipe, jpeg: Buffer.from(jpeg).toString("base64") };
+      const result = await backend.invoke(cmd, request) as { conflict?: { name: string; revision: string } };
+      if (!result.conflict) return result;
+      // Only a native confirmation can authorize replacing this exact revision.
+      const choice = await dialog.showMessageBox(sender, {
+        type: "warning", buttons: ["Cancel", "Replace"], defaultId: 0, cancelId: 0,
+        message: `Replace ${result.conflict.name}?`,
+        detail: "The existing JPEG will be replaced with this crop.",
+      });
+      if (choice.response !== 1) return null;
+      return backend.invoke(cmd, { ...request, replace: result.conflict.revision });
     }
     if (cmd === "watch_folder") {
       // Rust runs commands concurrently but the desktop owns only one active watch.

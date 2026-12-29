@@ -5,6 +5,7 @@ import { bounds, drag, handles, type Edit, type Size } from "../crop";
 export type Photo = {
   app: Application;
   sprite: Sprite;
+  image: HTMLImageElement;
   mask: Graphics;
   size: Size;
 };

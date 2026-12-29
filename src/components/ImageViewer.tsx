@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import "pixi.js/unsafe-eval";
 import { Application, Graphics, Sprite, Texture } from "pixi.js";
-import { errorMessage, readCrop } from "../backend";
-import { original, type CropState } from "../crop";
+import { errorMessage, readCrop, saveCrop } from "../backend";
+import { original, renderCrop, type CropState, type Recipe } from "../crop";
 import { CropDialog } from "./CropDialog";
 import { PhotoSurface, type Photo, type ViewControls } from "./PhotoSurface";
 
@@ -10,6 +10,7 @@ type ImageViewerProps = {
   src: string | null;
   path?: string;
   revision: number;
+  onExported: (name: string) => void;
   error: string | null;
   canGoPrevious?: boolean;
   canGoNext?: boolean;
@@ -18,7 +19,7 @@ type ImageViewerProps = {
 };
 
 export function ImageViewer({
-  src, path, revision, error, canGoPrevious, canGoNext, onPrevious, onNext,
+  src, path, revision, onExported, error, canGoPrevious, canGoNext, onPrevious, onNext,
 }: ImageViewerProps) {
   const [app, setApp] = useState<Application | null>(null);
   const [photo, setPhoto] = useState<(Photo & { src: string }) | null>(null);
@@ -68,7 +69,7 @@ export function ImageViewer({
         sprite.anchor.set(0.5);
         mask = new Graphics();
         app.stage.addChild(sprite, mask);
-        setPhoto({ src, app, sprite, mask, size: { width, height } });
+        setPhoto({ src, app, sprite, image, mask, size: { width, height } });
       } catch (err) {
         setDecodeError(errorMessage(err));
       }
@@ -94,7 +95,7 @@ export function ImageViewer({
   return (
     <div className="jpeg-viewer-shell">
       {!shownError && photo && photo.src === src
-        ? <LoadedViewer key={src} photo={photo} path={path} revision={revision}>{navigation}</LoadedViewer>
+        ? <LoadedViewer key={src} photo={photo} path={path} revision={revision} onExported={onExported}>{navigation}</LoadedViewer>
         : <>
           <div className="viewer-toolbar">{navigation}</div>
           <div className="jpeg-viewer">
@@ -106,11 +107,14 @@ export function ImageViewer({
   );
 }
 
-function LoadedViewer({ photo, path, revision, children }: {
+function LoadedViewer({ photo, path, revision, onExported, children }: {
+  onExported: (name: string) => void;
   photo: Photo; path?: string; revision: number; children: ReactNode;
 }) {
   const [state, setState] = useState<CropState>();
   const [editing, setEditing] = useState(false);
+  const [pending, setPending] = useState<"apply" | "save" | null>(null);
+  const [saveError, setSaveError] = useState("");
   const [warning, setWarning] = useState("");
   const [compare, setCompare] = useState(false);
   const view = useRef<ViewControls>(null);
@@ -150,14 +154,33 @@ function LoadedViewer({ photo, path, revision, children }: {
     return () => window.removeEventListener("keydown", key);
   }, [editing]);
 
-  if (editing && state && path) {
-    return <CropDialog path={path} photo={photo} state={state} initial={edit} onClose={saved => {
-      if (saved) {
-        setState(saved);
-        setCompare(false);
+  async function commit(next: Recipe | null, action: "apply" | "save") {
+    if (!path || !state || pending) return;
+    setPending(action);
+    setSaveError("");
+    try {
+      const jpeg = action === "save" && next ? await renderCrop(photo.image, next) : undefined;
+      const saved = await saveCrop(path, state.revision, next, jpeg);
+      if (!saved) return;
+      setState(saved);
+      if (saved.exportError) {
+        setSaveError(saved.exportError);
+        return;
       }
+      setCompare(false);
       setEditing(false);
-    }} />;
+      if (saved.exported) onExported(saved.exported);
+    } catch (err) {
+      setSaveError(errorMessage(err));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  if (editing && state && path) {
+    return <CropDialog path={path} photo={photo} source={state.source} initial={edit}
+      pending={pending} error={saveError} onCommit={commit}
+      onClose={() => { setEditing(false); setSaveError(""); }} />;
   }
 
   return <>
@@ -166,11 +189,15 @@ function LoadedViewer({ photo, path, revision, children }: {
       <button type="button" onClick={() => view.current?.zoomBy(1.15)}>Zoom in</button>
       <button type="button" onClick={() => view.current?.zoomBy(1 / 1.15)}>Zoom out</button>
       <button type="button" onClick={() => view.current?.fit()}>Fit</button>
-      {path && <button type="button" className="crop-open" disabled={!state}
+      {path && <button type="button" className="crop-open" disabled={!state || !!pending}
         onClick={() => setEditing(true)}>Crop &amp; Rotate</button>}
-      {recipe && !stale && <button type="button" aria-pressed={compare}
+      {recipe && !stale && !compare && <button type="button" className="crop-save"
+        disabled={!!pending} title="Save the edited image as a .crop.jpg copy"
+        onClick={() => void commit(recipe, "save")}>{pending ? "Saving…" : "Save"}</button>}
+      {recipe && !stale && <button type="button" disabled={!!pending} aria-pressed={compare}
         onClick={() => setCompare(!compare)}>{compare ? "Show edit" : "Show original"}</button>}
     </div>
+    {saveError && <div role="alert" className="crop-error">{saveError}</div>}
     {(warning || stale) && <div role="alert" className="crop-error">
       {warning || "Image dimensions changed. Showing the original. Apply a new crop to replace the saved one."}
     </div>}

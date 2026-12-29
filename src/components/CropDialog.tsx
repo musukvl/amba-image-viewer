@@ -1,22 +1,24 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { asRecipe, original, preset, quarterTurn, ratios, straighten, type CropState, type Edit } from "../crop";
-import { errorMessage, saveCrop } from "../backend";
+import { asRecipe, original, preset, quarterTurn, ratios, straighten, type Recipe, type Edit } from "../crop";
 import { PhotoSurface, type Photo } from "./PhotoSurface";
 
 type Props = {
   path: string;
   photo: Photo;
-  state: CropState;
+  source: string;
   initial: Edit;
-  onClose: (saved?: CropState) => void;
+  pending: "apply" | "save" | null;
+  error: string;
+  onCommit: (recipe: Recipe | null, action: "apply" | "save") => void;
+  onClose: () => void;
 };
 
-export function CropDialog({ path, photo, state, initial, onClose }: Props) {
+export function CropDialog({ path, photo, source, initial, pending, error, onCommit, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [base, setBase] = useState(initial);
   const [edit, setEdit] = useState(initial);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const saving = !!pending;
+  const recipe = asRecipe(source, photo.size, edit);
   const turns = Math.round(base.degrees / 90);
   const angle = ((edit.degrees - turns * 90 + 540) % 360) - 180;
   const { size } = photo;
@@ -35,17 +37,6 @@ export function CropDialog({ path, photo, state, initial, onClose }: Props) {
     setEdit(next);
   }
 
-  async function apply() {
-    if (saving) return;
-    setSaving(true);
-    try {
-      onClose(await saveCrop(path, state.revision, asRecipe(state.source, size, edit)));
-    } catch (err) {
-      setError(errorMessage(err));
-      setSaving(false);
-    }
-  }
-
   return (
     <dialog ref={dialog} className="crop-dialog" aria-label="Crop & Rotate"
       onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}
@@ -59,7 +50,7 @@ export function CropDialog({ path, photo, state, initial, onClose }: Props) {
         if (event.key === "Enter" && !event.repeat && !event.nativeEvent.isComposing &&
             !(event.target as HTMLElement).closest("button, select")) {
           event.preventDefault();
-          void apply();
+          onCommit(recipe, "apply");
         }
       }}
     >
@@ -99,7 +90,11 @@ export function CropDialog({ path, photo, state, initial, onClose }: Props) {
       <fieldset className="viewer-toolbar crop-actions" disabled={saving}>
         <button type="button" onClick={() => change(original(size))}>Reset</button>
         <button type="button" onClick={() => onClose()}>Cancel</button>
-        <button type="button" className="crop-apply" onClick={apply}>{saving ? "Saving…" : "Apply"}</button>
+        <button type="button" title="Update the .amba recipe only"
+          onClick={() => onCommit(recipe, "apply")}>{pending === "apply" ? "Applying…" : "Apply"}</button>
+        <button type="button" className="crop-save" disabled={!recipe}
+          title="Save the recipe and a .crop.jpg copy"
+          onClick={() => onCommit(recipe, "save")}>{pending === "save" ? "Saving…" : "Save"}</button>
       </fieldset>
     </dialog>
   );

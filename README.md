@@ -83,7 +83,9 @@ From a built checkout, use `npm start -- ./Photos` or `npm start -- --version`.
 
 Open an image in a writable folder and choose **Crop & Rotate**. Drag the frame to move it or use the eight handles to resize it. Choose **Free**, **Original** or a fixed aspect ratio. The 90° buttons turn the selection with the image. **Straighten** adjusts the horizon in 0.1° steps and keeps the frame inside the photo.
 
-- **Apply** or **Enter** saves the recipe. **Cancel** or **Esc** discards the draft.
+- **Save** writes both the recipe and a JPEG copy next to the source. For example, `DSC01260.JPG`, `DSC01260.ARW` and `DSC01260.ARW.jpg` all export to `DSC01260.crop.jpg`. Amba asks before replacing an existing copy.
+- **Apply** or **Enter** saves only the recipe. You can also choose **Save** in the viewer later to export the current edit. **Cancel** or **Esc** discards the draft.
+- The JPEG uses the crop’s pixel dimensions at 95% quality, independent of viewer zoom. Transparent areas become white. The copy does not inherit the original EXIF or XMP. For RAW without a companion JPEG, export uses the embedded preview.
 - **Show original** and **Show edit** switch between views. Reopen **Crop & Rotate** to refine the framing. **Reset** followed by **Apply** clears this source’s recipe.
 - The viewer applies the saved recipe when you reopen the image. Gallery thumbnails, the histogram, XMP and the source file stay unchanged. External apps open the original file.
 

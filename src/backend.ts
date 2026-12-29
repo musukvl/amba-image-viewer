@@ -328,6 +328,7 @@ export function readCrop(path: string) {
   return invoke<CropState>("read_crop", { path });
 }
 
-export function saveCrop(path: string, revision: string, recipe: Recipe | null) {
-  return invoke<CropState>("save_crop", { path, revision, recipe });
+export function saveCrop(path: string, revision: string, recipe: Recipe | null, jpeg?: ArrayBuffer) {
+  type Result = CropState & { exported?: string; exportError?: string };
+  return invoke<Result | null>("save_crop", { path, revision, recipe, jpeg });
 }

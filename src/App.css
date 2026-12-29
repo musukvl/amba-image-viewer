@@ -1313,8 +1313,8 @@ input {
 
 .crop-actions button:first-child { margin-right: auto; }
 .crop-actions button { min-width: 76px; }
-.crop-actions .crop-apply { background: #0e639c; border-color: #2685c3; color: white; }
-.crop-actions .crop-apply:hover:enabled { background: #137abc; }
+.viewer-toolbar .crop-save { background: #0e639c; border-color: #2685c3; color: white; }
+.viewer-toolbar .crop-save:hover:enabled { background: #137abc; }
 .crop-error { color: #ffb4a8; padding: 6px 12px; max-height: 7em; overflow: auto; overflow-wrap: anywhere; }
 .crop-dialog .jpeg-viewer { cursor: default; background: #181818; }
 .crop-dialog:has(fieldset:disabled) .jpeg-viewer { pointer-events: none; }
