@@ -452,6 +452,45 @@ try {
     console.log("PASS #153 Input switches JPEGs within a photoshot and keeps the selected profile and framing");
   }
 
+  {
+    const dir = folder("DSC01261.ARW", "DSC01261.ARW.jpg", "DSC01261.xmp",
+      "DSC01261.crop.jpg", "DSC01261.crop1.jpg");
+    for (const profile of ["crop", "crop1"]) {
+      fs.writeFileSync(path.join(dir, `DSC01261.${profile}.amba`), "version: 2\n");
+    }
+    await navigate(dir);
+    const shot = page.locator('.tree-shot[title="DSC01261"]');
+    await shot.click();
+    assert.equal(await shot.locator(".shot-count").textContent(), "7");
+    const pairs = page.locator(".tree-export");
+    assert.equal(await pairs.count(), 2);
+    for (const [i, profile] of ["crop", "crop1"].entries()) {
+      const base = `DSC01261.${profile}`;
+      assert.deepEqual(await pairs.nth(i).locator(".tree-label").allTextContents(),
+        [base + ".amba", base + ".jpg"]);
+    }
+    const settings = page.locator('.tree-label[title="DSC01261.crop.amba"]');
+    const result = page.locator('.tree-label[title="DSC01261.crop.jpg"]');
+    await settings.dblclick();
+    await page.locator(".text-viewer code").waitFor();
+    await key("ArrowDown");
+    await checkViewer("DSC01261.crop.jpg");
+    await pairs.first().getByRole("button", { name: "Hide DSC01261.crop.jpg" }).click();
+    assert.equal(await result.count(), 0);
+    assert.equal(await pairs.last().locator(".tree-label").count(), 2);
+    await checkViewer("DSC01261.crop.jpg");
+    await key("Escape");
+    await page.locator('img[alt="DSC01261.ARW.jpg"]').click();
+    await page.locator('img[alt="DSC01261.crop.jpg"]').dblclick();
+    await result.waitFor();
+    await page.getByRole("button", { name: "Folders", exact: true }).click();
+    assert.equal(await pairs.count(), 0);
+    assert(await settings.isVisible() && await result.isVisible());
+    await page.getByRole("button", { name: "Shots", exact: true }).click();
+    await key("Escape");
+    console.log("PASS Shots nests each JPEG under its export settings and Folders stays flat");
+  }
+
   const treeFolder = folder("sample.jpg", "sample.xmp", ".hidden.jpg");
   const fileManagerLabel = process.platform === "win32" ? "Open in Explorer"
     : process.platform === "darwin" ? "Open in Finder" : "Open in File Manager";

@@ -79,12 +79,39 @@ export function aiChatTarget(
   return { folder: false, paths };
 }
 
-export type TreeEntry = FolderEntry | {
+type TreeFile = FolderEntry & { exportJpeg?: FolderEntry };
+
+export type TreeEntry = TreeFile | {
   path: string;
   name: string;
   isDir: false;
-  shotFiles: FolderEntry[];
+  shotFiles: TreeFile[];
 };
+
+// Keep the JPEG's position in the shot and show its settings immediately above it.
+// The tree doesn't need to read the recipes or change the shot's file membership.
+function groupExports(files: FolderEntry[]): TreeFile[] {
+  if (!files.some(file => /\.amba$/i.test(file.name))) return files;
+  const pairs = new Map<string, { recipe?: FolderEntry; jpeg?: FolderEntry; ambiguous?: boolean }>();
+  for (const file of files) {
+    const match = /\.(amba|jpe?g)$/i.exec(file.name);
+    if (!match) continue;
+    const stem = file.name.slice(0, match.index);
+    const pair = pairs.get(stem) ?? {};
+    const kind = match[1].toLowerCase() === "amba" ? "recipe" : "jpeg";
+    if (pair[kind]) pair.ambiguous = true;
+    pair[kind] = file;
+    pairs.set(stem, pair);
+  }
+  const nested = new Map<FolderEntry, TreeFile>();
+  const recipes = new Set<FolderEntry>();
+  for (const { recipe, jpeg, ambiguous } of pairs.values()) {
+    if (!recipe || !jpeg || ambiguous) continue;
+    nested.set(jpeg, { ...recipe, exportJpeg: jpeg });
+    recipes.add(recipe);
+  }
+  return files.filter(file => !recipes.has(file)).map(file => nested.get(file) ?? file);
+}
 
 function shotName(shot: FolderEntry) {
   return shot.isArw ? shot.name : shot.name.replace(/(?:\.arw)?\.jpe?g$/i, "");
@@ -119,7 +146,7 @@ export function groupTreeEntries(entries: FolderEntry[], shots: FolderEntry[]): 
       path: shot.path,
       name: shotName(shot),
       isDir: false,
-      shotFiles,
+      shotFiles: groupExports(shotFiles),
     });
   }
   return groups.length ? [...remaining.values(), ...groups] : entries;
@@ -178,6 +205,7 @@ export function visibleTreeRows(
   roots: TreeEntry[],
   nodes: Record<string, { expanded: boolean; children: TreeEntry[] | null }>,
   expandedShots: ReadonlySet<string> = new Set(),
+  foldedExports: ReadonlySet<string> = new Set(),
 ): SelectionItem[] {
   const rows: SelectionItem[] = [];
   const walk = (entries: TreeEntry[]) => {
@@ -187,6 +215,9 @@ export function visibleTreeRows(
         continue;
       }
       rows.push(toSelection(entry));
+      if (entry.exportJpeg && !foldedExports.has(entry.exportJpeg.path)) {
+        rows.push(toSelection(entry.exportJpeg));
+      }
       const node = nodes[entry.path];
       if (entry.isDir && node?.expanded && node.children) walk(node.children);
     }

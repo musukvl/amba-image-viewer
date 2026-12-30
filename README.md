@@ -138,6 +138,8 @@ Image Info and Content view use each JPEG’s own metadata first. For `DSC06315.
 
 In **Shots** view, files such as `DSC06315.md`, `DSC06315.small.jpg` and `DSC06315.edit.web.JPG` appear under `DSC06315` and follow a photoshot rename. Each edited JPEG keeps its own thumbnail and opens independently. These extra files never supply the RAW preview. Select them separately to copy, move, delete or geotag them.
 
+Each export appears under its matching settings file in **Shots**. For example, expand `DSC06315.square.amba` to see `DSC06315.square.jpg`. Open the settings to read the YAML or the JPEG to view the result. Unpaired files stay visible individually. **Folders** always shows the files side by side.
+
 **Set position** on the shot or either companion writes the coordinates to `DSC06315.xmp` and updates EXIF in every matching JPEG. A separate edit like `DSC06315-crop.jpg` remains independent. For a standalone JPEG, Amba writes GPS to EXIF only.
 
 The map centers on the first selected photo with GPS. Otherwise it uses your last pick in this folder, a nearby photo from the folder, or your last pick anywhere. Amba remembers the last map click across restarts, even if you cancel. Only **Save** writes coordinates to files.

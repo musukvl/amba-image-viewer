@@ -191,6 +191,7 @@ export function FileTree({
     localStorage.getItem(VIEW_KEY) === "folders" ? "folders" : "shots",
   );
   const [openedShots, setOpenedShots] = useState<Set<string>>(new Set());
+  const [foldedExports, setFoldedExports] = useState<Set<string>>(new Set());
   const [foldedSelection, setFoldedSelection] = useState(false);
   const visibleNodes = useMemo(() => Object.fromEntries(
     Object.entries(nodes).map(([path, node]) => [
@@ -209,11 +210,20 @@ export function FileTree({
   const selectedShot = useMemo(() => {
     if (!selectedPath || view !== "shots") return null;
     return visibleNodes[folderPath]?.children?.find((entry) =>
-      "shotFiles" in entry && entry.shotFiles.some((file) => file.path === selectedPath),
+      "shotFiles" in entry && entry.shotFiles.some(file =>
+        file.path === selectedPath || file.exportJpeg?.path === selectedPath),
     )?.path;
   }, [folderPath, selectedPath, visibleNodes, view]);
   // Follow the viewer without leaving every shot expanded after arrow navigation.
-  useEffect(() => setFoldedSelection(false), [selectedPath, view]);
+  useEffect(() => {
+    setFoldedSelection(false);
+    if (selectedPath) setFoldedExports(prev => {
+      if (!prev.has(selectedPath)) return prev;
+      const next = new Set(prev);
+      next.delete(selectedPath);
+      return next;
+    });
+  }, [selectedPath, view]);
   const expandedShots = selectedShot && !foldedSelection
     ? new Set(openedShots).add(selectedShot)
     : openedShots;
@@ -225,6 +235,14 @@ export function FileTree({
       const next = new Set(prev);
       if (collapse) next.delete(path);
       else next.add(path);
+      return next;
+    });
+  }
+
+  function toggleExport(path: string) {
+    setFoldedExports(prev => {
+      const next = new Set(prev);
+      if (!next.delete(path)) next.add(path);
       return next;
     });
   }
@@ -245,6 +263,7 @@ export function FileTree({
     setNodes(nodesRef.current);
     setNetworkExpanded(false);
     setOpenedShots(new Set());
+    setFoldedExports(new Set());
     setFoldedSelection(true);
   }
 
@@ -258,6 +277,7 @@ export function FileTree({
     nodesRef.current = moved;
     setNodes(moved);
     setOpenedShots((prev) => new Set([...prev].map((path) => rebasePath(path, from, to))));
+    setFoldedExports(prev => new Set([...prev].map(path => rebasePath(path, from, to))));
   }, [folderMove]);
 
   useEffect(() => {
@@ -405,7 +425,8 @@ export function FileTree({
       if ("shotFiles" in entry) {
         const expanded = expandedShots.has(entry.path);
         const selected = !expanded && selectedPaths.size > 0 &&
-          entry.shotFiles.some(file => selectedPaths.has(file.path));
+          entry.shotFiles.some(file => selectedPaths.has(file.path) ||
+            (file.exportJpeg && selectedPaths.has(file.exportJpeg.path)));
         return (
           <li key={`shot:${entry.path}`}>
             <button
@@ -429,7 +450,9 @@ export function FileTree({
               <span className="tree-twist" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
               <TreeIcon kind="shots" />
               <span className="tree-name">{entry.name}</span>
-              <span className="shot-count">{entry.shotFiles.length}</span>
+              <span className="shot-count">
+                {entry.shotFiles.reduce((count, file) => count + (file.exportJpeg ? 2 : 1), 0)}
+              </span>
             </button>
             {expanded && (
               <ul className="tree-list">{renderEntries(entry.shotFiles, depth + 1)}</ul>
@@ -438,13 +461,15 @@ export function FileTree({
         );
       }
       const node = visibleNodes[entry.path];
+      const jpeg = "exportJpeg" in entry ? entry.exportJpeg : undefined;
+      const folded = jpeg && foldedExports.has(jpeg.path);
       const openRow = () => onOpenItem(toSelection(entry));
       const selected = selectedPaths.has(entry.path);
       const isCurrentFolder =
         entry.isDir && folderPath !== "" && pathsEqual(entry.path, folderPath);
       const reveal = selectedPaths.size ? entry.path === selectedPath : isCurrentFolder;
       return (
-        <li key={entry.path}>
+        <li key={entry.path} className={jpeg ? "tree-export" : undefined}>
           <div
             ref={reveal ? revealRow : undefined}
             className={`tree-item${selected ? " selected" : ""}${entry.isDir ? " folder" : ""}${
@@ -482,6 +507,16 @@ export function FileTree({
               >
                 {node?.expanded ? "▾" : "▸"}
               </button>
+            ) : jpeg ? (
+              <button
+                type="button"
+                className="tree-twist"
+                aria-label={`${folded ? "Show" : "Hide"} ${jpeg.name}`}
+                aria-expanded={!folded}
+                onClick={() => toggleExport(jpeg.path)}
+              >
+                {folded ? "▸" : "▾"}
+              </button>
             ) : (
               <span className="tree-twist" />
             )}
@@ -511,6 +546,9 @@ export function FileTree({
               )}
             </button>
           </div>
+          {jpeg && !folded && (
+            <ul className="tree-list">{renderEntries([jpeg], depth + 1)}</ul>
+          )}
           {entry.isDir && node?.expanded ? (
             node.loading && node.children == null ? (
               <p className="placeholder tree-loading">Loading…</p>
@@ -523,7 +561,7 @@ export function FileTree({
     });
   }
 
-  const visibleRows = visibleTreeRows(visibleRoots, visibleNodes, expandedShots);
+  const visibleRows = visibleTreeRows(visibleRoots, visibleNodes, expandedShots, foldedExports);
 
   return (
     <>
