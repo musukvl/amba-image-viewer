@@ -96,6 +96,7 @@ impl Workers {
             "load_thumbnail" | "try_embedded_thumbnail" | "read_metadata_fields" => (&self.background, true),
             "folder_geo_points" => (&self.scans, true),
             "set_photo_positions"
+            | "set_jpeg_rating"
             | "save_crop"
             | "render_jpg"
             | "delete_paths"

@@ -120,6 +120,10 @@ export async function readMetadata(path: string): Promise<FileMetadata> {
   return invoke<FileMetadata>("read_metadata", { path });
 }
 
+export function setJpegRating(path: string, rating: number) {
+  return invoke<void>("set_jpeg_rating", { path, rating });
+}
+
 export function readMetadataFields(path: string) {
   return invoke<MetadataGroup[]>("read_metadata_fields", { path });
 }

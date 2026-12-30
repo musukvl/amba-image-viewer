@@ -90,13 +90,21 @@ fn offset_bytes(offset: usize, le: bool) -> [u8; 4] {
     }
 }
 
-fn build_tiff(mut tiff: Vec<u8>, latitude: f64, longitude: f64) -> Result<Vec<u8>, String> {
+fn tiff_root(tiff: &[u8]) -> Result<(bool, usize), String> {
     let le = match tiff.get(..4) {
         Some(b"II*\0") => true,
         Some(b"MM\0*") => false,
         _ => return Err("Invalid JPEG EXIF header".into()),
     };
     let root = u32_from(tiff.get(4..8).ok_or("Truncated JPEG EXIF header")?, le) as usize;
+    if root < 8 {
+        return Err("Invalid JPEG EXIF root".into());
+    }
+    Ok((le, root))
+}
+
+fn build_tiff(mut tiff: Vec<u8>, latitude: f64, longitude: f64) -> Result<Vec<u8>, String> {
+    let (le, root) = tiff_root(&tiff)?;
     let (mut entries, next) = ifd(&tiff, root, le)?;
     let pointer = entries.iter().position(|e| u16_from(e, le) == 0x8825);
     let (mut gps, gps_next) = match pointer {
@@ -166,65 +174,134 @@ fn build_tiff(mut tiff: Vec<u8>, latitude: f64, longitude: f64) -> Result<Vec<u8
     Ok(tiff)
 }
 
-fn find_exif_app1(jpeg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
-    if jpeg.len() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
-        return None;
-    }
-    let mut index = 2;
-    while index + 3 < jpeg.len() {
-        if jpeg[index] != 0xFF {
-            break;
-        }
-        let marker = jpeg[index + 1];
-        if marker == 0xDA || marker == 0xD9 {
-            break;
-        }
-        let length = u16::from_be_bytes([jpeg[index + 2], jpeg[index + 3]]) as usize;
-        if length < 2 || index + 2 + length > jpeg.len() {
-            break;
-        }
-        if marker == 0xE1 {
-            let payload = &jpeg[index + 4..index + 2 + length];
-            if payload.starts_with(b"Exif\0\0") {
-                return Some((index, 2 + length, payload[6..].to_vec()));
-            }
-        }
-        index += 2 + length;
-    }
-    None
+const EXIF: &[u8] = b"Exif\0\0";
+const XMP: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+
+#[derive(Default)]
+struct Packets {
+    exif: Option<std::ops::Range<usize>>,
+    xmp: Option<std::ops::Range<usize>>,
+    insert: usize,
 }
 
-fn encode_app1(tiff: &[u8]) -> Result<Vec<u8>, String> {
-    let mut payload = b"Exif\0\0".to_vec();
-    payload.extend_from_slice(tiff);
-    if payload.len() + 2 > u16::MAX as usize {
-        return Err("JPEG EXIF is too large to update".into());
+// Locate whole APP1 segments, never matching marker-like bytes in a thumbnail or scan.
+fn packets(jpeg: &[u8]) -> Result<Packets, String> {
+    let invalid = "Invalid JPEG header";
+    if !jpeg.starts_with(&[0xff, 0xd8]) {
+        return Err("Invalid JPEG signature".into());
     }
-    let mut app1 = vec![0xFF, 0xE1];
-    app1.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
-    app1.extend_from_slice(&payload);
-    Ok(app1)
+    let mut result = Packets {
+        insert: 2,
+        ..Default::default()
+    };
+    let mut index = 2;
+    loop {
+        if jpeg.get(index) != Some(&0xff) {
+            return Err(invalid.into());
+        }
+        while jpeg.get(index + 1) == Some(&0xff) {
+            index += 1;
+        }
+        let marker = *jpeg.get(index + 1).ok_or(invalid)?;
+        match marker {
+            0xda | 0xd9 => return Ok(result),
+            0x01 | 0xd0..=0xd7 => {
+                index += 2;
+                continue;
+            }
+            0 | 0xd8 => return Err(invalid.into()),
+            _ => {}
+        }
+        let length = u16_from(jpeg.get(index + 2..index + 4).ok_or(invalid)?, false) as usize;
+        let end = index + 2 + length;
+        let payload = jpeg.get(index + 4..end).ok_or(invalid)?;
+        if marker == 0xe0 {
+            result.insert = end;
+        } else if marker == 0xe1 {
+            if payload.starts_with(EXIF) {
+                result.exif.get_or_insert(index..end);
+                result.insert = end;
+            } else if payload.starts_with(XMP) {
+                result.xmp.get_or_insert(index..end);
+            }
+        }
+        index = end;
+    }
+}
+
+fn replace_app1(
+    jpeg: &[u8],
+    range: std::ops::Range<usize>,
+    prefix: &[u8],
+    data: &[u8],
+) -> Result<Vec<u8>, String> {
+    let length = u16::try_from(2 + prefix.len() + data.len())
+        .map_err(|_| "JPEG metadata is too large to update")?;
+    let mut out = Vec::with_capacity(jpeg.len() - range.len() + 2 + length as usize);
+    out.extend_from_slice(&jpeg[..range.start]);
+    out.extend_from_slice(&[0xff, 0xe1]);
+    out.extend_from_slice(&length.to_be_bytes());
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&jpeg[range.end..]);
+    Ok(out)
 }
 
 pub fn updated_jpeg(jpeg: &[u8], latitude: f64, longitude: f64) -> Result<Vec<u8>, String> {
-    if jpeg.len() < 2 || jpeg[0] != 0xFF || jpeg[1] != 0xD8 {
-        return Err("Invalid JPEG signature".into());
-    }
-    let (tiff, replace) = match find_exif_app1(jpeg) {
-        Some((start, length, tiff)) => (tiff, Some((start, length))),
-        None => (b"II*\0\x08\0\0\0\0\0\0\0\0\0".to_vec(), None),
+    let range = packets(jpeg)?.exif.unwrap_or(2..2);
+    let tiff = if range.is_empty() {
+        b"II*\0\x08\0\0\0\0\0\0\0\0\0".to_vec()
+    } else {
+        jpeg[range.start + 4 + EXIF.len()..range.end].to_vec()
     };
     let tiff = build_tiff(tiff, latitude, longitude)?;
-    let app1 = encode_app1(&tiff)?;
-    let mut out = Vec::with_capacity(jpeg.len() + app1.len());
-    if let Some((start, length)) = replace {
-        out.extend_from_slice(&jpeg[..start]);
-        out.extend_from_slice(&app1);
-        out.extend_from_slice(&jpeg[start + length..]);
+    replace_app1(jpeg, range, EXIF, &tiff)
+}
+
+// The summary prefers Windows EXIF over XMP. Keep existing inline rating
+// fields in sync without relocating the IFD, maker notes or thumbnails.
+fn sync_exif_rating(tiff: &mut [u8], rating: u8) -> Result<(), String> {
+    let (le, root) = tiff_root(tiff)?;
+    let (entries, _) = ifd(tiff, root, le)?;
+    for (i, field) in entries.iter().enumerate() {
+        let value = match u16_from(field, le) {
+            0x4746 => rating,
+            0x4749 => [0, 1, 25, 50, 75, 99][rating as usize],
+            _ => continue,
+        };
+        let width = match (u16_from(&field[2..], le), u32_from(&field[4..], le)) {
+            (1, 1) => 1,
+            (3, 1) => 2,
+            (4, 1) => 4,
+            _ => return Err("Unsupported JPEG EXIF rating format".into()),
+        };
+        let at = root + 2 + i * 12 + 8;
+        tiff[at..at + width].fill(0);
+        tiff[if le { at } else { at + width - 1 }] = value;
+    }
+    Ok(())
+}
+
+pub fn rated_jpeg(jpeg: &[u8], rating: u8) -> Result<Vec<u8>, String> {
+    if rating > 5 {
+        return Err("Rating must be between 0 and 5".into());
+    }
+    let header = packets(jpeg)?;
+    if crate::metadata_codec::jpeg_sof_dimensions(jpeg).is_none() {
+        return Err("Missing JPEG frame".into());
+    }
+    let range = header.xmp.unwrap_or(header.insert..header.insert);
+    let xml = if range.is_empty() {
+        EMPTY_XMP
     } else {
-        out.extend_from_slice(&jpeg[..2]);
-        out.extend_from_slice(&app1);
-        out.extend_from_slice(&jpeg[2..]);
+        std::str::from_utf8(&jpeg[range.start + 4 + XMP.len()..range.end])
+            .map_err(|_| "Cannot update non-UTF-8 XMP")?
+    };
+    let updated = edit_xmp(xml, XmpEdit::Rating(rating))?;
+    let mut out = replace_app1(jpeg, range, XMP, &updated)?;
+    // The EXIF packet can follow an XMP packet that changed size.
+    if let Some(exif) = packets(&out)?.exif {
+        sync_exif_rating(&mut out[exif.start + 4 + EXIF.len()..exif.end], rating)?;
     }
     Ok(out)
 }
@@ -242,16 +319,34 @@ pub const EMPTY_XMP: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
  </rdf:RDF>
 </x:xmpmeta>"#;
 
-fn gps_field(name: &str) -> bool {
-    matches!(
-        name,
-        "GPSLatitude" | "GPSLongitude" | "GPSLatitudeRef" | "GPSLongitudeRef"
-    )
+enum XmpEdit {
+    Position(f64, f64),
+    Rating(u8),
+}
+
+impl XmpEdit {
+    fn replaces(&self, name: &str) -> bool {
+        match self {
+            Self::Position(..) => matches!(
+                name.rsplit(':').next().unwrap(),
+                "GPSLatitude" | "GPSLongitude" | "GPSLatitudeRef" | "GPSLongitudeRef"
+            ),
+            Self::Rating(_) => matches!(name, "xmp:Rating" | "xap:Rating" | "Rating"),
+        }
+    }
+}
+
+pub fn updated_xmp(xml: &str, latitude: f64, longitude: f64) -> Result<Vec<u8>, String> {
+    edit_xmp(xml, XmpEdit::Position(latitude, longitude))
 }
 
 // XMP properties may be RDF attributes or child elements. Replace either form
-// without dropping Lightroom edits, keywords, ratings, or unrelated namespaces.
-pub fn updated_xmp(xml: &str, latitude: f64, longitude: f64) -> Result<Vec<u8>, String> {
+// without dropping Lightroom edits, keywords, or unrelated namespaces.
+fn edit_xmp(xml: &str, edit: XmpEdit) -> Result<Vec<u8>, String> {
+    let namespace = match edit {
+        XmpEdit::Position(..) => ("xmlns:exif", "http://ns.adobe.com/exif/1.0/"),
+        XmpEdit::Rating(_) => ("xmlns:xmp", "http://ns.adobe.com/xap/1.0/"),
+    };
     use quick_xml::{Reader, Writer, events::Event};
     let mut reader = Reader::from_str(if xml.trim().is_empty() {
         EMPTY_XMP
@@ -261,48 +356,66 @@ pub fn updated_xmp(xml: &str, latitude: f64, longitude: f64) -> Result<Vec<u8>, 
     let mut writer = Writer::new(Vec::new());
     let mut inserted = false;
     let mut depth = 0usize;
+    let mut description_depth = None;
     let invalid = |err: quick_xml::Error| format!("Cannot update XMP: {err}");
     loop {
         let mut event = reader.read_event().map_err(invalid)?;
         let start = matches!(event, Event::Start(_));
         match &mut event {
-            Event::Start(tag) | Event::Empty(tag) if gps_field(tag.local_name().as_ref()) => {
+            Event::Start(tag) | Event::Empty(tag)
+                if edit.replaces(tag.name().as_ref())
+                    && (matches!(edit, XmpEdit::Position(..))
+                        || description_depth == Some(depth)) =>
+            {
                 if start {
                     reader.read_to_end(tag.name()).map_err(invalid)?;
                 }
                 continue;
             }
             Event::Start(tag) | Event::Empty(tag) => {
+                let level = depth + 1;
                 if start {
-                    depth += 1;
+                    depth = level;
                 }
-                if tag.local_name().as_ref() == "Description" {
+                // A nested RDF description can rate another resource, such as a
+                // region of the image. Keep those ratings untouched.
+                if tag.local_name().as_ref() == "Description"
+                    && (matches!(edit, XmpEdit::Position(..))
+                        || *description_depth.get_or_insert(level) == level)
+                {
                     let original = tag.clone();
                     tag.clear_attributes();
-                    let mut has_exif = false;
+                    let mut has_namespace = false;
                     for attr in original.attributes() {
                         let mut attr = attr.map_err(|err| format!("Cannot update XMP: {err}"))?;
-                        if gps_field(attr.key.local_name().as_ref()) {
+                        if edit.replaces(attr.key.as_ref()) {
                             continue;
                         }
-                        has_exif |= attr.key.as_ref() == "xmlns:exif";
+                        has_namespace |= attr.key.as_ref() == namespace.0;
                         if attr.value.contains('"') {
                             attr.value = attr.value.replace('"', "&quot;").into();
                         }
                         tag.push_attribute(attr);
                     }
                     if !inserted {
-                        if !has_exif {
-                            tag.push_attribute(("xmlns:exif", "http://ns.adobe.com/exif/1.0/"));
+                        if !has_namespace {
+                            tag.push_attribute(namespace);
                         }
-                        tag.push_attribute((
-                            "exif:GPSLatitude",
-                            xmp_coord(latitude, 'N', 'S').as_str(),
-                        ));
-                        tag.push_attribute((
-                            "exif:GPSLongitude",
-                            xmp_coord(longitude, 'E', 'W').as_str(),
-                        ));
+                        match edit {
+                            XmpEdit::Rating(value) => {
+                                tag.push_attribute(("xmp:Rating", value.to_string().as_str()))
+                            }
+                            XmpEdit::Position(latitude, longitude) => {
+                                tag.push_attribute((
+                                    "exif:GPSLatitude",
+                                    xmp_coord(latitude, 'N', 'S').as_str(),
+                                ));
+                                tag.push_attribute((
+                                    "exif:GPSLongitude",
+                                    xmp_coord(longitude, 'E', 'W').as_str(),
+                                ));
+                            }
+                        }
                         inserted = true;
                     }
                 }

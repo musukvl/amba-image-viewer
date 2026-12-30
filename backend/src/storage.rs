@@ -443,7 +443,9 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
                     "rename_path" => actions.rename,
                     "delete_paths" | "preview_delete" => actions.remove,
                     "preview_positions" | "set_photo_positions" => actions.position,
-                    "save_crop" | "read_crop" | "prepare_render" | "render_jpg" => actions.create && !a.root,
+                    "set_jpeg_rating" | "save_crop" | "read_crop" | "prepare_render" | "render_jpg" => {
+                        actions.create && !a.root
+                    }
                     "open_with" => actions.open_with,
                     "move_paths" => actions.transfer && actions.remove,
                     "write_clipboard_files" => actions.transfer && a.provider != Provider::Onedrive,
@@ -466,7 +468,8 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
         Ok(())
     };
     match cmd {
-        "rename_path" | "open_with" | "save_crop" | "read_crop" | "prepare_render" | "render_jpg" => {
+        "rename_path" | "open_with" | "set_jpeg_rating" | "save_crop" | "read_crop"
+        | "prepare_render" | "render_jpg" => {
             check(&crate::arg_string(args, "path")?, false)?;
         }
         "create_folder" => check(&crate::arg_string(args, "parent")?, true)?,
@@ -519,6 +522,7 @@ mod tests {
         for p in ["device://123/DCIM", "/run/user/5/gvfs/mtp:host=Test/DCIM"] {
             assert!(authorize("create_folder", &json!({"parent":p})).is_err());
             assert!(authorize("delete_paths", &json!({"paths":[p]})).is_err());
+            assert!(authorize("set_jpeg_rating", &json!({"path":p})).is_err());
             assert!(authorize("set_photo_positions", &json!({"paths":[p]})).is_err());
         }
         assert_eq!(

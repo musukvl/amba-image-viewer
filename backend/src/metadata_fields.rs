@@ -274,7 +274,7 @@ mod tests {
         bytes.extend([0xff, 0xd9]);
         fs::write(
             &file,
-            crate::gps_codec::updated_jpeg(&bytes, 12., -42.).unwrap(),
+            crate::metadata_edit::updated_jpeg(&bytes, 12., -42.).unwrap(),
         )
         .unwrap();
         fs::write(

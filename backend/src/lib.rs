@@ -2,13 +2,13 @@ mod clipboard;
 mod folder_cache;
 mod folders;
 mod geo_cache;
-mod gps_codec;
 mod gps_write;
 #[cfg(target_os = "linux")]
 mod gvfs;
 mod histogram;
 mod metadata;
 mod metadata_codec;
+mod metadata_edit;
 mod metadata_fields;
 mod network;
 mod open_with;
@@ -123,7 +123,7 @@ fn arg_strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
 
 fn invalidate_after_command(cmd: &str, args: &Value) {
     match cmd {
-        "rename_path" | "save_crop" | "render_jpg" => {
+        "rename_path" | "set_jpeg_rating" | "save_crop" | "render_jpg" => {
             if let Ok(path) = arg_path(args, "path") {
                 folder_cache::invalidate(&path);
             }
@@ -209,6 +209,16 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
         "parent_folder" => Ok(json!(
             storage::Address::parse(&arg_string(args, "path")?).parent()?
         )),
+        "set_jpeg_rating" => {
+            let rating = args["rating"]
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or("Rating must be an integer between 0 and 5")?;
+            photo_write::update_jpeg(&arg_path(args, "path")?, |bytes| {
+                metadata_edit::rated_jpeg(bytes, rating)
+            })?;
+            Ok(Value::Null)
+        }
         "read_metadata_fields" => Ok(json!(metadata_fields::read(&arg_path(args, "path")?))),
         "read_metadata" => {
             let metadata: FileMetadata =

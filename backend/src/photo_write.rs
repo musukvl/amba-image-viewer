@@ -15,6 +15,19 @@ pub(crate) fn retry_io<T>(mut operation: impl FnMut(usize) -> io::Result<T>) -> 
     operation(delays.len())
 }
 
+pub(crate) fn update_jpeg(
+    path: &Path,
+    edit: impl FnOnce(&[u8]) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    if !crate::folders::is_jpeg_path(path) {
+        return Err(format!("{} is not a JPEG", path.display()));
+    }
+    let jpeg = retry_io(|_| crate::photo_io::bytes(path))
+        .map_err(|err| format!("Could not read JPEG: {err}"))?;
+    let out = edit(&jpeg)?;
+    replace_file(path, &out, Some(&jpeg))
+}
+
 // Stage beside the destination so a failed write cannot truncate an original.
 pub(crate) fn replace_file(
     path: &Path,
