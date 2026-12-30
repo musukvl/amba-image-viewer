@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { desktopAvailable, errorMessage, loadAppInfo, loadShellSettings, resolveStartupFolder,
   openAiChat, openDefault, openFolder, openInFileManager, openPositionEditor, openWith, renderJpg } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
@@ -11,7 +11,7 @@ import { ConflictDialog } from "./components/ConflictDialog";
 import { ContextMenu } from "./components/ContextMenu";
 import {
   aiChatTarget, centerMode, openWithTarget, previewFile, previewRevision,
-  resolveRow, selectionForOpen, toSelection, treeRange, type SelectionScope,
+  indexFolder, resolveRow, selectionForOpen, toSelection, treeRange, type SelectionScope,
 } from "./session";
 import { selectionTargets } from "./selectionTargets";
 import { useFolderSession } from "./useFolderSession";
@@ -153,7 +153,10 @@ function App() {
   const thumbnails = useThumbnails(
     visibleShots, previewKeys, folderView, setOperation,
   );
+  // Folder watches rebuild selection objects even when the user hasn't moved.
+  const selectionVersion = useRef(0);
   function setSelection(next: SelectionState, focus?: string | null, anchor?: string | null) {
+    selectionVersion.current++;
     dispatch({ type: "select", selection: next, focus, anchor });
     notify("");
   }
@@ -304,10 +307,23 @@ function App() {
 
   async function renderSettings(path: string) {
     const stillHere = captureDestination(currentFolder);
+    const version = selectionVersion.current;
     setOperation("render", "Rendering JPG…");
     try {
       const saved = await renderJpg(path);
-      if (saved && stillHere()) await showExport(saved.exported, saved.exportedPath);
+      if (!saved || !stillHere()) return;
+      const folder = await refreshFolder(currentFolder);
+      if (!folder || !stillHere()) return;
+      // Recheck after the asynchronous listing too. Opening the result
+      // unmounts the current viewer and would discard an active Edit draft.
+      if (version === selectionVersion.current) {
+        const row = folder.entries.find(entry => entry.path === saved.exportedPath);
+        if (!row) return notify(`Saved ${saved.exported}, but could not open it.`, true);
+        if (gallery.active && !matches.has(row.path)) gallery.setFilter(noFilter);
+        const card = selectionForOpen(row, indexFolder(folder), "row");
+        setSelection(selectionFromItems([card]), row.path);
+      }
+      notify(`Saved ${saved.exported}`);
     } finally {
       setOperation("render", null);
     }
