@@ -4,7 +4,10 @@ import { createFileClipboard } from "./fileClipboard";
 const cut = () => ({ mode: "cut" as const, sources: ["a", "b"] });
 
 function setup() {
-  const system = { read: vi.fn(async () => ["external"]), write: vi.fn(async (_paths: string[]) => {}) };
+  const system = {
+    read: vi.fn(async () => ({ sources: ["external"], cutSequence: null as number | null })),
+    write: vi.fn(async (_paths: string[]) => {}),
+  };
   return { system, clipboard: createFileClipboard(system) };
 }
 
@@ -89,6 +92,34 @@ function setupWindows() {
   return { system, nativeCut, clipboard: createFileClipboard({ ...system, cut: nativeCut }) };
 }
 
+it("uses Explorer's move flag and keeps retries limited to the exact selected files", async () => {
+  const { clipboard, system, nativeCut } = setupWindows();
+  system.read.mockResolvedValueOnce({ sources: ["a.jpg", "b.jpg"], cutSequence: 81 });
+  const selection = await clipboard.read();
+  expect(selection).toEqual({ mode: "cut", sources: ["a.jpg", "b.jpg"], exactFiles: true });
+  expect(await clipboard.completeCut(selection, null)).toBe(false);
+  expect(await clipboard.read()).toBe(selection);
+  expect(await clipboard.isCurrentCut(selection)).toBe(true);
+  expect(await clipboard.completeCut(selection, ["b.jpg"])).toBe(true);
+  expect(nativeCut.check).toHaveBeenLastCalledWith(81, true);
+  const retry = await clipboard.read();
+  expect(retry).toEqual({ mode: "cut", sources: ["b.jpg"], exactFiles: true });
+  expect(await clipboard.isCurrentCut(retry)).toBe(true);
+  expect(await clipboard.completeCut(retry, [])).toBe(true);
+  expect((await clipboard.read()).mode).toBe("copy");
+  expect(nativeCut.write).not.toHaveBeenCalled();
+});
+
+it("abandons an Explorer cut replaced during a conflict review", async () => {
+  const { clipboard, system, nativeCut } = setupWindows();
+  system.read.mockResolvedValueOnce({ sources: ["a.jpg"], cutSequence: 84 });
+  const selection = await clipboard.read();
+  nativeCut.check.mockResolvedValue(false);
+  expect(await clipboard.isCurrentCut(selection)).toBe(false);
+  expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["external"] });
+  expect(nativeCut.check).not.toHaveBeenCalledWith(84, true);
+});
+
 it("publishes a Windows move, preserves cancellation and consumes only its own cut", async () => {
   const { clipboard, nativeCut, system } = setupWindows();
   const selection = cut();
@@ -114,7 +145,7 @@ it("drops a cut when Explorer consumes it or replaces it with a copy of the same
   const { clipboard, nativeCut, system } = setupWindows();
   const selection = cut();
   clipboard.stage(selection, vi.fn());
-  system.read.mockResolvedValue(selection.sources);
+  system.read.mockResolvedValue({ sources: selection.sources, cutSequence: null });
   nativeCut.check.mockResolvedValue(false);
   expect(await clipboard.read()).toEqual({ mode: "copy", sources: selection.sources });
   expect(await clipboard.completeCut(selection, [])).toBe(false);

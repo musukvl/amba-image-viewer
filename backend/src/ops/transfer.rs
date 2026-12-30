@@ -73,11 +73,29 @@ pub(super) fn source_paths(sources: &[String]) -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
+#[derive(Clone, Copy, PartialEq)]
+pub enum TransferScope {
+    Photos,
+    ExactFiles,
+}
+
+fn prepare(scope: TransferScope, sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
     let Sources {
         units,
         mut sidecars,
-    } = source_units(sources)?;
+    } = match scope {
+        TransferScope::Photos => source_units(sources)?,
+        TransferScope::ExactFiles => {
+            // Explorer gives physical paths. Never infer additional files to
+            // move at the source, or obsolete companions at the destination.
+            let mut units = Vec::with_capacity(sources.len());
+            for source in sources {
+                let primary = crate::storage::Address::parse(source).native()?;
+                units.push((source.clone(), TransferUnit { primary, extras: vec![] }));
+            }
+            Sources { units: independent(units), sidecars: SourceSidecars::default() }
+        }
+    };
     let directory = crate::folder_cache::open_directory(dest, true)?;
     let destination_readers = Arc::new(DestinationReaders::new(&directory));
     units
@@ -130,7 +148,7 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
                 replace_blocked =
                     Some("Another photo uses this sidecar. Skip it or keep both.".into());
             }
-            let mut previous = conflict
+            let mut previous = (conflict && scope == TransferScope::Photos)
                 .then(|| indexed_unit(&primary_dest, &directory))
                 .filter(|old| same_path(&old.primary, &primary_dest))
                 .map(|old| old.extras)
@@ -160,14 +178,6 @@ fn prepare(sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
         .collect()
 }
 
-pub fn plan_transfer(sources: &[String], dest: &Path) -> Result<Vec<TransferReview>, String> {
-    let dest = crate::folders::canonical_directory(dest)?;
-    Ok(prepare(sources, &dest)?
-        .into_iter()
-        .map(|p| p.review)
-        .collect())
-}
-
 #[derive(Debug)]
 pub enum TransferError {
     ReviewChanged,
@@ -180,19 +190,30 @@ impl From<String> for TransferError {
     }
 }
 
-pub fn execute_transfer(
-    sources: &[String],
-    dest: &Path,
-    reviewed: &[TransferReview],
-    choices: &[ConflictChoice],
-    moving: bool,
-) -> Result<FileOpResult, TransferError> {
-    let dest = crate::folders::canonical_directory(dest)?;
-    let batch = prepare(sources, &dest)?;
-    if choices.len() != batch.len() || !batch.iter().map(|p| &p.review).eq(reviewed) {
-        return Err(TransferError::ReviewChanged);
+impl TransferScope {
+    pub fn plan(self, sources: &[String], dest: &Path) -> Result<Vec<TransferReview>, String> {
+        let dest = crate::folders::canonical_directory(dest)?;
+        Ok(prepare(self, sources, &dest)?
+            .into_iter()
+            .map(|p| p.review)
+            .collect())
     }
-    execute(batch, &dest, choices, moving).map_err(TransferError::Failed)
+
+    pub fn execute(
+        self,
+        sources: &[String],
+        dest: &Path,
+        reviewed: &[TransferReview],
+        choices: &[ConflictChoice],
+        moving: bool,
+    ) -> Result<FileOpResult, TransferError> {
+        let dest = crate::folders::canonical_directory(dest)?;
+        let batch = prepare(self, sources, &dest)?;
+        if choices.len() != batch.len() || !batch.iter().map(|p| &p.review).eq(reviewed) {
+            return Err(TransferError::ReviewChanged);
+        }
+        execute(batch, &dest, choices, moving).map_err(TransferError::Failed)
+    }
 }
 
 #[cfg(test)]
@@ -203,7 +224,7 @@ pub(super) fn transfer_paths(
     moving: bool,
 ) -> Result<FileOpResult, String> {
     let dest = crate::folders::canonical_directory(dest)?;
-    let batch = prepare(sources, &dest)?;
+    let batch = prepare(TransferScope::Photos, sources, &dest)?;
     let choices = vec![conflict; batch.len()];
     execute(batch, &dest, &choices, moving)
 }
@@ -212,6 +233,29 @@ pub(super) fn transfer_paths(
 mod tests {
     use super::*;
     use crate::folders::ui_path;
+
+    #[test]
+    fn explorer_move_only_replaces_the_selected_file() {
+        let (_source, src) = crate::test_dir();
+        let (_destination, dst) = crate::test_dir();
+        for dir in [&src, &dst] {
+            fs::write(dir.join("shot.jpg"), b"old").unwrap();
+            fs::write(dir.join("shot.xmp"), b"metadata").unwrap();
+        }
+        fs::write(src.join("shot.jpg"), b"new").unwrap();
+        let files = [ui_path(&src.join("shot.jpg"))];
+        let scope = TransferScope::ExactFiles;
+        let plan = scope.plan(&files, &dst).unwrap();
+        assert_eq!(plan[0].members.len(), 1);
+        assert!(plan[0].obsolete.is_empty());
+        let result = scope.execute(&files, &dst, &plan, &[ConflictChoice::Replace], true).unwrap();
+        assert!(result.partial_failure.is_none());
+        assert!(!src.join("shot.jpg").exists());
+        assert_eq!(fs::read(dst.join("shot.jpg")).unwrap(), b"new");
+        for dir in [&src, &dst] {
+            assert_eq!(fs::read(dir.join("shot.xmp")).unwrap(), b"metadata");
+        }
+    }
 
     #[cfg(unix)]
     #[test]
@@ -228,7 +272,7 @@ mod tests {
         std::os::unix::fs::symlink("b.jpg", src.join("link")).unwrap();
         for parent in [&src, &alias] {
             let paths = ["a.jpg", "b.jpg", "link"].map(|n| ui_path(&parent.join(n)));
-            let plan = plan_transfer(&paths, dst.path()).unwrap();
+            let plan = TransferScope::Photos.plan(&paths, dst.path()).unwrap();
             let names = |paths: Vec<String>| {
                 paths
                     .into_iter()
@@ -291,25 +335,25 @@ mod tests {
         fs::write(&target, "old").unwrap();
         fs::write(&sidecar, "shared").unwrap();
         let paths = [ui_path(&incoming)];
-        let plan = plan_transfer(&paths, dst.path()).unwrap();
+        let plan = TransferScope::Photos.plan(&paths, dst.path()).unwrap();
         assert_eq!(plan[0].obsolete.len(), 1);
         fs::write(dst.path().join("a.jpeg"), "sibling").unwrap();
         let replace = [ConflictChoice::Replace];
         assert!(matches!(
-            execute_transfer(&paths, dst.path(), &plan, &replace, false),
+            TransferScope::Photos.execute(&paths, dst.path(), &plan, &replace, false),
             Err(TransferError::ReviewChanged)
         ));
-        let plan = plan_transfer(&paths, dst.path()).unwrap();
+        let plan = TransferScope::Photos.plan(&paths, dst.path()).unwrap();
         assert!(plan[0].obsolete.is_empty());
-        execute_transfer(&paths, dst.path(), &plan, &replace, false).unwrap();
+        TransferScope::Photos.execute(&paths, dst.path(), &plan, &replace, false).unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"new");
         assert_eq!(fs::read(&sidecar).unwrap(), b"shared");
 
         fs::write(&incoming, "different").unwrap();
         fs::write(src.path().join("a.XMP"), "private").unwrap();
-        let plan = plan_transfer(&paths, dst.path()).unwrap();
+        let plan = TransferScope::Photos.plan(&paths, dst.path()).unwrap();
         assert!(matches!(
-            execute_transfer(&paths, dst.path(), &plan, &replace, true),
+            TransferScope::Photos.execute(&paths, dst.path(), &plan, &replace, true),
             Err(TransferError::Failed(_))
         ));
         assert_eq!(fs::read(target).unwrap(), b"new");
@@ -336,7 +380,7 @@ mod tests {
                 if scenario == "skip" {
                     fs::write(dst.path().join("a.ARW.jpg"), "unrelated").unwrap();
                 }
-                let plan = prepare(&paths, dst.path()).unwrap();
+                let plan = prepare(TransferScope::Photos, &paths, dst.path()).unwrap();
                 if scenario == "fail" {
                     fs::write(&reader, "changed").unwrap();
                 }
@@ -374,9 +418,9 @@ mod tests {
         let nested = dest.join("set/set");
         fs::create_dir_all(&nested).unwrap();
         let paths = [ui_path(&first), ui_path(&nested)];
-        let plan = plan_transfer(&paths, &dest).unwrap();
+        let plan = TransferScope::Photos.plan(&paths, &dest).unwrap();
         let choices = [ConflictChoice::KeepBoth, ConflictChoice::Replace];
-        assert!(execute_transfer(&paths, &dest, &plan, &choices, true).is_err());
+        assert!(TransferScope::Photos.execute(&paths, &dest, &plan, &choices, true).is_err());
         assert!(first.exists() && nested.exists());
         assert!(!dest.join("b.jpg").exists());
     }
@@ -390,7 +434,7 @@ mod tests {
             fs::write(&path, "original").unwrap();
             ui_path(&path)
         });
-        let plan = prepare(&paths, dst.path()).unwrap();
+        let plan = prepare(TransferScope::Photos, &paths, dst.path()).unwrap();
         fs::write(src.path().join("b.jpg"), "modified later").unwrap();
         let result = execute(plan, dst.path(), &[ConflictChoice::KeepBoth; 2], true).unwrap();
         assert_eq!(result.outcomes.len(), 2);

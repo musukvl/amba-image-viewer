@@ -182,20 +182,20 @@ export const windowsCut = {
   check: (sequence: number, clear: boolean) => invoke<boolean>("check_clipboard_cut", { sequence, clear }),
 };
 
-export function readClipboardFiles(): Promise<string[]> {
-  return invoke("read_clipboard_files");
+export function readClipboardFiles(): Promise<{ sources: string[]; cutSequence: number | null }> {
+  return invoke("read_clipboard_files", { withOperation: true });
 }
 
-export function planTransfer(sources: string[], destDir: string) {
-  return invoke<TransferReview[]>("plan_transfer", { sources, destDir });
+export function planTransfer(sources: string[], destDir: string, exactFiles = false) {
+  return invoke<TransferReview[]>("plan_transfer", { sources, destDir, exactFiles });
 }
 
 export function executeTransfer(
   mode: "copy" | "cut", sources: string[], destDir: string,
-  plan: TransferReview[], choices: ConflictChoice[],
+  plan: TransferReview[], choices: ConflictChoice[], exactFiles = false,
 ) {
   return invoke<FileOpResult | { reviewChanged: true }>(mode === "copy" ? "copy_paths" : "move_paths", {
-    sources, destDir, plan, choices,
+    sources, destDir, plan, choices, exactFiles,
   });
 }
 

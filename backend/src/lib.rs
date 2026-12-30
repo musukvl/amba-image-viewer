@@ -293,8 +293,15 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
                 .ok_or("Missing clipboard sequence")?,
             arg_bool(args, "clear"),
         )?)),
-        "read_clipboard_files" => Ok(json!(backend.clipboard.read()?)),
-        "plan_transfer" => Ok(json!(ops::plan_transfer(
+        "read_clipboard_files" => {
+            let files = backend.clipboard.read()?;
+            if arg_bool(args, "withOperation") {
+                Ok(json!(files))
+            } else {
+                Ok(json!(files.sources))
+            }
+        }
+        "plan_transfer" => Ok(json!(transfer_scope(args).plan(
             &arg_strings(args, "sources")?,
             &arg_path(args, "destDir")?,
         )?)),
@@ -303,7 +310,7 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
                 .map_err(|_| "Missing or invalid transfer review")?;
             let choices: Vec<ConflictChoice> = serde_json::from_value(args["choices"].clone())
                 .map_err(|_| "Missing or invalid conflict choices")?;
-            match ops::execute_transfer(
+            match transfer_scope(args).execute(
                 &arg_strings(args, "sources")?,
                 &arg_path(args, "destDir")?,
                 &plan,
@@ -342,6 +349,14 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             ))
         }
         _ => Err(format!("Unknown command: {cmd}")),
+    }
+}
+
+fn transfer_scope(args: &Value) -> ops::TransferScope {
+    if arg_bool(args, "exactFiles") {
+        ops::TransferScope::ExactFiles
+    } else {
+        ops::TransferScope::Photos
     }
 }
 

@@ -60,6 +60,8 @@ Select files or folders in the tree, choose **Copy**, then **Paste** in your sys
 
 On Windows, choose **Cut** (`Ctrl+X`) and paste with `Ctrl+V` in Explorer or Amba to move the selection. Files stay in place until you paste. If another photo still needs a shared XMP, the status bar says **within Amba only**. Paste inside Amba to move the photo and copy the shared XMP. On macOS and Linux, **Cut** stays within Amba.
 
+You can also cut files or folders in Explorer and press `Ctrl+V` in Amba. Amba moves exactly what you selected in Explorer. Select the XMP alongside the photo if you want to move both.
+
 **New folder** and **Paste** act on the folder you right-click in the tree. Right-click empty space in the grid to use the current folder. **Paste** appears when the clipboard contains files that can be transferred to that location. **Set position** is available for eligible photos.
 
 Right-click a single file, shot, thumbnail or the displayed image and choose **Open** to use the system default app or **Open with…** to pick another app. The menu shows which file will open. A camera row targets the original RAW when available. A thumbnail or the viewer targets the displayed image, or the original RAW for an embedded preview. To open a specific member, right-click its file row. This works with local files and accessible SMB shares. Copy files from a portable device to disk first. The Ubuntu chooser uses the system Python 3, `python3-gi` and `gir1.2-gtk-3.0`.

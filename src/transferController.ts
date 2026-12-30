@@ -1,7 +1,7 @@
 import type { ConflictChoice, FileOutcome, FileOpResult, TransferReview } from "./types";
 
 export type Decision = { choice: ConflictChoice; remaining: boolean };
-export type TransferSelection = { sources: string[]; mode: "copy" | "cut" };
+export type TransferSelection = { sources: string[]; mode: "copy" | "cut"; exactFiles?: boolean };
 type TransferRequest = TransferSelection & { destDir: string };
 export type TransferResult = {
   outcomes: FileOutcome[];

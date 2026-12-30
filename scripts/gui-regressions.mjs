@@ -834,6 +834,32 @@ recipes:
     await page.getByText("No files on the clipboard", { exact: true }).waitFor();
     assert.deepEqual(fs.readdirSync(target).sort(), ["external.jpg", "external.xmp"]);
     console.log("PASS Windows releases the cut after the full external move and a second paste is empty");
+
+    // Publish Explorer's native clipboard formats from outside Amba. Only
+    // the JPEG is selected, even though its XMP is in the same directory.
+    const incoming = folder("incoming.jpg", "incoming.xmp");
+    const jpeg = path.join(incoming, "incoming.jpg");
+    const publish = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", `
+      $ErrorActionPreference = 'Stop'
+      Add-Type -AssemblyName System.Windows.Forms
+      $data = [System.Windows.Forms.DataObject]::new()
+      $files = [System.Collections.Specialized.StringCollection]::new()
+      [void]$files.Add($env:AMBA_CLIPBOARD_JPEG)
+      $data.SetFileDropList($files)
+      $data.SetData("Preferred DropEffect", [IO.MemoryStream]::new([BitConverter]::GetBytes([uint32]2)))
+      [Windows.Forms.Clipboard]::SetDataObject($data, $true)
+    `], { env: { ...process.env, AMBA_CLIPBOARD_JPEG: jpeg }, encoding: "utf8", windowsHide: true, timeout: 10000 });
+    assert.equal(publish.status, 0, publish.stderr);
+    const original = fs.readFileSync(jpeg);
+    await key("Control+v");
+    await page.getByText("Moved 1 item", { exact: true }).waitFor();
+    assert.deepEqual(fs.readdirSync(incoming), ["incoming.xmp"]);
+    assert.deepEqual(fs.readFileSync(path.join(target, "incoming.jpg")), original);
+    assert(!fs.existsSync(path.join(target, "incoming.xmp")));
+    assert.equal(await effect(), undefined);
+    await key("Control+v");
+    await page.getByText("No files on the clipboard", { exact: true }).waitFor();
+    console.log("PASS an external Windows cut moves only selected files and is consumed once");
   }
   const parent = folder("preview.jpg");
   const child = path.join(parent, "Фото & #1");

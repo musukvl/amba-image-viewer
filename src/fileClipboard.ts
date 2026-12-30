@@ -2,7 +2,7 @@ import { oneDriveRoot } from "./storage";
 import type { TransferSelection } from "./transferController";
 
 type SystemClipboard = {
-  read: () => Promise<string[]>;
+  read: () => Promise<{ sources: string[]; cutSequence: number | null }>;
   write: (paths: string[]) => Promise<void>;
   cut?: {
     write: (paths: string[]) => Promise<number>;
@@ -60,7 +60,23 @@ export function createFileClipboard(system: SystemClipboard) {
         cutSequence = null;
       }
     }
-    return local ?? { mode: "copy", sources: await system.read() };
+    if (local) return local;
+    const snapshot = await system.read();
+    if (staged !== pending) return read();
+    if (local) return local;
+    if (snapshot.cutSequence !== null && system.cut) {
+      cutSequence = snapshot.cutSequence;
+      local = { mode: "cut", sources: snapshot.sources, exactFiles: true };
+      return local;
+    }
+    return { mode: "copy", sources: snapshot.sources };
+  }
+
+  // An Explorer cut may have been cancelled while Amba was asking about conflicts.
+  async function isCurrentCut(selection: TransferSelection) {
+    if (local !== selection) return false;
+    if (cutSequence === null || !system.cut) return true;
+    return await system.cut.check(cutSequence, false) && local === selection;
   }
 
   // Identity distinguishes a paste from a drag, or a newer cut of the same files.
@@ -72,9 +88,9 @@ export function createFileClipboard(system: SystemClipboard) {
       local = null;
       return false;
     }
-    local = retryPaths.length ? { mode: "cut", sources: retryPaths } : null;
+    local = retryPaths.length ? { ...selection, sources: retryPaths } : null;
     return true;
   }
 
-  return { stage, read, completeCut };
+  return { stage, read, completeCut, isCurrentCut };
 }

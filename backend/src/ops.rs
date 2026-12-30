@@ -19,7 +19,7 @@ mod transfer;
 use move_guard::MoveGuard;
 #[cfg(test)]
 use transfer::transfer_paths;
-pub use transfer::{TransferError, TransferReview, execute_transfer, plan_transfer};
+pub use transfer::{TransferError, TransferReview, TransferScope};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -848,10 +848,10 @@ mod tests {
             fs::write(dst.path().join(name), "old").unwrap();
             crate::folders::ui_path(&path)
         });
-        let plan = plan_transfer(&sources, dst.path()).unwrap();
+        let plan = TransferScope::Photos.plan(&sources, dst.path()).unwrap();
         assert!(plan.iter().all(|p| p.conflict));
         fs::write(dst.path().join("B.jpg"), "unreviewed").unwrap();
-        let err = execute_transfer(
+        let err = TransferScope::Photos.execute(
             &sources,
             dst.path(),
             &plan,
@@ -880,11 +880,11 @@ mod tests {
             fs::write(src.path().join("A.jpg"), "camera").unwrap();
             fs::write(dst.path().join("A.ARW"), "old").unwrap();
             let sources = [crate::folders::ui_path(&raw)];
-            let plan = plan_transfer(&sources, dst.path()).unwrap();
+            let plan = TransferScope::Photos.plan(&sources, dst.path()).unwrap();
             let edited = if in_source { src.path() } else { dst.path() }.join(name);
             fs::write(&edited, "external edit").unwrap();
             assert!(
-                execute_transfer(
+                TransferScope::Photos.execute(
                     &sources,
                     dst.path(),
                     &plan,
@@ -910,11 +910,11 @@ mod tests {
                     fs::write(dir.join("set/sub/photo"), "old").unwrap();
                 }
                 let paths = [crate::folders::ui_path(&src.path().join("set"))];
-                let plan = plan_transfer(&paths, dst.path()).unwrap();
+                let plan = TransferScope::Photos.plan(&paths, dst.path()).unwrap();
                 let dir = if edit_source { src.path() } else { dst.path() };
                 let file = dir.join("set/sub/photo");
                 fs::write(&file, "edited in place").unwrap();
-                let result = execute_transfer(
+                let result = TransferScope::Photos.execute(
                     &paths, dst.path(), &plan, &[ConflictChoice::Replace], moving,
                 );
                 assert!(matches!(result, Err(TransferError::ReviewChanged)));
@@ -953,10 +953,10 @@ mod tests {
         let xmp = dest.path().join("A.xmp");
         fs::write(&xmp, "old").unwrap();
         let paths = [crate::folders::ui_path(&shot)];
-        let review = plan_transfer(&paths, dest.path()).unwrap();
+        let review = TransferScope::Photos.plan(&paths, dest.path()).unwrap();
         fs::remove_file(xmp).unwrap();
         assert!(
-            execute_transfer(
+            TransferScope::Photos.execute(
                 &paths,
                 dest.path(),
                 &review,
@@ -980,13 +980,13 @@ mod tests {
             fs::write(&path, "image").unwrap();
             crate::folders::ui_path(&path)
         });
-        let plan = plan_transfer(&sources, dst.path()).unwrap();
+        let plan = TransferScope::Photos.plan(&sources, dst.path()).unwrap();
         let lock = fs::File::options()
             .read(true)
             .share_mode(0)
             .open(src.path().join("b.jpg"))
             .unwrap();
-        let result = execute_transfer(
+        let result = TransferScope::Photos.execute(
             &sources,
             dst.path(),
             &plan,
@@ -1013,8 +1013,8 @@ mod tests {
             })
             .collect();
         crate::folders::LISTINGS.with(|n| n.set(0));
-        let plan = plan_transfer(&sources, dst.path()).unwrap();
-        let result = execute_transfer(
+        let plan = TransferScope::Photos.plan(&sources, dst.path()).unwrap();
+        let result = TransferScope::Photos.execute(
             &sources,
             dst.path(),
             &plan,
@@ -1449,7 +1449,7 @@ mod tests {
         let (_dest_root, dest) = crate::test_dir();
         write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"jpeg", b"xmp");
         fs::write(dest.join("photo.jpg.xmp"), b"existing-xmp").unwrap();
-        let conflicts = plan_transfer(
+        let conflicts = TransferScope::Photos.plan(
             &[src.join("photo.jpg").to_string_lossy().into_owned()],
             &dest,
         )

@@ -7,13 +7,23 @@ use clipboard_win::{Clipboard, empty, formats, is_format_avail, raw, register_fo
 
 use crate::{folders, ops};
 
+#[cfg(windows)]
+const DROPEFFECT_MOVE: u32 = 2;
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardFiles {
+    pub sources: Vec<String>,
+    cut_sequence: Option<u32>,
+}
+
 #[derive(Default)]
 #[cfg_attr(windows, derive(Clone))]
 pub struct FileClipboard {
     // On X11 the owner must keep serving the file list after Copy returns.
     #[cfg(not(windows))]
     handle: Mutex<Option<Clipboard>>,
-    // Only the exact cut published by this process may be consumed by Amba.
+    // Only a cut published or observed by this process may be consumed.
     #[cfg(windows)]
     cut_sequence: std::sync::Arc<Mutex<Option<u32>>>,
 }
@@ -69,7 +79,6 @@ impl FileClipboard {
     #[cfg(windows)]
     fn write_windows(&self, paths: &[PathBuf], cut: bool) -> Result<Option<u32>, String> {
         const DROPEFFECT_COPY: u32 = 1;
-        const DROPEFFECT_MOVE: u32 = 2;
         let names: Vec<_> = paths.iter().map(|p| p.to_str().unwrap()).collect();
         let effect = register_format("Preferred DropEffect").ok_or("Unknown drop effect")?;
         let action = if cut {
@@ -162,32 +171,67 @@ impl FileClipboard {
     }
 
     #[cfg(windows)]
-    fn files(&self) -> Result<Vec<PathBuf>, String> {
+    fn files(&self) -> Result<(Vec<PathBuf>, Option<u32>), String> {
+        let mut tracked = self
+            .cut_sequence
+            .lock()
+            .map_err(|_| "Clipboard unavailable")?;
         let _clipboard = Clipboard::new_attempts(10).map_err(|e| e.to_string())?;
         let mut files = Vec::new();
         if is_format_avail(formats::CF_HDROP) {
             raw::get_file_list_path(&mut files).map_err(|e| e.to_string())?;
         }
-        Ok(files)
+        // Read both formats under one lock. Only an explicit move can remove
+        // originals. Explorer's Copy advertises COPY | LINK (5).
+        let mut bytes = [0; 4];
+        let moving = !files.is_empty()
+            && register_format("Preferred DropEffect").is_some_and(|format| {
+                is_format_avail(format.get())
+                    && raw::get(format.get(), &mut bytes).ok() == Some(4)
+                    && u32::from_le_bytes(bytes) == DROPEFFECT_MOVE
+            });
+        let sequence = if moving {
+            Some(seq_num().ok_or("Cannot track clipboard changes")?.get())
+        } else {
+            None
+        };
+        *tracked = sequence;
+        Ok((files, sequence))
     }
 
     #[cfg(not(windows))]
-    fn files(&self) -> Result<Vec<PathBuf>, String> {
+    fn files(&self) -> Result<(Vec<PathBuf>, Option<u32>), String> {
         self.access(|clipboard| match clipboard.get().file_list() {
             Err(Error::ContentNotAvailable) => Ok(Vec::new()),
             result => result,
         })
+        .map(|files| (files, None))
     }
 
-    pub fn read(&self) -> Result<Vec<String>, String> {
-        let sources = self
-            .files()?
+    pub fn read(&self) -> Result<ClipboardFiles, String> {
+        let (files, cut_sequence) = self.files()?;
+        if cut_sequence.is_some()
+            && files.iter().any(|path| {
+                !path.is_absolute() || path.file_name().is_none() || path.to_str().is_none()
+            })
+        {
+            return Err("Cannot move this clipboard selection".into());
+        }
+        let sources = files
             .into_iter()
             .filter(|path| path.is_absolute() && path.file_name().is_some())
             .map(|path| folders::ui_path(&folders::simplify_path(path)))
             .collect::<Vec<_>>();
-        // The UI handles conflicts one at a time. Collapse paired files before that loop.
-        Ok(ops::independent_sources(&sources))
+        // A Windows cut is the exact set of files selected in Explorer.
+        let sources = if cut_sequence.is_some() {
+            sources
+        } else {
+            ops::independent_sources(&sources)
+        };
+        Ok(ClipboardFiles {
+            sources,
+            cut_sequence,
+        })
     }
 }
 
