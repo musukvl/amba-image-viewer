@@ -65,6 +65,7 @@ try {
     windowID = finder("open");
     finder("paste");
     await verifyFiles(exchange);
+    console.log("PASS Finder Command-V pasted all three files from Amba");
     finder("copy");
   } else {
     for (const [name, bytes] of fixtures) fs.writeFileSync(path.join(exchange, name), bytes);
