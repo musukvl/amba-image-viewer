@@ -15,6 +15,7 @@ export type CropState = {
   inputs: EditInput[];
   profile: string;
   outputName: string;
+  settingsName: string;
   recipe: Recipe | null;
 };
 

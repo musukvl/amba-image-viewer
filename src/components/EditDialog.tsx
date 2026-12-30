@@ -26,8 +26,8 @@ export function EditDialog({
     /^[\p{L}\p{N}_-]+$/u.test(part) && part.toLowerCase() !== "arw");
   const extension = outputName.slice(outputName.lastIndexOf("."));
   const stem = outputName.slice(0, -extension.length - settings.profile.length - 1);
-  const destination = profile === settings.profile ? outputName : `${stem}.${profile}${extension}`;
-  const settingsName = `${stem}.${profile}.amba`;
+  const destination = profile === settings.profile ? outputName : `${stem}.${profile}${extension.toLowerCase()}`;
+  const settingsName = profile === settings.profile ? settings.settingsName : `${stem}.${profile}.amba`;
   const dialog = useRef<HTMLDialogElement>(null);
   const [base, setBase] = useState(initial);
   const [edit, setEdit] = useState(initial);

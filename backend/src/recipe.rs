@@ -148,8 +148,40 @@ fn sibling(photo: &Path, base: &OsStr, suffix: &str) -> PathBuf {
     photo.with_file_name(name)
 }
 
+// The gallery pairs by exact stem and ignores extension case. Resolve the
+// actual spelling before prompting for replacement or writing either file.
+fn paired_path(desired: PathBuf) -> Result<PathBuf, String> {
+    let ext = desired.extension().unwrap();
+    let jpeg = folders::is_jpeg_path(&desired);
+    let mut found = None;
+    let parent = desired
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    for entry in fs::read_dir(parent).map_err(|e| e.to_string())? {
+        let name = entry.map_err(|e| e.to_string())?.file_name();
+        let path = Path::new(&name);
+        if path.file_stem() != desired.file_stem() {
+            continue;
+        }
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(ext))
+        {
+            if found.replace(desired.with_file_name(name)).is_some() {
+                return Err(format!("Ambiguous matches for {}", desired.display()));
+            }
+        } else if jpeg && folders::is_jpeg_path(path) {
+            return Err(format!(
+                "Conflicting JPEG extension for {}",
+                desired.display()
+            ));
+        }
+    }
+    Ok(found.unwrap_or(desired))
+}
+
 // Use the same membership as the gallery, including named JPEG renderings.
-// Resolve the saved identifier against that list, never as a user-supplied path.
 fn jpeg_inputs(photo: &Path, base: &OsStr, output: &Path) -> Vec<(String, PathBuf)> {
     let Some(shot) = photoshot::shot_for_path(photo).or_else(|| {
         // A missing export isn't in the gallery yet. Find its shot by the
@@ -209,11 +241,21 @@ fn source_for(anchor: &Path, output: &Path, base: &OsStr, source: &str) -> Resul
             ));
         }
     }
-    jpeg_inputs(anchor, base, output)
+    if let Some((_, path)) = jpeg_inputs(anchor, base, output)
         .into_iter()
         .find(|(id, path)| id == source && path.is_file())
-        .map(|(_, path)| path)
-        .ok_or_else(|| "The input JPEG is unavailable or outside this photoshot.".into())
+    {
+        return Ok(path);
+    }
+    // With only the settings and a named input left, the gallery may no
+    // longer recognise the shot. Only resolve a literal dotted sibling.
+    if !source.contains(['/', '\\', ':', '\0']) && folders::is_jpeg_path(Path::new(source)) {
+        let path = sibling(output, base, source);
+        if path != output && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+            return Ok(path);
+        }
+    }
+    Err("The input JPEG is unavailable or outside this photoshot.".into())
 }
 
 impl Document {
@@ -235,6 +277,7 @@ impl Document {
     // profile may contain dots, e.g. A.v1.detail.print.jpg.
     fn export_base<'a>(&self, photo: &'a Path) -> Result<&'a OsStr, String> {
         let mut stem = photo.file_stem().unwrap();
+        let mut matched = None;
         while let Some(parent) = Path::new(stem).file_stem() {
             if stem == parent {
                 break;
@@ -246,10 +289,12 @@ impl Document {
                 || self.recipes.contains_key(&format!("{profile}.jpeg"))
             {
                 validate_profile(profile)?;
-                return Ok(stem);
+                if matched.replace(stem).is_some() {
+                    return Err("Ambiguous export profiles in .amba".into());
+                }
             }
         }
-        Err("The .amba file does not describe this JPEG.".into())
+        matched.ok_or_else(|| "The .amba file does not describe this JPEG.".into())
     }
 
     fn destination(&self, profile: &str, prefer_jpeg: bool) -> Result<String, String> {
@@ -322,8 +367,11 @@ impl Sidecar {
         validate_profile(profile)?;
         let destination =
             |suffix| sibling(&self.output, &self.base, &format!("{profile}.{suffix}"));
-        for ext in ["amba", "jpg", "jpeg"] {
-            if destination(ext).try_exists().map_err(|e| e.to_string())? {
+        for ext in ["amba", "jpg"] {
+            if paired_path(destination(ext))?
+                .try_exists()
+                .map_err(|e| e.to_string())?
+            {
                 return Err(format!(
                     "Profile {profile} already exists. Open its JPEG to edit it or choose another name."
                 ));
@@ -342,34 +390,38 @@ impl Sidecar {
         if !(folders::is_image_path(photo) || photoshot::is_arw_path(photo)) || !photo.is_file() {
             return Err("The source image is unavailable".into());
         }
+        let mut settings = photo.with_extension("amba");
         let paired = if folders::is_jpeg_path(photo)
             && photo
                 .file_stem()
                 .is_some_and(|s| Path::new(s).extension().is_some())
             && photoshot::capture(photo) == photo.file_stem().unwrap()
         {
-            read_document(&photo.with_extension("amba"))?
+            settings = paired_path(settings)?;
+            read_document(&settings)?
         } else {
             None
         };
         let editing_export =
             is_crop(photo) || paired.as_ref().is_some_and(|(_, doc)| doc.version == 2);
         let (base, profile, path, current) = if editing_export {
+            paired_path(photo.to_owned())?;
             let base = match &paired {
                 Some((_, doc)) if doc.version == 2 => doc.export_base(photo)?,
                 _ => Path::new(photo.file_stem().unwrap()).file_stem().unwrap(),
             };
             let profile = image_suffix(photo, base)?.rsplit_once('.').unwrap().0;
-            (base, profile, photo.with_extension("amba"), paired)
+            (base, profile, settings, paired)
         } else {
             let base = photoshot::capture(photo);
-            let path = sibling(photo, base, "crop.amba");
+            let path = paired_path(sibling(photo, base, "crop.amba"))?;
             let current = read_document(&path)?;
             (base, "crop", path, current)
         };
         // v1 stored the first export in A.amba. Never modify it, even on Save.
         let legacy = if current.as_ref().is_none_or(|(_, doc)| doc.version == 1) {
-            read_document(&sibling(photo, base, "amba"))?.filter(|(_, doc)| doc.version == 1)
+            read_document(&paired_path(sibling(photo, base, "amba"))?)?
+                .filter(|(_, doc)| doc.version == 1)
         } else {
             None
         };
@@ -466,6 +518,7 @@ pub fn read(photo: &Path) -> Result<Value, String> {
     Ok(json!({
         "source": file.source, "sourcePath": folders::ui_path(&file.source_path),
         "inputs": inputs, "profile": file.profile(),
+        "settingsName": file.path.file_name().unwrap().to_string_lossy(),
         "sourceName": file.source_path.file_name().unwrap().to_string_lossy(),
         "outputName": file.output.file_name().unwrap().to_string_lossy(),
         "revision": file.revision, "recipe": file.recipe
@@ -506,6 +559,7 @@ impl RenderJob {
         {
             return Err("Render JPG requires an .amba file.".into());
         }
+        paired_path(path.to_owned())?;
         let (bytes, doc) = read_document(path)?.ok_or("The .amba file is missing.")?;
         if doc.version != 2 {
             return Err("Open the original in Edit and save a version 2 export first.".into());
@@ -513,7 +567,7 @@ impl RenderJob {
         let base = doc.export_base(path)?;
         let profile = image_suffix(path, base)?.rsplit_once('.').unwrap().0;
         let key = doc.destination(profile, false)?;
-        let output = sibling(path, base, &key);
+        let output = paired_path(sibling(path, base, &key))?;
         let recipe = doc.crop(&key, None)?.ok_or("Missing export settings.")?;
         let input = source_for(path, &output, base, &recipe.source)?;
         let revision = format!(
@@ -565,6 +619,7 @@ pub fn save(photo: &Path, args: &Value) -> Result<Value, String> {
     if let Some(profile) = args.get("profile") {
         file.select_profile(profile.as_str().ok_or("Invalid profile name")?)?;
     }
+    file.output = paired_path(file.output)?;
     let output = file.output.clone();
     publish(&input, &output, recipe, args, Some(file))
 }
@@ -718,6 +773,75 @@ mod tests {
         assert_eq!(fs::read(&output).unwrap(), existing);
         assert_eq!(fs::read_to_string(path).unwrap(), yaml);
         assert_eq!(fs::read(original).unwrap(), b"photo");
+    }
+
+    #[test]
+    fn moved_named_input_and_uppercase_pair_survive_render_and_edit() {
+        let (_temp, dir) = crate::test_dir();
+        let input = dir.join("A.denoise.jpg");
+        let settings = dir.join("A.square.AMBA");
+        let output = dir.join("A.square.JPG");
+        fs::write(&input, b"photo").unwrap();
+        let mut args = export_args(&input);
+        args["recipe"]["source"] = json!("denoise.jpg");
+        let doc = json!({"version":2,"recipes":{"square.jpg":args["recipe"]}});
+        fs::write(&settings, doc.to_string()).unwrap();
+        let job = prepare_render(&settings).unwrap();
+        assert_eq!(job["sourcePath"], folders::ui_path(&input));
+        args["revision"] = job["revision"].clone();
+        fs::write(&output, b"old").unwrap();
+        let prompt = render(&settings, &args).unwrap();
+        assert_eq!(prompt["conflict"]["name"], "A.square.JPG");
+        args["replace"] = prompt["conflict"]["revision"].clone();
+        render(&settings, &args).unwrap();
+        let state = read(&output).unwrap();
+        assert_eq!(state["profile"], "square");
+        assert_eq!(state["settingsName"], "A.square.AMBA");
+        assert_eq!(state["sourceName"], "A.denoise.jpg");
+        args["revision"] = state["revision"].clone();
+        args["replace"] = json!(outcome::revision(&output));
+        save(&output, &args).unwrap();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        assert!(settings.is_file() && output.is_file());
+        assert_eq!(fs::read(input).unwrap(), b"photo");
+    }
+
+    #[test]
+    fn conflicting_extensions_and_profile_suffixes_block_render_and_edit() {
+        let (_temp, dir) = crate::test_dir();
+        let input = dir.join("A.jpg");
+        let settings = dir.join("A.detail.square.amba");
+        let output = settings.with_extension("jpg");
+        fs::write(&input, b"photo").unwrap();
+        let recipe = export_args(&input)["recipe"].clone();
+        let mut doc = json!({"version":2,"recipes":{"detail.square.jpg":recipe}});
+        fs::write(&settings, doc.to_string()).unwrap();
+        fs::write(settings.with_extension("jpeg"), "other").unwrap();
+        assert!(
+            prepare_render(&settings)
+                .unwrap_err()
+                .contains("Conflicting")
+        );
+        fs::write(&output, b"old").unwrap();
+        assert!(read(&output).is_err());
+        fs::remove_file(settings.with_extension("jpeg")).unwrap();
+        for duplicate in [
+            settings.with_extension("AMBA"),
+            output.with_extension("JPG"),
+        ] {
+            if !duplicate.exists() {
+                fs::write(&duplicate, doc.to_string()).unwrap();
+                assert!(prepare_render(&settings).unwrap_err().contains("Ambiguous"));
+                assert!(read(&output).unwrap_err().contains("Ambiguous"));
+                fs::remove_file(duplicate).unwrap();
+            }
+        }
+        assert!(prepare_render(&settings).is_ok());
+        doc["recipes"]["square.jpg"] = recipe;
+        fs::write(&settings, doc.to_string()).unwrap();
+        assert!(prepare_render(&settings).unwrap_err().contains("Ambiguous"));
+        assert!(read(&output).unwrap_err().contains("Ambiguous"));
+        assert_eq!(fs::read(output).unwrap(), b"old");
     }
 
     #[test]
