@@ -87,7 +87,7 @@ From a built checkout, use `npm start -- ./Photos` or `npm start -- --version`.
 
 ## Edit and export profiles
 
-Open an image in a writable folder and choose **Edit**. The header shows **Input**, **Profile** and the output JPEG. The settings filename appears next to **Save**.
+In a writable folder, right-click an image in the folder grid or file tree and choose **Edit**. You can also use **Edit** in the viewer toolbar. The header shows **Input**, **Profile** and the output JPEG. The settings filename appears next to **Save**.
 
 - Choose a JPEG from the current photoshot in **Input**. The list includes the camera JPEG, processed JPEG and other JPEG renderings, excluding the current output. Switching inputs updates the preview and keeps the profile name. The frame scales with the resolution. A different aspect ratio refits the frame.
 - **Profile** is a text field. Keep the default `crop` or enter a name like `square` or `detail.print`. A new name saves the current adjustments as a separate export. Changing the name leaves the previous profile and JPEG untouched.

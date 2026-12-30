@@ -9,6 +9,7 @@ import { PhotoSurface, type Photo, type ViewControls } from "./PhotoSurface";
 type ImageViewerProps = {
   src: string | null;
   path?: string;
+  onEditReady?: () => void;
   onExported: (name: string, path: string) => void;
   error: string | null;
   canGoPrevious?: boolean;
@@ -81,7 +82,7 @@ function usePhoto(app: Application | null, src: string | null) {
 }
 
 export function ImageViewer({
-  src, path, onExported, error, canGoPrevious, canGoNext, onPrevious, onNext,
+  src, path, onEditReady, onExported, error, canGoPrevious, canGoNext, onPrevious, onNext,
 }: ImageViewerProps) {
   const [app, setApp] = useState<Application | null>(null);
   const { photo, decodeError } = usePhoto(app, src);
@@ -122,7 +123,8 @@ export function ImageViewer({
   return (
     <div className="jpeg-viewer-shell">
       {!shownError && photo
-        ? <LoadedViewer key={src} photo={photo} path={path} onExported={onExported}>{navigation}</LoadedViewer>
+        ? <LoadedViewer key={src} photo={photo} path={path} onEditReady={onEditReady}
+            onExported={onExported}>{navigation}</LoadedViewer>
         : <>
           <div className="viewer-toolbar">{navigation}</div>
           <div className="jpeg-viewer">
@@ -134,7 +136,8 @@ export function ImageViewer({
   );
 }
 
-function LoadedViewer({ photo, path, onExported, children }: {
+function LoadedViewer({ photo, path, onEditReady, onExported, children }: {
+  onEditReady?: () => void;
   onExported: ImageViewerProps["onExported"];
   photo: Photo; path?: string; children: ReactNode;
 }) {
@@ -161,6 +164,17 @@ function LoadedViewer({ photo, path, onExported, children }: {
       setPending(false);
     }
   }
+
+  // Consume a menu request once the matching preview has decoded, even
+  // when the user requested Edit on the already displayed tree row.
+  const handled = useRef(false);
+  useEffect(() => {
+    if (onEditReady && !handled.current) {
+      onEditReady();
+      void openEditor();
+    }
+    handled.current = !!onEditReady;
+  }, [onEditReady]);
 
   // Keep the draft and last working texture until the next JPEG has decoded.
   useEffect(() => {

@@ -33,7 +33,7 @@ import { DeleteDialog } from "./components/DeleteDialog";
 import { AMBA_DRAG_TYPE, formatPath, parentPath } from "./format";
 import { fileShortcut } from "./shortcuts";
 import {
-  actionablePaths, commandPath, textFormat,
+  actionablePaths, commandPath, isViewable, textFormat,
   selectedItems,
   selectionAfterClick,
   selectionAfterContextMenu,
@@ -107,6 +107,11 @@ function App() {
   );
   const { selected, primary, preview, textFile, treePaths, cardPaths: selectedPaths } = targets;
   const folderView = centerMode(selection) === "grid";
+  const [editPath, setEditPath] = useState<string>();
+  const viewerPath = folderView ? undefined : preview?.path;
+  useEffect(() => {
+    if (editPath && editPath !== viewerPath) setEditPath(undefined);
+  }, [editPath, viewerPath]);
   const geoPoints = useMemo(
     () =>
       points.snapshot === session.folder
@@ -290,6 +295,8 @@ function App() {
   const filePath = treeFile ?? textFile?.path;
   const openFile = menu || textFile ? openWithTarget(primary, filePath, index) : null;
   const menuFile = menu && !selectionBlocked ? openFile : null;
+  const editable = menuTarget && !menuTarget.isDir && menuFile && !textFormat(menuFile.name)
+    && (menuFile.isArw || isViewable(menuFile)) && targets.card;
   const chatTarget = menu && !selectionBlocked ? aiChatTarget(selected, filePath, index) : null;
 
   function openMenuFile(open: (path: string) => Promise<void>) {
@@ -585,6 +592,7 @@ function App() {
             ) : (
               <ImageViewer
                 path={readOnly ? undefined : preview?.path}
+                onEditReady={editPath && editPath === viewerPath ? () => setEditPath(undefined) : undefined}
                 onExported={showExport}
                 src={image.data}
                 error={image.error}
@@ -671,6 +679,11 @@ function App() {
           readOnly={readOnly}
           fileName={menuFile?.name}
           onOpen={() => openMenuFile(openDefault)}
+          onEdit={editable && primary ? () => {
+            setMenu(null);
+            setSelection(selectionFromItems([primary]), session.focus);
+            setEditPath(editable.source.path);
+          } : undefined}
           onOpenWith={() => openMenuFile(openWith)}
           onRenderJpg={menuFile && /\.amba$/i.test(menuFile.name) && !operations.render
             ? () => openMenuFile(renderSettings) : undefined}

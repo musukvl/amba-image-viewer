@@ -178,6 +178,14 @@ try {
   const input = editDialog.getByRole("combobox", { name: "Input" });
   const aspect = editDialog.getByRole("combobox", { name: "Aspect" });
   const profile = editDialog.getByRole("textbox", { name: "Profile" });
+  const menuEdit = page.locator(".context-menu").getByRole("button", { name: "Edit", exact: true });
+  async function editFromMenu(target, expectedInput, expectedProfile) {
+    await target.click({ button: "right" });
+    await menuEdit.click();
+    await editDialog.waitFor();
+    assert.equal(path.basename(await input.inputValue()), expectedInput);
+    assert.equal(await profile.inputValue(), expectedProfile);
+  }
   const frame = editDialog.locator(".crop-frame");
   const saveButton = editDialog.getByRole("button", { name: "Save", exact: true });
   await openEdit.click();
@@ -344,6 +352,7 @@ try {
     }
     await recipeRow.click();
     await openRecipeMenu();
+    assert.equal(await menuEdit.count(), 0);
     await key("ArrowDown");
     assert(await page.locator(".context-menu .open-with:focus").count());
     await key("Escape");
@@ -487,8 +496,7 @@ try {
   {
     const dir = folder("A.v1.ARW", "A.v1.ARW.jpeg");
     await navigate(dir);
-    await cards.first().dblclick();
-    await openEdit.click();
+    await editFromMenu(cards.first(), "A.v1.ARW.jpeg", "crop");
     await aspect.selectOption("1:1");
     await profile.fill("../test");
     assert(await saveButton.isDisabled());
@@ -500,8 +508,8 @@ try {
     assert.match(settings, /square\.jpg:/);
     assert.match(settings, /source: ARW\.jpeg/);
     const square = fs.readFileSync(path.join(dir, "A.v1.square.jpg"));
-    await openEdit.click();
-    assert.equal(await profile.inputValue(), "square");
+    const squareRow = page.locator('.tree-label[title="A.v1.square.jpg"]');
+    await editFromMenu(squareRow, "A.v1.ARW.jpeg", "square");
     await profile.fill("detail.print");
     await aspect.selectOption("3:2");
     await editDialog.getByText("A.v1.detail.print.jpg", { exact: true }).waitFor();
@@ -525,6 +533,19 @@ try {
       "A.v1.square.amba", "A.v1.square.jpg",
     ]);
     await key("Escape");
+    await editFromMenu(page.locator('img[alt="A.v1.square.jpg"]'), "A.v1.ARW.jpeg", "square");
+    await key("Escape");
+    await checkViewer("A.v1.square.jpg");
+    await editFromMenu(page.locator('.tree-label[title="A.v1.ARW"]'), "A.v1.ARW.jpeg", "crop");
+    await key("Escape");
+    await checkViewer("A.v1.ARW.jpeg");
+    await key("Escape");
+    await editFromMenu(squareRow, "A.v1.ARW.jpeg", "square");
+    await key("Escape");
+    await checkViewer("A.v1.square.jpg");
+    await key("Escape");
+    assert(!fs.existsSync(path.join(dir, "A.v1.crop.amba")));
+    console.log("PASS Edit from grid and tree follows RAW previews and reopens the selected export");
     console.log("PASS #153 Edit shows the source and saves independent named export profiles");
   }
 
@@ -650,6 +671,7 @@ try {
     await target.click({ button: "right" });
     const menu = page.locator(".context-menu");
     await menu.getByRole("button", { name: "Open with…", exact: true }).waitFor();
+    if (file.endsWith(".xmp")) assert.equal(await menuEdit.count(), 0);
     assert.equal(await menu.locator(".open-file-name").textContent(), file);
     await checkOpenPath(menu.getByRole("button", { name: "Open", exact: true }), path.join(treeFolder, file));
     await target.click({ button: "right" });

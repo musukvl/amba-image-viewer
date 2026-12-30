@@ -15,6 +15,7 @@ type ContextMenuProps = {
   fileName?: string;
   onOpen: () => void;
   onOpenWith: () => void;
+  onEdit?: () => void;
   onRenderJpg?: () => void;
   onOpenInFileManager?: () => void;
   onOpenAiChat?: (app: AiApp) => void;
@@ -46,6 +47,7 @@ export function ContextMenu({
   fileName,
   onOpen,
   onOpenWith,
+  onEdit,
   onRenderJpg,
   onOpenInFileManager,
   onOpenAiChat,
@@ -63,7 +65,7 @@ export function ContextMenu({
     const menu = ref.current!;
     menu.style.left = Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth)) + "px";
     menu.style.top = Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight)) + "px";
-  }, [x, y, fileName, renameKind, !!onOpenInFileManager, !!onOpenAiChat]);
+  }, [x, y, fileName, renameKind, !!onEdit, !!onOpenInFileManager, !!onOpenAiChat]);
 
   useLayoutEffect(() => {
     const menu = ref.current!;
@@ -96,6 +98,7 @@ export function ContextMenu({
             Open
             <FileName name={fileName} className="open-file-name" />
           </button>
+          {onEdit && <button type="button" disabled={readOnly} onClick={onEdit}>Edit</button>}
           <button type="button" className="open-with" onClick={onOpenWith}>Open with…</button>
           {onRenderJpg && <button type="button" disabled={readOnly} onClick={onRenderJpg}>Render JPG</button>}
         </>
