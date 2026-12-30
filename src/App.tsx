@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { desktopAvailable, errorMessage, loadAppInfo, loadShellSettings, resolveStartupFolder,
-  openAiChat, openDefault, openFolder, openInFileManager, openPositionEditor, openWith, renderJpg } from "./backend";
+  openAiChat, openDefault, openFolder, openInFileManager, openPositionEditor, openWith, renderJpg, setJpegRating } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
 import { useFolderMap, useMapScan } from "./useFolderMap";
 import { actionsFor, canOpenInFileManager, oneDriveRoot } from "./storage";
@@ -139,6 +139,8 @@ function App() {
     setOperation,
   );
   const metadata = details.data;
+  // A RAW card may report JPEG metadata from its preview. Only edit a physical JPEG.
+  const infoFile = metadata && index.files.get(metadata.path);
   const previewKeys = useMemo(
     () => new Map(shots.map((e) => [e.path, previewRevision(e, index)])),
     [index, shots],
@@ -332,6 +334,20 @@ function App() {
   function openMenuFile(open: (path: string) => Promise<void>) {
     setMenu(null);
     if (menuFile) void open(menuFile.path).catch((err) => notify(errorMessage(err), true));
+  }
+
+  async function saveRating(rating: number) {
+    if (!metadata) return;
+    notify("");
+    setOperation("rating", "Saving rating…");
+    try {
+      await setJpegRating(metadata.path, rating);
+      await refreshFolder(currentFolder);
+    } catch (err) {
+      notify(`Could not save rating for ${metadata.name}. ${errorMessage(err)}`, true);
+    } finally {
+      setOperation("rating", null);
+    }
   }
 
   async function showExport(name: string, path: string) {
@@ -654,8 +670,10 @@ function App() {
             <div className="pane-body info-body">
               <MetadataPanel
                 metadata={metadata}
-                fileName={metadata ? index.files.get(metadata.path)?.name : undefined}
+                fileName={infoFile?.name}
                 selectionCount={selected.length}
+                onRate={infoFile?.isJpeg && !readOnly && !selectionBlocked &&
+                  actionsFor(infoFile.path, index.location, index).create ? saveRating : undefined}
                 folderSummary={
                   details.error ?? (details.loading ? "Reading metadata…" : formatPath(session.folder.location?.displayPath ?? currentFolder))
                 }

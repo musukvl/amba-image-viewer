@@ -341,7 +341,7 @@ app.whenReady().then(() => {
       };
     }
     if (process.platform === "win32" &&
-        ["set_photo_positions", "rename_path", "delete_paths", "move_paths", "copy_paths"].includes(cmd)) {
+        ["set_photo_positions", "set_jpeg_rating", "rename_path", "delete_paths", "move_paths", "copy_paths"].includes(cmd)) {
       return viewerReads.change(() => backend.invoke(cmd, args));
     }
     return backend.invoke(cmd, args);

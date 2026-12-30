@@ -944,6 +944,86 @@ mod tests {
     }
 
     #[test]
+    fn rating_writes_only_the_selected_jpeg_and_zero_overrides_the_sidecar() {
+        let (_root, dir) = crate::test_dir();
+        let raw = dir.join("a.ARW");
+        let preview = dir.join("a.ARW.jpg");
+        let camera = dir.join("a.JPG");
+        let xmp = dir.join("a.xmp");
+        let xml = r#"<rdf:Description xmp:Rating="4"/>"#;
+        fs::write(&raw, b"raw").unwrap();
+        fs::write(&xmp, xml).unwrap();
+        write_plain_jpeg(&camera);
+        write_gps_jpeg(&preview, 42, false);
+        let original = fs::read(&preview).unwrap();
+        let other = fs::read(&camera).unwrap();
+        assert_eq!(read_metadata(&preview).unwrap().rating.as_deref(), Some("4"));
+        for rating in [5, 1, 0] {
+            crate::photo_write::update_jpeg(&preview, |bytes| {
+                crate::metadata_edit::rated_jpeg(bytes, rating)
+            }).unwrap();
+            crate::folder_cache::invalidate(&preview);
+            let meta = read_metadata(&preview).unwrap();
+            assert_eq!(meta.rating, Some(rating.to_string()));
+            assert_eq!(meta.altitude, Some(42.));
+            // Removing the new XMP segment must recover every original byte.
+            let mut jpeg = fs::read(&preview).unwrap();
+            let start = memchr::memmem::find(&jpeg, b"http://ns.adobe.com/xap/1.0/\0").unwrap() - 4;
+            let length = u16::from_be_bytes([jpeg[start + 2], jpeg[start + 3]]) as usize;
+            jpeg.drain(start..start + 2 + length);
+            assert_eq!(jpeg, original);
+        }
+        assert_eq!(fs::read(&camera).unwrap(), other);
+        assert_eq!(fs::read(&raw).unwrap(), b"raw");
+        assert_eq!(fs::read_to_string(&xmp).unwrap(), xml);
+    }
+
+    #[test]
+    fn rating_replaces_windows_exif_and_embedded_xmp_without_losing_keywords() {
+        let (_root, dir) = crate::test_dir();
+        let file = dir.join("a.crop.JPEG");
+        write_plain_jpeg(&file);
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        push_u16(&mut tiff, 2);
+        ifd_entry(&mut tiff, 0x4746, 3, 1, 1);
+        ifd_entry(&mut tiff, 0x4749, 3, 1, 1);
+        push_u32(&mut tiff, 0);
+        fs::write(&file, jpeg_with_exif(&fs::read(&file).unwrap(), &tiff)).unwrap();
+        embed_xmp(&file, r#"<rdf:Description xmp:Label="Green">
+            <xmp:Rating>2</xmp:Rating>
+            <custom:region><rdf:Description xmp:Rating="4"/></custom:region>
+            <dc:subject><rdf:Bag><rdf:li>Sea &amp; sky</rdf:li></rdf:Bag></dc:subject>
+        </rdf:Description>"#);
+        let bytes = crate::metadata_edit::rated_jpeg(&fs::read(&file).unwrap(), 3).unwrap();
+        let xml = extract_xmp_packet(&bytes).unwrap();
+        assert_eq!(xml.matches("xmp:Rating").count(), 2);
+        assert!(xml.contains(r#"<custom:region><rdf:Description xmp:Rating="4"/></custom:region>"#));
+        assert_eq!(parse_xmp(&xml).unwrap().rating.as_deref(), Some("3"));
+        fs::write(&file, bytes).unwrap();
+        let meta = read_metadata(&file).unwrap();
+        assert_eq!(meta.rating.as_deref(), Some("3"));
+        assert_eq!(meta.label.as_deref(), Some("Green"));
+        assert_eq!(meta.keywords, ["Sea & sky"]);
+    }
+
+    #[test]
+    fn invalid_rating_or_damaged_xmp_leaves_original_intact() {
+        let (_root, dir) = crate::test_dir();
+        let file = dir.join("a.jpg");
+        write_plain_jpeg(&file);
+        let save = |rating| crate::photo_write::update_jpeg(&file, |bytes| {
+            crate::metadata_edit::rated_jpeg(bytes, rating)
+        });
+        let before = fs::read(&file).unwrap();
+        assert!(save(6).is_err());
+        assert_eq!(fs::read(&file).unwrap(), before);
+        embed_xmp(&file, "<rdf:Description><broken>");
+        let before = fs::read(&file).unwrap();
+        assert!(save(4).is_err());
+        assert_eq!(fs::read(&file).unwrap(), before);
+    }
+
+    #[test]
     fn jpeg_ratings_and_coordinates_stay_independent() {
         let (_dir_root, dir) = crate::test_dir();
         let camera = dir.join("a.jpg");

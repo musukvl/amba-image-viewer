@@ -1,4 +1,4 @@
-import { Children, type ReactNode } from "react";
+import { Children, useRef, useState, type ReactNode } from "react";
 import { formatBytes, formatPath, formatTime } from "../format";
 import { hasGps, type Summary } from "../gallery";
 import type { FileMetadata, Histogram } from "../types";
@@ -9,6 +9,7 @@ type MetadataPanelProps = {
   metadata: FileMetadata | null;
   fileName?: string;
   selectionCount: number;
+  onRate?: (rating: number) => Promise<void>;
   folderSummary: string | null;
   selectedGeoCount?: number;
   folderItemCount?: number;
@@ -56,6 +57,75 @@ function ratingStars(rating: string | null): string | null {
   return "★".repeat(Math.round(value)) || null;
 }
 
+function EditableRating({ rating, onRate }: {
+  rating: string | null;
+  onRate: (rating: number) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [hover, setHover] = useState<number | null>(null);
+  const pencil = useRef<HTMLButtonElement>(null);
+  const stars = ratingStars(rating);
+  const value = Number(rating);
+  const current = value >= 0 && value <= 5 ? Math.round(value) : 0;
+
+  async function choose(value: number) {
+    setEditing(false);
+    setSaving(true);
+    try {
+      await onRate(value);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="meta-row editable-rating">
+      <dt>Rate</dt>
+      {editing ? (
+        <dd role="group" aria-label="Choose rating"
+          onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setEditing(false);
+          }}
+          onMouseLeave={() => setHover(null)}
+          onKeyDown={event => {
+            event.stopPropagation();
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setEditing(false);
+              requestAnimationFrame(() => pencil.current?.focus());
+            }
+          }}>
+          {[1, 2, 3, 4, 5, 0].map(value => {
+            const label = value ? `${value} star${value === 1 ? "" : "s"}` : "Clear rating";
+            return (
+              <button type="button" key={value} title={label} aria-label={label}
+                autoFocus={value === (current || 1)}
+                aria-pressed={current === value}
+                className={value ? (value <= (hover ?? current) ? "star filled" : "star") : "clear-rating"}
+                onMouseEnter={() => setHover(value)} onClick={() => void choose(value)}>
+                {value ? "★" : "none"}
+              </button>
+            );
+          })}
+        </dd>
+      ) : (
+        <dd aria-busy={saving}>
+          <span className={stars ? "filled" : undefined} title={stars ? rating ?? undefined : "none"}
+            aria-label={stars ? `Rating ${rating}` : undefined}>{stars ?? "none"}</span>
+          <button type="button" ref={pencil} className="edit-rating" title="Edit rating"
+            aria-label="Edit rating" disabled={saving} onClick={() => { setHover(null); setEditing(true); }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+              strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="m2 14 3.4-.8 8.3-8.3a1.8 1.8 0 0 0-2.6-2.6L2.8 10.6 2 14Zm7.6-10.2 2.6 2.6" />
+            </svg>
+          </button>
+        </dd>
+      )}
+    </div>
+  );
+}
+
 function GpsRow({ latitude, longitude }: Pick<FileMetadata, "latitude" | "longitude">) {
   if (latitude == null || longitude == null || !hasGps({ latitude, longitude })) {
     return <Row label="GPS" value="No data" />;
@@ -80,7 +150,11 @@ function GpsRow({ latitude, longitude }: Pick<FileMetadata, "latitude" | "longit
   );
 }
 
-export function PhotoSummary({ metadata, fileName }: { metadata: Summary; fileName?: string }) {
+export function PhotoSummary({ metadata, fileName, onRate }: {
+  metadata: Summary;
+  fileName?: string;
+  onRate?: MetadataPanelProps["onRate"];
+}) {
   const stars = ratingStars(metadata.rating);
   const shot = [
     metadata.exposureTime,
@@ -91,7 +165,9 @@ export function PhotoSummary({ metadata, fileName }: { metadata: Summary; fileNa
   return (
     <Section>
       {fileName && <Row label="Filename" value={fileName} wrap />}
-      {stars ? (
+      {onRate ? (
+        <EditableRating rating={metadata.rating} onRate={onRate} />
+      ) : stars ? (
         <div className="meta-row meta-rating">
           <dt>Rate</dt>
           <dd title={metadata.rating ?? undefined} aria-label={`Rating ${metadata.rating}`}>{stars}</dd>
@@ -110,6 +186,7 @@ export function MetadataPanel({
   metadata,
   fileName,
   selectionCount,
+  onRate,
   folderSummary,
   selectedGeoCount,
   folderItemCount,
@@ -143,7 +220,10 @@ export function MetadataPanel({
 
   return (
     <dl className="meta-list">
-      {metadata.isJpeg ? <PhotoSummary metadata={metadata} fileName={fileName ?? metadata.name} /> : null}
+      {metadata.isJpeg && (
+        <PhotoSummary key={metadata.path} metadata={metadata} fileName={fileName ?? metadata.name}
+          onRate={selectionCount === 1 ? onRate : undefined} />
+      )}
       {metadata.isJpeg && (camera || metadata.lensModel || metadata.focalLength) ? (
         <Section>
           <Row label="Camera" value={camera} />

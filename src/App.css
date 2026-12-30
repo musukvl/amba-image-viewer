@@ -576,9 +576,64 @@ input {
   color: #b5dcff;
 }
 
-.meta-rating dd {
+.meta-rating dd,
+.editable-rating span.filled {
   letter-spacing: 1px;
   color: #f0c14b;
+}
+
+.editable-rating dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.editable-rating button {
+  display: grid;
+  place-items: center;
+  height: 20px;
+  min-width: 20px;
+  border: 0;
+  border-radius: 3px;
+  padding: 0;
+  background: transparent;
+  color: #aaa;
+  cursor: pointer;
+}
+
+.editable-rating .edit-rating,
+.editable-rating .clear-rating {
+  margin-left: 4px;
+}
+
+.editable-rating .star {
+  font-size: 16px;
+  line-height: 1;
+  color: #777;
+}
+
+.editable-rating .star.filled {
+  color: #f0c14b;
+}
+
+.editable-rating button:hover {
+  background: #414141;
+}
+
+.editable-rating button:focus-visible {
+  outline: 1px solid #75beff;
+  outline-offset: -1px;
+}
+
+.editable-rating button:disabled {
+  opacity: .5;
+  cursor: wait;
+}
+
+@container (max-width: 185px) {
+  .editable-rating {
+    display: block;
+  }
 }
 
 .field-list {

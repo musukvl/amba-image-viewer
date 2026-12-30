@@ -12,7 +12,7 @@ it("always uses the bundled page in production and only local HTTP in developmen
 it("keeps viewer and editor commands bound to the application document", () => {
   const entry = "file:///app/index.html";
   expect(acceptsCommand("viewer", entry, entry, "open_folder")).toBe(true);
-  for (const command of ["read_text_preview", "read_crop", "save_crop", "prepare_render", "render_jpg", "available_ai_apps"]) {
+  for (const command of ["read_text_preview", "read_crop", "save_crop", "set_jpeg_rating", "prepare_render", "render_jpg", "available_ai_apps"]) {
     expect(acceptsCommand("viewer", entry, entry, command)).toBe(true);
     expect(acceptsCommand("editor", entry, entry, command)).toBe(false);
   }

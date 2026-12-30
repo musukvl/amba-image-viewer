@@ -1,6 +1,6 @@
 #[cfg(test)]
-use crate::gps_codec::EMPTY_XMP;
-use crate::gps_codec::{updated_jpeg, updated_xmp};
+use crate::metadata_edit::EMPTY_XMP;
+use crate::metadata_edit::{updated_jpeg, updated_xmp};
 use std::{fs, path::Path};
 use crate::photo_write::{replace_file, retry_io};
 
@@ -9,13 +9,7 @@ use crate::outcome::{Outcome, Review, Status};
 use crate::photoshot;
 
 pub fn write_jpeg_gps(path: &Path, latitude: f64, longitude: f64) -> Result<(), String> {
-    if !is_jpeg_path(path) {
-        return Err(format!("{} is not a JPEG", path.display()));
-    }
-    let jpeg = retry_io(|_| crate::photo_io::bytes(path))
-        .map_err(|err| format!("Could not read JPEG: {err}"))?;
-    let out = updated_jpeg(&jpeg, latitude, longitude)?;
-    replace_file(path, &out, Some(&jpeg))
+    crate::photo_write::update_jpeg(path, |jpeg| updated_jpeg(jpeg, latitude, longitude))
 }
 
 fn xmp_targets(
