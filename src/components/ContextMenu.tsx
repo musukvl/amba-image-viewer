@@ -65,8 +65,31 @@ export function ContextMenu({
     menu.style.top = Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight)) + "px";
   }, [x, y, fileName, renameKind, !!onOpenInFileManager, !!onOpenAiChat]);
 
+  useLayoutEffect(() => {
+    const menu = ref.current!;
+    const previous = document.activeElement;
+    menu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected && menu.contains(document.activeElement)) {
+        previous.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
+  function navigate(event: React.KeyboardEvent<HTMLDivElement>) {
+    const { key } = event;
+    if (!["ArrowDown", "ArrowUp", "Home", "End", "Tab"].includes(key)) return;
+    event.preventDefault();
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+    const current = items.findIndex(item => item === document.activeElement);
+    const backwards = key === "ArrowUp" || (key === "Tab" && event.shiftKey);
+    const next = key === "Home" ? 0 : key === "End" ? items.length - 1
+      : (current + (backwards ? -1 : 1) + items.length) % items.length;
+    items[next]?.focus({ preventScroll: true });
+  }
+
   return (
-    <div className="context-menu" ref={ref}>
+    <div className="context-menu" ref={ref} onKeyDown={navigate}>
       {fileName && (
         <>
           <button type="button" className="open-file" onClick={onOpen} aria-label="Open">
