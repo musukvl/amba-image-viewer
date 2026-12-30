@@ -2,7 +2,7 @@ import { MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { oneDriveRoot } from "../storage";
 import type { OpenFolderResult } from "../backend";
 import { AMBA_DRAG_TYPE, formatPath, parentPath, locationKey, pathsEqual, isFolderAncestor as isUnderOrEqual, rebasePath } from "../format";
-import { groupTreeEntries, toSelection, visibleTreeRows, type TreeEntry } from "../session";
+import { groupTreeEntries, toSelection, visibleTreeRows, type SelectionScope, type TreeEntry } from "../session";
 import type { FolderEntry, RenameTarget, SelectionItem, TreeLocation } from "../types";
 import { TreeFileIcon } from "./TreeFileIcon";
 import { FileName } from "./FileName";
@@ -24,7 +24,7 @@ type FileTreeProps = {
   onContextSelect: (item: SelectionItem, event: MouseEvent, rename: RenameTarget) => void;
   onRename: (target: RenameTarget) => void;
   folderMove: [string, string] | null;
-  onOpenItem: (item: SelectionItem) => void;
+  onOpenItem: (item: SelectionItem, scope: SelectionScope) => void;
   onDropOnFolder?: (sourcePath: string, destFolder: string, copy: boolean) => void;
   onLoadError: (message: string) => void;
   refreshKey?: number;
@@ -193,7 +193,7 @@ export function FileTree({
   );
   const [openedShots, setOpenedShots] = useState<Set<string>>(new Set());
   const [foldedExports, setFoldedExports] = useState<Set<string>>(new Set());
-  const [foldedSelection, setFoldedSelection] = useState(false);
+  const [foldedPath, setFoldedPath] = useState<string | null>(null);
   const visibleNodes = useMemo(() => Object.fromEntries(
     Object.entries(nodes).map(([path, node]) => [
       path, { ...node, children: node.children?.[view] ?? null },
@@ -217,7 +217,9 @@ export function FileTree({
   }, [folderPath, selectedPath, visibleNodes, view]);
   // Follow the viewer without leaving every shot expanded after arrow navigation.
   useEffect(() => {
-    setFoldedSelection(false);
+    // A header click can collapse the group and switch from a child to the
+    // default preview in one render. Keep that preview folded until we move on.
+    setFoldedPath(path => path === selectedPath ? path : null);
     if (selectedPath) setFoldedExports(prev => {
       if (!prev.has(selectedPath)) return prev;
       const next = new Set(prev);
@@ -225,13 +227,15 @@ export function FileTree({
       return next;
     });
   }, [selectedPath, view]);
-  const expandedShots = selectedShot && !foldedSelection
+  const expandedShots = selectedShot && selectedPath !== foldedPath
     ? new Set(openedShots).add(selectedShot)
     : openedShots;
 
-  function toggleShot(path: string) {
+  function toggleShot(path: string, previewPath?: string) {
     const collapse = expandedShots.has(path);
-    if (path === selectedShot) setFoldedSelection(collapse);
+    if (previewPath || path === selectedShot) {
+      setFoldedPath(collapse ? previewPath ?? selectedPath : null);
+    }
     setOpenedShots((prev) => {
       const next = new Set(prev);
       if (collapse) next.delete(path);
@@ -265,7 +269,7 @@ export function FileTree({
     setNetworkExpanded(false);
     setOpenedShots(new Set());
     setFoldedExports(new Set());
-    setFoldedSelection(true);
+    setFoldedPath(selectedPath);
   }
 
   useEffect(() => {
@@ -436,7 +440,11 @@ export function FileTree({
               style={{ paddingLeft: 8 + depth * 10 }}
               aria-expanded={expanded}
               title={entry.name}
-              onClick={() => toggleShot(entry.path)}
+              onClick={event => {
+                const open = !event.ctrlKey && !event.metaKey && !event.shiftKey;
+                toggleShot(entry.path, open ? entry.preview.path : undefined);
+                if (open) onOpenItem(toSelection(entry.preview), "card");
+              }}
               onKeyDown={renameKey}
               onContextMenu={(event) => {
                 event.preventDefault();
@@ -461,7 +469,7 @@ export function FileTree({
       const node = visibleNodes[entry.path];
       const settings = "exportSettings" in entry ? entry.exportSettings : undefined;
       const folded = settings && foldedExports.has(settings.path);
-      const openRow = () => onOpenItem(toSelection(entry));
+      const openRow = () => onOpenItem(toSelection(entry), "row");
       const selected = selectedPaths.has(entry.path);
       const isCurrentFolder =
         entry.isDir && folderPath !== "" && pathsEqual(entry.path, folderPath);

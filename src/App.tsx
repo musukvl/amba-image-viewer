@@ -576,7 +576,7 @@ function App() {
             onContextSelect={(item, event, target) => void selectTreeRow(item, event, [], target)}
             onRename={beginRename}
             folderMove={folderMove}
-            onOpenItem={(item) => void openItem(item, "row")}
+            onOpenItem={openItem}
             onLoadError={(message) => notify(message, true)}
             onDropOnFolder={drop}
           />

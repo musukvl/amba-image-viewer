@@ -86,6 +86,7 @@ export type TreeEntry = TreeFile | {
   path: string;
   name: string;
   isDir: false;
+  preview: FolderEntry;
   shotFiles: TreeFile[];
 };
 
@@ -142,11 +143,13 @@ export function groupTreeEntries(entries: FolderEntry[], shots: FolderEntry[]): 
       .map((path) => remaining.get(path))
       .filter((entry): entry is FolderEntry => !!entry && !entry.isDir);
     if (shotFiles.length < 2) continue;
+    const preview = remaining.get(shot.displayPath ?? shot.path) ?? shot;
     for (const file of shotFiles) remaining.delete(file.path);
     groups.push({
       path: shot.path,
       name: shotName(shot),
       isDir: false,
+      preview,
       shotFiles: groupExports(shotFiles),
     });
   }

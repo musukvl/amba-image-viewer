@@ -673,6 +673,16 @@ try {
     await navigate(dir);
     const shot = page.locator('.tree-shot[title="DSC01261"]');
     await shot.click();
+    await checkViewer("DSC01261.ARW.jpg");
+    assert.equal(await shot.getAttribute("aria-expanded"), "true");
+    await page.locator('.tree-label[title="DSC01261.crop.jpg"]').click();
+    await checkViewer("DSC01261.crop.jpg");
+    await shot.click();
+    await checkViewer("DSC01261.ARW.jpg");
+    assert.equal(await shot.getAttribute("aria-expanded"), "false");
+    assert(await shot.evaluate(button => button.classList.contains("selected")));
+    await shot.click();
+    await checkViewer("DSC01261.ARW.jpg");
     assert.equal(await page.locator(".file-tree").getByRole("button", { name: "DSC01261", exact: true }).count(), 1);
     assert.equal(await shot.locator("+ .tree-list .tree-label").count(), 7);
     const pairs = page.locator(".tree-export");
@@ -1081,7 +1091,7 @@ recipes:
   await page.getByRole("button", { name: "Shots", exact: true }).click();
   const selectedGroups = page.locator(".tree-shot.selected");
   assert.equal(await selectedGroups.count(), 2);
-  await selectedGroups.first().click();
+  await selectedGroups.first().click(ctrl);
   assert.equal(await selectedGroups.count(), 1);
   assert.deepEqual(await highlightedFiles(), ["one.jpg"]);
   await page.getByRole("button", { name: "Folders", exact: true }).click();

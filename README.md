@@ -157,6 +157,8 @@ Image Info and Content view use each JPEG’s own metadata first. For `DSC06315.
 
 To rate a JPEG, click the pencil next to **Rate** in Image Info, then click a star to save. Choose **none** to clear the rating or press **Esc** to cancel. Amba writes the rating into that JPEG without recompressing it. Clearing a rating saves zero so a shared XMP rating stays overridden.
 
+In **Shots** view, click a photoshot heading to open its default image and expand or collapse the group. Hold **Ctrl**, **Cmd** or **Shift** while clicking to toggle the group without changing the selection.
+
 In **Shots** view, files such as `DSC06315.md`, `DSC06315.small.jpg` and `DSC06315.edit.web.JPG` appear under `DSC06315` and follow a photoshot rename. Each edited JPEG keeps its own thumbnail and opens independently. These extra files never supply the RAW preview. Select them separately to copy, move, delete or geotag them.
 
 In **Shots**, expand an exported JPEG such as `DSC06315.square.jpg` to see its settings file, `DSC06315.square.amba`. Open the settings to read the YAML or the JPEG to view the result. Unpaired files stay visible individually. **Folders** always shows the files side by side.

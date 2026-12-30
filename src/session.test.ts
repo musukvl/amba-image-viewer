@@ -213,7 +213,7 @@ describe("folder session", () => {
     const shots = [camera, shot, other];
     const groups = groupTreeEntries(entries, shots);
     expect(groups).toEqual([other, directory, {
-      path: raw.path, isDir: false, name: "A", shotFiles: members,
+      path: raw.path, isDir: false, name: "A", preview: processed, shotFiles: members,
     }]);
     expect(visibleTreeRows(groups, {}).map((row) => row.path)).toEqual([other.path, directory.path]);
     const expanded = visibleTreeRows(groups, {}, new Set([raw.path]));
@@ -235,7 +235,7 @@ describe("folder session", () => {
     const shots = [edit, shot];
     const index = indexFolder({ ...data, entries, shots });
     expect(groupTreeEntries(entries, shots)).toEqual([{
-      name: "A", path: raw.path, isDir: false, shotFiles: [raw, edit, note],
+      name: "A", path: raw.path, isDir: false, preview: raw, shotFiles: [raw, edit, note],
     }]);
     expect(previewFile(shot, index)).toBe(raw);
     expect(previewFile(edit, index)).toBe(edit);
