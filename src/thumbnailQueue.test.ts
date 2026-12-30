@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { prioritize, ThumbnailQueue } from "./thumbnailQueue";
+import { prioritize, thumbnailPlan, ThumbnailQueue } from "./thumbnailQueue";
 import type { FolderEntry, ThumbnailResult } from "./types";
 
 it("replaces queued SMB rows, reuses active previews and starts visible before overscan", async () => {
@@ -42,4 +42,16 @@ it("does not deliver an older in-flight preview after zooming", async () => {
   await small.promise;
   await Promise.resolve();
   expect(deliver).toHaveBeenCalledTimes(1);
+  expect(done).toHaveBeenCalledTimes(1);
+});
+
+it("shows small SMB previews first and upgrades only visible shots", () => {
+  const entries = ["camera.JPG", "edit.ARW.jpg", "ready.jpg", "overscan.jpg"].map(name =>
+    ({ path: "smb://nas/share/" + name } as FolderEntry));
+  const [camera, edit, ready] = entries;
+  const revisions = new Map(entries.map(({path}) => [path, "1"]));
+  const cache = new Map([[camera.path, { requested: 256 }], [ready.path, { requested: 1024 }]]);
+  const { initial, upgrades } = thumbnailPlan({ entries, visibleCount: 3, size: 1024 }, revisions, cache);
+  expect(initial.map(item => [item.path, item.size])).toEqual([[edit.path, 256]]);
+  expect(upgrades.map(item => [item.path, item.size])).toEqual([[camera.path, 1024], [edit.path, 1024]]);
 });

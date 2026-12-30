@@ -217,7 +217,7 @@ flowchart TB
 - Bundle identifier: `com.amba.imageviewer`
 - PixiJS image viewer
 - Vanilla OpenStreetMap tiles
-- On Linux, Tiles prefers cached system thumbnails at 256, 512 or 1024 pixels. Amba generates missing sizes for local JPEGs. Network folders can use smaller embedded or remote previews.
+- On Linux, Tiles prefers cached system thumbnails at 256, 512 or 1024 pixels. Amba generates missing sizes for local JPEGs. On SMB shares, zooming keeps the small previews on screen while Amba reads visible photos to generate missing larger previews. This can transfer the full JPEG over the network.
 
 ## Prerequisites
 

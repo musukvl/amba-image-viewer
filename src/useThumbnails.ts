@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { loadThumbnail } from "./backend";
-import { ThumbnailQueue } from "./thumbnailQueue";
-import type { FolderEntry, ThumbnailResult } from "./types";
+import { thumbnailPlan, ThumbnailQueue, type ThumbnailViewport } from "./thumbnailQueue";
+import type { ThumbnailResult } from "./types";
 
 // Keep only small, static previews in the viewport cache, including alpha.
 // Run decoding inside ThumbnailQueue so scrolling cannot start unbounded reads.
 async function readThumbnail(path: string, revision: string, size?: number): Promise<ThumbnailResult> {
   const result = await loadThumbnail(path, revision, size);
-  if (result.source !== "original" || !result.url) return result;
+  if (!result.url || (result.source !== "original" && (size ?? 0) <= 256)) return result;
+  // Decode upgrades before publishing the new URL so the smaller image stays
+  // on screen throughout the read, including when a network request fails.
   const image = new Image();
-  image.crossOrigin = "anonymous";
+  if (result.source === "original") image.crossOrigin = "anonymous";
   image.src = result.url;
   await image.decode();
+  if (result.source !== "original") return result;
   const scale = Math.min(1, (size ?? 256) / Math.max(image.naturalWidth, image.naturalHeight));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -23,11 +26,10 @@ async function readThumbnail(path: string, revision: string, size?: number): Pro
 }
 
 export function useThumbnails(
-  visible: FolderEntry[],
+  viewport: ThumbnailViewport,
   previewKeys: Map<string, string>,
   folderView: boolean,
   setOperation: (id: string, message: string | null) => void,
-  size?: number,
 ) {
   const [queue] = useState(() => new ThumbnailQueue(readThumbnail));
   const cache = useRef(new Map<string, ThumbnailResult & { requested: number }>());
@@ -38,12 +40,7 @@ export function useThumbnails(
     for (const [path, thumb] of current) {
       if (thumb.revision !== previewKeys.get(path)) current.delete(path);
     }
-    const items = (folderView ? visible : []).flatMap(entry => {
-      const revision = previewKeys.get(entry.path);
-      if (!revision || (current.get(entry.path)?.requested ?? -1) >= (size ?? 0)) return [];
-      return [{ path: entry.path, source: entry.displayPath ?? entry.path, revision, size }];
-    });
-    const pinned = new Set(visible.map(entry => entry.path));
+    const pinned = new Set(viewport.entries.map(entry => entry.path));
     let timer: number | undefined;
     function flush() {
       timer = undefined;
@@ -60,19 +57,30 @@ export function useThumbnails(
       setThumbnails(Object.fromEntries(current));
     }
     flush();
-    if (items.length) setOperation("thumbnails", "loading thumbnails");
-    queue.update(items, ({ path, revision }, result) => {
-      const previous = current.get(path);
-      const best = !result.url && previous?.url ? previous : result;
-      current.set(path, { ...best, path, revision, requested: size ?? 0 });
+    if (!folderView) return;
+    const { initial, upgrades } = thumbnailPlan(viewport, previewKeys, current);
+    if (!initial.length && !upgrades.length) return;
+    setOperation("thumbnails", "loading thumbnails");
+    const deliver: Parameters<ThumbnailQueue["update"]>[1] = ({ path, revision, size }, result) => {
+      // A failed upgrade must not mark the small preview as high resolution.
+      if (!result.url && current.get(path)?.url) return;
+      current.set(path, { ...result, path, revision, requested: size ?? 0 });
       timer ??= window.setTimeout(flush, 24);
-    }, () => setOperation("thumbnails", null));
+    };
+    const done = () => setOperation("thumbnails", null);
+    let upgradeTimer: number | undefined;
+    queue.update(initial, deliver, () => {
+      if (!upgrades.length) return done();
+      // Coalesce wheel ticks before starting expensive reads on SMB.
+      upgradeTimer = window.setTimeout(() => queue.update(upgrades, deliver, done), 150);
+    });
     return () => {
+      window.clearTimeout(upgradeTimer);
       window.clearTimeout(timer);
       queue.clear();
       setOperation("thumbnails", null);
     };
-  }, [folderView, visible, previewKeys, queue, setOperation, size]);
+  }, [folderView, viewport, previewKeys, queue, setOperation]);
 
   return thumbnails;
 }

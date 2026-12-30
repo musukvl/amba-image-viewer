@@ -776,10 +776,10 @@ pub fn grid_thumbnail(path: &Path, pixels: u32) -> Result<ThumbnailResult, Strin
     if let Some(file) = os_thumbnail(path, grid_sizes(pixels)) {
         return Ok(thumbnail_file_result(path, &file, "image/png", "os"));
     }
-    // Preserve the lightweight embedded/remote preview path on network mounts.
-    if crate::storage::is_onedrive(path) || crate::network::is_network_local_path(path)
-        || path.to_string_lossy().contains("/gvfs/") || crate::folders::viewer_mime(path).is_some()
-    {
+    // An embedded JPEG is a fast first pass over SMB. Once the user zooms,
+    // a cache miss must read the actual photo, including on GVfs SMB mounts.
+    let smb = crate::network::is_network_local_path(path);
+    if (smb && pixels <= THUMB_SIZE) || (!smb && path.to_string_lossy().contains("/gvfs/")) {
         return load_thumbnail(path);
     }
     load_with_size(path, Some(pixels))

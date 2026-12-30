@@ -3,6 +3,38 @@ import type { FolderEntry, ThumbnailResult } from "./types";
 type Work = { path: string; revision: string; source: string; size?: number };
 type Read<T> = (source: string, revision: string, size?: number) => Promise<T>;
 
+export type ThumbnailViewport = {
+  entries: FolderEntry[];
+  visibleCount: number;
+  size?: number;
+};
+
+export function thumbnailPlan(
+  { entries, visibleCount, size }: ThumbnailViewport,
+  revisions: ReadonlyMap<string, string>,
+  cache: ReadonlyMap<string, { requested: number }>,
+) {
+  const initial: Work[] = [];
+  const upgrades: Work[] = [];
+  entries.forEach((entry, index) => {
+    const path = entry.path;
+    const source = entry.displayPath ?? path;
+    const revision = revisions.get(path);
+    const cached = cache.get(path)?.requested ?? -1;
+    if (!revision || cached >= (size ?? 0)) return;
+    if (size && size > 256 && /^smb:\/\//i.test(source)) {
+      // Upgrading may transfer the full original. Skip overscan and show a
+      // cached or embedded preview first when scrolling into a new row.
+      if (index >= visibleCount) return;
+      if (cached < 0) initial.push({ path, source, revision, size: 256 });
+      upgrades.push({ path, source, revision, size });
+    } else {
+      initial.push({ path, source, revision, size });
+    }
+  });
+  return { initial, upgrades };
+}
+
 export function prioritize(entries: FolderEntry[], first: number, last: number) {
   return [...entries.slice(first, last), ...entries.slice(0, first), ...entries.slice(last)];
 }
@@ -52,7 +84,12 @@ export class ViewportQueue<T> {
         this.pump();
       });
     }
-    if (!this.wanted.size) this.done?.();
+    if (!this.wanted.size) {
+      // Late results from a previous viewport must not start a second upgrade pass.
+      const done = this.done;
+      this.done = undefined;
+      done?.();
+    }
   }
 }
 

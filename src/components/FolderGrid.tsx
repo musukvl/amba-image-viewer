@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
-import { prioritize } from "../thumbnailQueue";
+import { prioritize, type ThumbnailViewport } from "../thumbnailQueue";
 import { AMBA_DRAG_TYPE } from "../format";
 import { FileName } from "./FileName";
 import { PhotoSummary } from "./MetadataPanel";
@@ -12,7 +12,7 @@ type FolderGridProps = {
   emptyMessage: string;
   entries: FolderEntry[];
   previewName: (entry: FolderEntry) => string;
-  onVisible: (viewport: { entries: FolderEntry[]; size?: number }) => void;
+  onVisible: (viewport: ThumbnailViewport) => void;
   zoom: number;
   onZoom: (zoom: number) => void;
   selectedPaths: Set<string>;
@@ -138,7 +138,11 @@ export function FolderGrid({
     if (!viewport.width) return;
     const first = (Math.floor(viewport.scrollTop / rowHeight) - startRow) * columns;
     const last = (Math.ceil((viewport.scrollTop + viewport.height) / rowHeight) - startRow) * columns;
-    onVisible({ entries: prioritize(visible, first, last), size });
+    onVisible({
+      entries: prioritize(visible, first, last),
+      visibleCount: visible.slice(first, last).length,
+      size,
+    });
   }, [columns, onVisible, rowHeight, size, startRow, viewport, visible]);
 
   useLayoutEffect(() => {

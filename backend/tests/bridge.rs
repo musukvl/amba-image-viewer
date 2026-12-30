@@ -325,6 +325,37 @@ fn smb_folder_and_entries_round_trip_through_gvfs() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn smb_zoom_replaces_the_default_preview_and_reuses_larger_sizes() {
+    let runtime = tempfile::tempdir().unwrap();
+    let share = runtime.path().join("gvfs/smb-share:server=nas.invalid,share=photo");
+    std::fs::create_dir_all(&share).unwrap();
+    image::RgbImage::new(1200, 800).save(share.join("shot.jpg")).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_amba-backend"))
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env("XDG_CACHE_HOME", runtime.path().join("cache"))
+        .env("PATH", runtime.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    for size in [256, 512, 1024, 512] {
+        let request = json!({"id":1, "cmd":"load_thumbnail",
+            "args":{"path":"smb://nas.invalid/photo/shot.jpg", "size":size}});
+        writeln!(child.stdin.as_mut().unwrap(), "{request}").unwrap();
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply["result"]["source"], "os", "{reply}");
+        let preview = reply["result"]["filePath"].as_str().unwrap();
+        assert_eq!(image::image_dimensions(preview).unwrap().0, size);
+    }
+    drop(child.stdin.take());
+    assert!(child.wait().unwrap().success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn onedrive_is_copy_only_even_via_aliases() {
     let runtime = tempfile::tempdir().unwrap();
     let runtime_alias = runtime.path().join("session");

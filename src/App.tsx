@@ -16,6 +16,7 @@ import {
 } from "./session";
 import { selectionTargets } from "./selectionTargets";
 import { useFolderSession } from "./useFolderSession";
+import type { ThumbnailViewport } from "./thumbnailQueue";
 import { useThumbnails } from "./useThumbnails";
 import { usePhotoResources } from "./usePhotoResources";
 import { FileTree } from "./components/FileTree";
@@ -42,7 +43,7 @@ import {
   type SelectionState,
 } from "./selection";
 import { operationsStatus, selectionStatus } from "./status";
-import type { FolderEntry, RenameTarget, SelectionItem } from "./types";
+import type { RenameTarget, SelectionItem } from "./types";
 import "./App.css";
 
 const TextViewer = lazy(() => import("./components/TextViewer"));
@@ -147,10 +148,9 @@ function App() {
   );
   const [gridZoom, setGridZoom] = useState(DEFAULT_GRID_ZOOM);
   useEffect(() => setGridZoom(DEFAULT_GRID_ZOOM), [currentFolder]);
-  const [{ entries: visibleShots, size: thumbnailSize }, setVisibleShots] =
-    useState<{ entries: FolderEntry[]; size?: number }>({ entries: [] });
+  const [viewport, setViewport] = useState<ThumbnailViewport>({ entries: [], visibleCount: 0 });
   const gallery = useGallery(
-    currentFolder, shots, index, visibleShots, folderView, geoPoints,
+    currentFolder, shots, index, viewport.entries, folderView, geoPoints,
     points.snapshot === session.folder ? points.scan : "pending",
   );
   const imageEntries = gallery.entries;
@@ -168,7 +168,7 @@ function App() {
   }, [dispatch, selectionBlocked, gallery.loading, index, matches, selected]);
   const readOnly = !session.folder.location?.capabilities.create;
   const thumbnails = useThumbnails(
-    visibleShots, previewKeys, folderView, setOperation, thumbnailSize,
+    viewport, previewKeys, folderView, setOperation,
   );
   // Folder watches rebuild selection objects even when the user hasn't moved.
   const selectionVersion = useRef(0);
@@ -622,7 +622,7 @@ function App() {
                   ? "No photos match these filters." : "This folder has no photoshots."}
                 entries={imageEntries}
                 previewName={(entry) => previewFile(entry, index).name}
-                onVisible={setVisibleShots}
+                onVisible={setViewport}
                 selectedPaths={selectedPaths}
                 thumbnails={thumbnails}
                 previewKeys={previewKeys}
