@@ -72,7 +72,7 @@ export function createFileClipboard(system: SystemClipboard) {
     return { mode: "copy", sources: snapshot.sources };
   }
 
-  // An Explorer cut may have been cancelled while Amba was asking about conflicts.
+  // A system cut may have been cancelled while Amba was asking about conflicts.
   async function isCurrentCut(selection: TransferSelection) {
     if (local !== selection) return false;
     if (cutSequence === null || !system.cut) return true;

@@ -46,16 +46,6 @@ impl FileClipboard {
             return Err("Cut requires the internal clipboard".into());
         }
         let paths = ops::clipboard_paths(sources, cut)?;
-        if paths.is_empty()
-            || paths.iter().any(|p| {
-                !p.is_absolute()
-                    || p.is_symlink()
-                    || p.to_str().is_none()
-                    || (cut && !crate::storage::can_replace(p))
-            })
-        {
-            return Err("Selection requires the internal clipboard".into());
-        }
         #[cfg(windows)]
         {
             let sequence = self.write_windows(&paths, cut)?;

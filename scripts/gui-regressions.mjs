@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { _electron } from "playwright-core";
 import electron from "electron";
@@ -1049,6 +1049,25 @@ recipes:
   await inspector.getByText(/55\.00000° N/).waitFor();
   assert.deepEqual(await highlightedFiles(), ["gps.ARW"]);
   console.log("PASS #132 RAW inspector tracks GPS from the secondary JPEG sidecar");
+
+  if (process.platform === "linux") {
+    const names = ["Фото #1 %.jpg", "Фото #1 %.xmp"];
+    const src = folder(...names), dest = folder();
+    await navigate(src);
+    await cards.first().click();
+    await key("Control+x");
+    await page.waitForFunction(() => window.amba.invoke("check_clipboard_cut"));
+    const readCut = () => app.evaluate(({ clipboard }) =>
+      clipboard.readBuffer("x-special/gnome-copied-files").toString());
+    assert.equal(await readCut(), ["cut", ...names.map(name => pathToFileURL(path.join(src, name)).href)].join("\n"));
+    await navigate(dest);
+    await key("Control+v");
+    await page.getByText("Moved 2 items", { exact: true }).waitFor();
+    assert.deepEqual(fs.readdirSync(src), []);
+    assert.deepEqual(fs.readdirSync(dest).sort(), names);
+    assert.equal(await readCut(), "");
+    console.log("PASS GNOME cut publishes photo and sidecar URLs and clears after a local move");
+  }
 
   const protectedDest = folder("shared.jpg", "shared.jpeg", "shared.xmp");
   const protectedXmp = path.join(protectedDest, "shared.xmp");

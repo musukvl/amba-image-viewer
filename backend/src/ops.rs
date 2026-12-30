@@ -699,32 +699,30 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> 
     })
 }
 
-// Expand logical items to physical files for the clipboard and deletion confirmation.
-// Never rediscover members while deleting them, since removing the primary can change grouping.
 enum SelectionPurpose {
     Copy,
     Cut,
     Delete,
 }
 
+// Expand logical items to physical files for the clipboard and deletion confirmation.
+// Never rediscover members while deleting them, since removing the primary can change grouping.
 fn selection_files(
     paths: &[String],
     purpose: SelectionPurpose,
 ) -> Result<Vec<(PathBuf, fs::FileType)>, String> {
     let sources = transfer::source_units(paths)?;
-    // Explorer applies one drop effect to every member. A shared companion
-    // needs Amba's mixed move/copy plan so the other readers keep their XMP.
-    if matches!(purpose, SelectionPurpose::Cut)
-        && sources.units.iter().any(|(_, unit)| {
-            unit.extras.iter().any(|p| sources.sidecars.retains(p))
-        })
-    {
-        return Err("Shared sidecars require an internal move".into());
-    }
-    let deleting = matches!(purpose, SelectionPurpose::Delete);
-    selection_members(sources.units, |path| deleting && sources.sidecars.retains(path))
+    let members = selection_members(sources.units, |path| {
+        matches!(purpose, SelectionPurpose::Delete) && sources.sidecars.retains(path)
+    });
+    members
         .into_iter()
         .map(|path| {
+            // Explorer and Nautilus can only move the whole list. Amba can copy a shared XMP
+            // while moving its photo, leaving the other readers intact.
+            if matches!(purpose, SelectionPurpose::Cut) && sources.sidecars.retains(&path) {
+                return Err("Shared sidecars require a move within Amba".into());
+            }
             let info = fs::symlink_metadata(&path).map_err(|err| io_error_message(err, &path))?;
             Ok((path, info.file_type()))
         })
@@ -737,10 +735,19 @@ pub fn clipboard_paths(paths: &[String], cut: bool) -> Result<Vec<PathBuf>, Stri
     } else {
         SelectionPurpose::Copy
     };
-    Ok(selection_files(paths, purpose)?
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect())
+    let files = selection_files(paths, purpose)?;
+    // arboard resolves symlinks and cannot round-trip non-UTF8 file URLs.
+    if files.is_empty()
+        || files.iter().any(|(path, kind)| {
+            !path.is_absolute()
+                || kind.is_symlink()
+                || path.to_str().is_none()
+                || (cut && !crate::storage::can_replace(path))
+        })
+    {
+        return Err("Selection requires the internal clipboard".into());
+    }
+    Ok(files.into_iter().map(|(path, _)| path).collect())
 }
 
 #[cfg(test)]
@@ -1528,6 +1535,8 @@ mod tests {
             fs::write(src.path().join(name), name).unwrap();
         }
         let paths = [crate::folders::ui_path(&src.path().join("a.jpg"))];
+        assert!(clipboard_paths(&paths, true).is_err());
+        assert_eq!(clipboard_paths(&paths, false).unwrap().len(), 2);
         assert_eq!(preview_delete(&paths).unwrap().len(), 1);
         let result = move_paths(&paths, dst.path(), ConflictChoice::KeepBoth).unwrap();
         assert!(result.partial_failure.is_none());
@@ -1564,6 +1573,7 @@ mod tests {
         let selected = vec![crate::folders::ui_path(&raw)];
         let files = selection_paths(&selected).unwrap();
         assert_eq!(files.len(), 3);
+        assert_eq!(clipboard_paths(&selected, true).unwrap().len(), 3);
         let sources = independent_sources(&files);
         assert_eq!(sources, selected);
         copy_paths(&sources, &dir, ConflictChoice::KeepBoth).unwrap();

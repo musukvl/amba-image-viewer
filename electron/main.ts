@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, ipcMain, nativeImage, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, Menu, ipcMain, nativeImage, shell } from "electron";
 import { stat } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -151,6 +151,9 @@ app.whenReady().then(() => {
   const settings = shellSettings(app.getPath("appData"));
   let watching = Promise.resolve();
   const positions = new PositionCache();
+  const gnomeFiles = "x-special/gnome-copied-files";
+  let publishedCut: Buffer | undefined;
+  let cutSequence = 0;
   handleMediaProtocol();
   backend.on("folder-changed", (payload) => broadcast("folder-changed", payload));
   backend.on("folder-watch-error", (payload) => broadcast("folder-watch-error", payload));
@@ -177,6 +180,25 @@ app.whenReady().then(() => {
     }
     if (cmd === "save_shell_state") {
       return settings.save(args);
+    }
+    if (cmd === "cut_clipboard_files") {
+      if (process.platform !== "linux") throw new Error("System cut unavailable");
+      // text/uri-list alone requests a copy. Nautilus needs the operation
+      // followed by the physical file URLs, one per line.
+      const paths = await backend.invoke(cmd, { paths: args.paths }) as string[];
+      if (!paths.length) throw new Error("No files to cut");
+      const data = Buffer.from(["cut", ...paths.map(p => pathToFileURL(p).href)].join("\n"));
+      clipboard.writeBuffer(gnomeFiles, data);
+      publishedCut = data;
+      return ++cutSequence;
+    }
+    if (process.platform === "linux" && cmd === "check_clipboard_cut") {
+      if (args.sequence !== undefined && args.sequence !== cutSequence) return false;
+      // Nautilus clears the clipboard after a move. Never clear a newer selection.
+      const current = !!publishedCut && clipboard.readBuffer(gnomeFiles).equals(publishedCut);
+      if (current && args.clear === true) clipboard.clear();
+      if (!current || args.clear === true) publishedCut = undefined;
+      return current;
     }
     if (cmd === "save_crop" || cmd === "render_jpg") {
       const { path, revision, profile, recipe, jpeg } = args;

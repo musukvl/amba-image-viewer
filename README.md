@@ -58,7 +58,9 @@ Choose **Open in Explorer** (Windows), **Open in Finder** (macOS), or **Open in 
 
 Select files or folders in the tree, choose **Copy**, then **Paste** in your system file manager. Copying a photoshot includes its associated files.
 
-On Windows, choose **Cut** (`Ctrl+X`) and paste with `Ctrl+V` in Explorer or Amba to move the selection. Files stay in place until you paste. If another photo still needs a shared XMP, the status bar says **within Amba only**. Paste inside Amba to move the photo and copy the shared XMP. On macOS and Linux, **Cut** stays within Amba.
+Choose **Cut** (`Ctrl+X`) in Amba and paste with `Ctrl+V` in Amba, Windows Explorer or Ubuntu Files (Nautilus). Files stay in place until you paste. On macOS, **Cut** stays within Amba.
+
+If another photo still needs a shared XMP, the status bar says **within Amba only**. Paste inside Amba to move the photo and copy the shared XMP.
 
 You can also cut files or folders in Explorer and press `Ctrl+V` in Amba. Amba moves exactly what you selected in Explorer. Select the XMP alongside the photo if you want to move both.
 

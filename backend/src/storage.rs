@@ -448,8 +448,10 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
                     }
                     "open_with" => actions.open_with,
                     "move_paths" => actions.transfer && actions.remove,
-                    "write_clipboard_files" => actions.transfer && a.provider != Provider::Onedrive
-                        && (!crate::arg_bool(args, "cut") || actions.remove),
+                    "write_clipboard_files" | "cut_clipboard_files" => {
+                        let cut = cmd == "cut_clipboard_files" || crate::arg_bool(args, "cut");
+                        actions.transfer && a.provider != Provider::Onedrive && (!cut || actions.remove)
+                    }
                     _ => actions.transfer,
                 }
             }
@@ -484,6 +486,7 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
         | "delete_paths"
         | "preview_positions"
         | "set_photo_positions"
+        | "cut_clipboard_files"
         | "write_clipboard_files" => {
             for item in crate::arg_strings(args, "paths")? {
                 check(&item, false)?;
@@ -523,6 +526,7 @@ mod tests {
         for p in ["device://123/DCIM", "/run/user/5/gvfs/mtp:host=Test/DCIM"] {
             assert!(authorize("create_folder", &json!({"parent":p})).is_err());
             assert!(authorize("delete_paths", &json!({"paths":[p]})).is_err());
+            assert!(authorize("cut_clipboard_files", &json!({"paths":[p]})).is_err());
             assert!(authorize("set_jpeg_rating", &json!({"path":p})).is_err());
             assert!(authorize("set_photo_positions", &json!({"paths":[p]})).is_err());
         }

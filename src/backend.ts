@@ -181,8 +181,10 @@ export function writeClipboardFiles(paths: string[]): Promise<void> {
   return invoke("write_clipboard_files", { paths });
 }
 
-export const windowsCut = {
-  write: (paths: string[]) => invoke<number>("write_clipboard_files", { paths, cut: true }),
+export const systemCut = {
+  write: (paths: string[]) => navigator.platform.startsWith("Linux")
+    ? invoke<number>("cut_clipboard_files", { paths })
+    : invoke<number>("write_clipboard_files", { paths, cut: true }),
   check: (sequence: number, clear: boolean) => invoke<boolean>("check_clipboard_cut", { sequence, clear }),
 };
 

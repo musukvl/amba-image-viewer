@@ -1,6 +1,6 @@
 import type { OperationReport } from "./components/OperationResults";
 import { useRef, useState } from "react";
-import { errorMessage, executeTransfer, planTransfer, readClipboardFiles, windowsCut, writeClipboardFiles } from "./backend";
+import { errorMessage, executeTransfer, planTransfer, readClipboardFiles, systemCut, writeClipboardFiles } from "./backend";
 import { createFileClipboard } from "./fileClipboard";
 import { isFolderAncestor } from "./format";
 import { fileName, transferNotice } from "./transfer";
@@ -17,7 +17,7 @@ export function useTransfers(
   const { path: currentFolder, entries } = session.folder;
   const [clipboard] = useState(() => createFileClipboard({
     read: readClipboardFiles, write: writeClipboardFiles,
-    cut: navigator.platform.startsWith("Win") ? windowsCut : undefined,
+    cut: /^(Win|Linux)/.test(navigator.platform) ? systemCut : undefined,
   }));
   const transferRef = useRef(false);
   const [conflict, setConflict] = useState<{
