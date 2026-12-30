@@ -1,6 +1,6 @@
 import { isFolderAncestor, locationKey, pathsEqual, rebasePath } from "./format";
 import { actionsFor, devicePath, oneDriveRoot } from "./storage";
-import type { OpenFolderResult } from "./backend";
+import type { AiChatTarget, OpenFolderResult } from "./backend";
 import {
   isViewable,
   emptySelection,
@@ -60,23 +60,24 @@ export function openWithTarget(
 
 export function aiChatTarget(
   selected: SelectionItem[], treePath: string | undefined, index: FolderIndex,
-) {
+): AiChatTarget | null {
   if (!selected.length) return null;
-  const first = selected[0];
-  if (selected.length === 1 && first.isDir) {
-    // Filesystem roots can be workspaces even though they cannot be renamed.
-    return actionsFor(first.path, index.location, index).create
-      ? { folder: true, paths: [first.path] } : null;
-  }
-  const paths = [];
+  let folder: string | null = null;
+  const files: string[] = [];
   for (const item of selected) {
+    if (item.isDir) {
+      // Both chat applications take one workspace, independent of file order.
+      if (folder || !actionsFor(item.path, index.location, index).create) return null;
+      folder = item.path;
+      continue;
+    }
     // A viewer context menu follows the displayed preview, even after a tree click.
     const row = selected.length === 1 ? treePath : item.rowPath;
     const file = openWithTarget(item, row, index);
     if (!file) return null;
-    paths.push(file.path);
+    files.push(file.path);
   }
-  return { folder: false, paths };
+  return { folder, files };
 }
 
 type TreeFile = FolderEntry & { exportSettings?: FolderEntry };

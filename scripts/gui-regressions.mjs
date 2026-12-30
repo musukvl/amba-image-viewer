@@ -892,6 +892,9 @@ recipes:
   const treeParent = folder();
   const treeAlbum = path.join(treeParent, "album");
   fs.renameSync(folder("one.jpg", "one.xmp", "two.jpg", "two.xmp"), treeAlbum);
+  const chatFolder = path.join(treeAlbum, "Chat & photos");
+  fs.mkdirSync(chatFolder);
+  fs.writeFileSync(path.join(chatFolder, "inside.txt"), "Folder context");
   for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(treeAlbum, `z${i}.txt`), "");
   await navigate(treeAlbum);
   await page.getByRole("button", { name: "Folders", exact: true }).click();
@@ -899,7 +902,7 @@ recipes:
   const ctrl = { modifiers: ["Control"] };
   const highlightedFiles = () => page.locator(".tree-item.selected .tree-label")
     .evaluateAll(rows => rows.map(row => row.title));
-  async function checkChat(target, files) {
+  async function checkChat(target, files, workspace = treeAlbum) {
     await app.evaluate(({ app, shell }) => {
       app.getApplicationNameForProtocol = () => "Codex";
       globalThis.chatLink = new Promise(resolve => {
@@ -914,10 +917,11 @@ recipes:
       app.evaluate(() => globalThis.chatLink),
       new Promise(resolve => setTimeout(resolve, 5000).unref()),
     ]));
-    assert.equal(link.searchParams.get("path"), treeAlbum);
+    assert.equal(link.searchParams.get("path"), workspace);
     const draft = link.searchParams.get("prompt");
     if (!files.length) assert.equal(draft, null);
-    for (const file of files) assert(draft.includes(JSON.stringify(path.join(treeAlbum, file))));
+    else assert.deepEqual(draft.trim().split("\n").slice(1).map(line => JSON.parse(line)),
+      files.map(file => path.join(treeAlbum, file)));
   }
   await checkChat(row("album"), []);
   await row("one.xmp").click();
@@ -969,6 +973,12 @@ recipes:
   await checkOpenPath(fileManagerButton, path.join(treeAlbum, "one.xmp"), { reveal: true });
   await checkChat(row("two.xmp"), ["one.xmp", "two.xmp"]);
   console.log("PASS #151 AI chat uses the selected directory or both physical files");
+  const chatRow = row(path.basename(chatFolder));
+  await chatRow.click(ctrl);
+  await checkChat(chatRow, ["one.xmp", "two.xmp"], chatFolder);
+  await checkChat(row("one.xmp"), ["one.xmp", "two.xmp"], chatFolder);
+  await chatRow.click(ctrl);
+  console.log("PASS AI chat includes a folder and two files from either context menu");
   await row("two.xmp").click(ctrl);
   assert.deepEqual(await highlightedFiles(), ["one.xmp"]);
   console.log("PASS #124 Ctrl-selection keeps physical sidecars highlighted");

@@ -308,8 +308,8 @@ function App() {
   const menuFile = menu && !menuFolder && !selectionBlocked ? openFile : null;
   const editable = !readOnly && menuFile && !textFormat(menuFile.name)
     && (menuFile.isArw || isViewable(menuFile)) && targets.card;
-  const chatTarget = menuFolder
-    ? writableFolder ? { folder: true, paths: [menuFolder] } : null
+  const chatTarget = menu?.background
+    ? writableFolder ? { folder: menu.target.path, files: [] } : null
     : menu && !selectionBlocked ? aiChatTarget(selected, filePath, index) : null;
   const positionAvailable = !menuFolder && canSetPosition && targets.positionPaths.length === selected.length
     && selected.every(item => !textFormat(commandPath(item)));

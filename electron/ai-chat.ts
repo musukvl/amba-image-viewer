@@ -29,19 +29,26 @@ export async function availableAiApps() {
   return { codex, vscode: false };
 }
 
-export async function openAiChat(backend: Pick<BackendProcess, "invoke">, args: Record<string, unknown>) {
-  const { app: target, folder, paths } = args;
-  if ((target !== "vscode" && target !== "codex") || typeof folder !== "boolean" ||
-      !Array.isArray(paths) || !paths.length || (folder && paths.length !== 1)) {
-    throw new Error("Invalid AI chat request");
-  }
+async function resolvePaths(backend: Pick<BackendProcess, "invoke">, paths: string[], folder: boolean): Promise<string[]> {
   const resolved = await backend.invoke("ai_paths", { folder, paths });
   if (!Array.isArray(resolved) || resolved.length !== paths.length ||
       !resolved.every(file => typeof file === "string" && path.isAbsolute(file))) {
     throw new Error("AI chat requires accessible filesystem paths");
   }
-  const cwd = folder ? resolved[0] : path.dirname(resolved[0]);
-  const files: string[] = folder ? [] : resolved;
+  return resolved;
+}
+
+export async function openAiChat(backend: Pick<BackendProcess, "invoke">, args: Record<string, unknown>) {
+  const { app: target, folder, files: selected } = args;
+  if ((target !== "vscode" && target !== "codex") ||
+      (folder !== null && (typeof folder !== "string" || !folder)) ||
+      !Array.isArray(selected) || !selected.every(file => typeof file === "string" && file) ||
+      (!folder && !selected.length)) {
+    throw new Error("Invalid AI chat request");
+  }
+  // The backend checks directories and files separately. Launch only after both succeed.
+  const files = selected.length ? await resolvePaths(backend, selected, false) : [];
+  const cwd = folder ? (await resolvePaths(backend, [folder], true))[0] : path.dirname(files[0]);
   if (target === "vscode") return openCodeChat(cwd, files);
 
   const url = new URL("codex://threads/new");

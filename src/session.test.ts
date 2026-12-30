@@ -173,23 +173,31 @@ describe("folder session", () => {
   });
   it("uses the displayed image or explicit tree member for AI chat", () => {
     const other = folder.entries[3];
-    expect(aiChatTarget([card], undefined, index)?.paths).toEqual(["/photos/A.jpg"]);
-    expect(aiChatTarget([card], sidecar.path, index)?.paths).toEqual([sidecar.path]);
+    expect(aiChatTarget([card], undefined, index)?.files).toEqual(["/photos/A.jpg"]);
+    expect(aiChatTarget([card], sidecar.path, index)?.files).toEqual([sidecar.path]);
     expect(aiChatTarget([card, other], sidecar.path, index)).toEqual({
-      folder: false, paths: [sidecar.path, other.path],
+      folder: null, files: [sidecar.path, other.path],
     });
-    expect(aiChatTarget(folder.shots, undefined, index)?.paths).toEqual(["/photos/A.jpg", other.path]);
+    expect(aiChatTarget(folder.shots, undefined, index)?.files).toEqual(["/photos/A.jpg", other.path]);
   });
-  it("only offers AI chat for one filesystem folder or a complete file selection", () => {
+  it("combines a workspace with selected physical files and previews in any order", () => {
+    const dir = { ...card, rowPath: undefined, path: "/photos/album", isDir: true };
+    const other = folder.shots[1];
+    const expected = { folder: dir.path, files: [sidecar.path, other.path] };
+    expect(aiChatTarget([dir, card, other], undefined, index)).toEqual(expected);
+    expect(aiChatTarget([card, other, dir], other.path, index)).toEqual(expected);
+    expect(aiChatTarget([dir, ...folder.shots], undefined, index)?.files).toEqual(["/photos/A.jpg", other.path]);
+  });
+  it("requires a complete AI selection with at most one filesystem folder", () => {
     const dir = { ...card, rowPath: undefined, path: "/photos", isDir: true };
-    expect(aiChatTarget([dir], undefined, index)).toEqual({ folder: true, paths: [dir.path] });
+    expect(aiChatTarget([dir], undefined, index)).toEqual({ folder: dir.path, files: [] });
     for (const path of ["device://phone", "smb://nas", "onedrive://account/Photos"]) {
       expect(aiChatTarget([{ ...dir, path }], undefined, index)).toBeNull();
+      expect(aiChatTarget([card, { ...dir, path }], undefined, index)).toBeNull();
     }
     expect(aiChatTarget([], undefined, index)).toBeNull();
-    expect(aiChatTarget([card, dir], undefined, index)).toBeNull();
-    expect(aiChatTarget([dir, dir], undefined, index)).toBeNull();
-    expect(aiChatTarget([card, { ...card, rowPath: "/photos/missing" }], undefined, index)).toBeNull();
+    expect(aiChatTarget([dir, card, { ...dir, path: "/other" }], undefined, index)).toBeNull();
+    expect(aiChatTarget([dir, card, { ...card, rowPath: "/photos/missing" }], undefined, index)).toBeNull();
   });
   it("groups real files once in shot order and skips collapsed children in ranges", () => {
     const data = fixture();
