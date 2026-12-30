@@ -24,7 +24,9 @@
     "smoke": "node scripts/smoke-release.mjs",
     "perf": "node scripts/perf-backend.mjs",
     "verify:release": "node scripts/verify-release.mjs",
-    "test:gui": "node scripts/gui-regressions.mjs"
+    "test:gui": "node scripts/gui-regressions.mjs",
+    "test:pasteboard": "node scripts/mac-clipboard.mjs",
+    "test:finder": "node scripts/mac-clipboard.mjs --finder"
   },
   "build": {
     "appId": "com.amba.imageviewer",

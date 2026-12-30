@@ -19,6 +19,15 @@ The command records the revision and working tree, runs locked Rust tests, both 
 
 The local suite uses disposable data. On Linux it uses private X displays. It excludes optional benchmark and network-share environment overrides. Run the [mounted storage checks](storage-verification.md#adapter-checks) separately. Development Electron tests use a test-only sandbox override. Verify installed applications with their normal launcher and security settings too.
 
+## macOS file clipboard
+
+After `npm run build`, run either test in a disposable macOS desktop session with Xcode Command Line Tools installed. Both replace the system clipboard and clean up their temporary folders. Set `AMBA_GUI_EXECUTABLE` to an installed Amba executable to check that build.
+
+- `npm run test:pasteboard` runs in macOS CI. It uses Command-C and Command-V in Amba and an independent Swift client to read and write file URLs through AppKit.
+- `npm run test:finder` also opens a Finder window, pastes with Command-V and copies the files back with Command-A and Command-C. Allow the terminal to control Finder and System Events under Automation and to send keystrokes under Accessibility. Leave the desktop focused on the test while it runs.
+
+The tests check two selected images, a paired XMP sidecar, Cyrillic filenames, spaces, `#` and `%`. They verify the original and pasted files byte for byte. Record the Finder result separately from the CI pasteboard check.
+
 ## Package checklist
 
 Build the candidate from the recorded clean commit with `npm run dist -- --publish never`. Record a SHA-256 digest for each package. Use a disposable machine or profile, and only copies of photos for write tests. Repeat the checklist for each format being shipped.
