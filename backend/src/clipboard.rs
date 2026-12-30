@@ -9,9 +9,9 @@ use crate::{folders, ops};
 pub struct FileClipboard(Mutex<Option<Clipboard>>);
 
 impl FileClipboard {
-    fn access<T>(
+    fn access<T, E: std::fmt::Display>(
         &self,
-        action: impl FnOnce(&mut Clipboard) -> Result<T, Error>,
+        action: impl FnOnce(&mut Clipboard) -> Result<T, E>,
     ) -> Result<T, String> {
         let mut handle = self.0.lock().map_err(|_| "Clipboard unavailable")?;
         if handle.is_none() {
@@ -25,10 +25,28 @@ impl FileClipboard {
             .iter()
             .map(|path| folders::decode_ui_path(path))
             .collect::<Vec<_>>();
-        // arboard resolves symlinks and cannot round-trip non-UTF8 file URLs.
-        if paths.is_empty() || paths.iter().any(|p| p.is_symlink() || p.to_str().is_none()) {
+        if paths.is_empty()
+            || paths
+                .iter()
+                .any(|p| !p.is_absolute() || p.is_symlink() || p.to_str().is_none())
+        {
             return Err("Selection requires the internal clipboard".into());
         }
+        #[cfg(windows)]
+        return self.access(|_| {
+            use clipboard_win::{Clipboard, empty, raw, register_format};
+            // arboard adds CF_HDROP to the previous owner's formats on Windows.
+            // Replace them together so Explorer cannot reuse an old cut effect.
+            let names: Vec<_> = paths.iter().map(|p| p.to_str().unwrap()).collect();
+            let effect = register_format("Preferred DropEffect").ok_or("Unknown drop effect")?;
+            let _clipboard = Clipboard::new_attempts(10).map_err(|e| e.to_string())?;
+            const DROPEFFECT_COPY: u32 = 1;
+            empty()
+                .and_then(|_| raw::set_file_list(&names))
+                .and_then(|_| raw::set_without_clear(effect.get(), &DROPEFFECT_COPY.to_le_bytes()))
+                .map_err(|e| e.to_string())
+        });
+        #[cfg(not(windows))]
         self.access(|clipboard| clipboard.set().file_list(&paths))
     }
 

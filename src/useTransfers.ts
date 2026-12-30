@@ -89,8 +89,10 @@ export function useTransfers(
 
   function stage(selection: TransferSelection) {
     const count = selection.sources.length === 1 ? "1 item" : selection.sources.length + " items";
-    notify(count + " ready to " + (selection.mode === "copy" ? "copy" : "move"));
-    clipboard.stage(selection, () => notify(count + " ready to copy within Amba only"));
+    clipboard.stage(selection, scope => {
+      if (selection.mode === "cut") return notify(count + " ready to move");
+      notify(count + " ready to copy" + (scope === "local" ? " within Amba only" : ""));
+    });
   }
 
   async function canPasteInto(destDir: string) {

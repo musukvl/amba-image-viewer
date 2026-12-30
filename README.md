@@ -56,6 +56,8 @@ Double-click a text file in the tree or press **Enter** to read it in the viewer
 
 Choose **Open in Explorer** (Windows), **Open in Finder** (macOS), or **Open in File Manager** (Linux) from the context menu. Right-click a folder to browse its contents or empty space in the grid to open the current folder. Right-click a file to select it in its containing folder. A tree row targets that exact file, while a thumbnail or the viewer targets the displayed image.
 
+Select files or folders in the tree, choose **Copy**, then **Paste** in your system file manager. Copying a photoshot includes its associated files. **Cut** stays within Amba. If the selection can only be copied within Amba, the status bar says so.
+
 **New folder** and **Paste** act on the folder you right-click in the tree. Right-click empty space in the grid to use the current folder. **Paste** appears when the clipboard contains files that can be transferred to that location. **Set position** is available for eligible photos.
 
 Right-click a single file, shot, thumbnail or the displayed image and choose **Open** to use the system default app or **Open with…** to pick another app. The menu shows which file will open. A camera row targets the original RAW when available. A thumbnail or the viewer targets the displayed image, or the original RAW for an embedded preview. To open a specific member, right-click its file row. This works with local files and accessible SMB shares. Copy files from a portable device to disk first. The Ubuntu chooser uses the system Python 3, `python3-gi` and `gir1.2-gtk-3.0`.

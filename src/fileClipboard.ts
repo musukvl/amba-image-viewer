@@ -10,19 +10,25 @@ export function createFileClipboard(system: SystemClipboard) {
   let local: TransferSelection | null = null;
   let pending = Promise.resolve();
 
-  function stage(selection: TransferSelection, onLocalOnly: () => void) {
+  function stage(selection: TransferSelection, onReady: (scope: "system" | "local") => void) {
     local = selection;
     // GNOME clipboard owners may stat every source through a busy FUSE mount.
-    if (selection.mode === "cut" || selection.sources.some(oneDriveRoot)) return;
+    if (selection.mode === "cut" || selection.sources.some(oneDriveRoot)) {
+      onReady("local");
+      return;
+    }
 
     pending = pending.then(async () => {
       if (local !== selection) return;
       try {
         await system.write(selection.sources);
-        if (local === selection) local = null;
       } catch {
-        if (local === selection) onLocalOnly();
+        if (local === selection) onReady("local");
+        return;
       }
+      if (local !== selection) return;
+      local = null;
+      onReady("system");
     });
   }
 

@@ -884,6 +884,29 @@ recipes:
   await row("two.xmp").click(ctrl);
   assert.deepEqual(await highlightedFiles(), ["one.xmp", "two.xmp"]);
   assert.equal(await page.locator(".thumb-card.selected").count(), 2);
+  if (process.platform === "win32") {
+    await app.evaluate(({ clipboard }) => clipboard.writeText("previous clipboard owner"));
+    await row("one.xmp").click({ button: "right" });
+    await menuButton("Copy").click();
+    await page.getByText("2 items ready to copy", { exact: true }).waitFor();
+    // Read the native file drop from a separate process, outside Amba's paste path.
+    const probe = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", `
+      $ErrorActionPreference = 'Stop'
+      [Console]::OutputEncoding = [Text.Encoding]::UTF8
+      Add-Type -AssemblyName System.Windows.Forms
+      $data = [Windows.Forms.Clipboard]::GetDataObject()
+      $effect = $data.GetData('Preferred DropEffect')
+      @{ files = $data.GetData('FileDrop')
+         copyEffect = [BitConverter]::ToUInt32($effect.ToArray(), 0)
+         text = $data.GetDataPresent('UnicodeText') } | ConvertTo-Json -Compress
+    `], { encoding: "utf8", windowsHide: true, timeout: 10000 });
+    assert.equal(probe.status, 0, probe.stderr);
+    const result = JSON.parse(probe.stdout.trim());
+    assert.equal(result.text, false);
+    assert.equal(result.copyEffect, 1);
+    assert.deepEqual(result.files.sort(), ["one.xmp", "two.xmp"].map(name => path.join(treeAlbum, name)));
+    console.log("PASS tree Copy replaces Windows clipboard data with the selected files");
+  }
   await row("one.xmp").click({ button: "right" });
   await checkOpenPath(fileManagerButton, path.join(treeAlbum, "one.xmp"), { reveal: true });
   await checkChat(row("two.xmp"), ["one.xmp", "two.xmp"]);
