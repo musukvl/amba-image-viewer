@@ -211,7 +211,7 @@ export function FileTree({
     if (!selectedPath || view !== "shots") return null;
     return visibleNodes[folderPath]?.children?.find((entry) =>
       "shotFiles" in entry && entry.shotFiles.some(file =>
-        file.path === selectedPath || file.exportJpeg?.path === selectedPath),
+        file.path === selectedPath || file.exportSettings?.path === selectedPath),
     )?.path;
   }, [folderPath, selectedPath, visibleNodes, view]);
   // Follow the viewer without leaving every shot expanded after arrow navigation.
@@ -426,7 +426,7 @@ export function FileTree({
         const expanded = expandedShots.has(entry.path);
         const selected = !expanded && selectedPaths.size > 0 &&
           entry.shotFiles.some(file => selectedPaths.has(file.path) ||
-            (file.exportJpeg && selectedPaths.has(file.exportJpeg.path)));
+            (file.exportSettings && selectedPaths.has(file.exportSettings.path)));
         return (
           <li key={`shot:${entry.path}`}>
             <button
@@ -451,7 +451,7 @@ export function FileTree({
               <TreeIcon kind="shots" />
               <span className="tree-name">{entry.name}</span>
               <span className="shot-count">
-                {entry.shotFiles.reduce((count, file) => count + (file.exportJpeg ? 2 : 1), 0)}
+                {entry.shotFiles.reduce((count, file) => count + (file.exportSettings ? 2 : 1), 0)}
               </span>
             </button>
             {expanded && (
@@ -461,15 +461,15 @@ export function FileTree({
         );
       }
       const node = visibleNodes[entry.path];
-      const jpeg = "exportJpeg" in entry ? entry.exportJpeg : undefined;
-      const folded = jpeg && foldedExports.has(jpeg.path);
+      const settings = "exportSettings" in entry ? entry.exportSettings : undefined;
+      const folded = settings && foldedExports.has(settings.path);
       const openRow = () => onOpenItem(toSelection(entry));
       const selected = selectedPaths.has(entry.path);
       const isCurrentFolder =
         entry.isDir && folderPath !== "" && pathsEqual(entry.path, folderPath);
       const reveal = selectedPaths.size ? entry.path === selectedPath : isCurrentFolder;
       return (
-        <li key={entry.path} className={jpeg ? "tree-export" : undefined}>
+        <li key={entry.path} className={settings ? "tree-export" : undefined}>
           <div
             ref={reveal ? revealRow : undefined}
             className={`tree-item${selected ? " selected" : ""}${entry.isDir ? " folder" : ""}${
@@ -507,13 +507,13 @@ export function FileTree({
               >
                 {node?.expanded ? "▾" : "▸"}
               </button>
-            ) : jpeg ? (
+            ) : settings ? (
               <button
                 type="button"
                 className="tree-twist"
-                aria-label={`${folded ? "Show" : "Hide"} ${jpeg.name}`}
+                aria-label={`${folded ? "Show" : "Hide"} ${settings.name}`}
                 aria-expanded={!folded}
-                onClick={() => toggleExport(jpeg.path)}
+                onClick={() => toggleExport(settings.path)}
               >
                 {folded ? "▸" : "▾"}
               </button>
@@ -546,8 +546,8 @@ export function FileTree({
               )}
             </button>
           </div>
-          {jpeg && !folded && (
-            <ul className="tree-list">{renderEntries([jpeg], depth + 1)}</ul>
+          {settings && !folded && (
+            <ul className="tree-list">{renderEntries([settings], depth + 1)}</ul>
           )}
           {entry.isDir && node?.expanded ? (
             node.loading && node.children == null ? (

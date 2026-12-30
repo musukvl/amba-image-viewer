@@ -467,28 +467,32 @@ try {
     for (const [i, profile] of ["crop", "crop1"].entries()) {
       const base = `DSC01261.${profile}`;
       assert.deepEqual(await pairs.nth(i).locator(".tree-label").allTextContents(),
-        [base + ".amba", base + ".jpg"]);
+        [base + ".jpg", base + ".amba"]);
     }
     const settings = page.locator('.tree-label[title="DSC01261.crop.amba"]');
     const result = page.locator('.tree-label[title="DSC01261.crop.jpg"]');
-    await settings.dblclick();
-    await page.locator(".text-viewer code").waitFor();
-    await key("ArrowDown");
+    await result.dblclick();
     await checkViewer("DSC01261.crop.jpg");
-    await pairs.first().getByRole("button", { name: "Hide DSC01261.crop.jpg" }).click();
-    assert.equal(await result.count(), 0);
+    await key("ArrowDown");
+    await page.locator(".text-viewer code").waitFor();
+    assert.equal(await page.locator(".viewer-filename").textContent(), "DSC01261.crop.amba");
+    await key("ArrowUp");
+    await checkViewer("DSC01261.crop.jpg");
+    await pairs.first().getByRole("button", { name: "Hide DSC01261.crop.amba" }).click();
+    assert.equal(await settings.count(), 0);
+    assert(await result.isVisible());
     assert.equal(await pairs.last().locator(".tree-label").count(), 2);
     await checkViewer("DSC01261.crop.jpg");
-    await key("Escape");
-    await page.locator('img[alt="DSC01261.ARW.jpg"]').click();
-    await page.locator('img[alt="DSC01261.crop.jpg"]').dblclick();
-    await result.waitFor();
+    await address.fill(path.join(dir, "DSC01261.crop.amba"));
+    await address.press("Enter");
+    await page.locator(".text-viewer code").waitFor();
+    await settings.waitFor();
     await page.getByRole("button", { name: "Folders", exact: true }).click();
     assert.equal(await pairs.count(), 0);
     assert(await settings.isVisible() && await result.isVisible());
     await page.getByRole("button", { name: "Shots", exact: true }).click();
     await key("Escape");
-    console.log("PASS Shots nests each JPEG under its export settings and Folders stays flat");
+    console.log("PASS Shots nests export settings under each JPEG and Folders stays flat");
   }
 
   const treeFolder = folder("sample.jpg", "sample.xmp", ".hidden.jpg");

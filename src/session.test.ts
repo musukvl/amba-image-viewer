@@ -234,7 +234,7 @@ describe("folder session", () => {
     expect(resolveRow(edit, index).path).toBe(edit.path);
     expect(resolveRow(note, index)).toMatchObject({ path: note.path, isJpeg: false });
   });
-  it("nests only unambiguous JPEG exports under their matching recipe in visible row order", () => {
+  it("nests settings under the matching JPEG only for unambiguous pairs", () => {
     const [raw] = folder.entries;
     const file = (name: string) => ({
       ...raw, path: "/photos/" + name, name, isJpeg: /\.jpe?g$/i.test(name),
@@ -248,9 +248,9 @@ describe("folder session", () => {
     const groups = groupTreeEntries([raw, ...files], [shot]);
     const rows = (folded: string[] = []) => visibleTreeRows(groups, {}, new Set([raw.path]), new Set(folded))
       .map(row => row.path);
-    const ordered = [raw, recipe, jpg, print, jpeg, loose, other, ...ambiguous];
+    const ordered = [raw, jpg, recipe, jpeg, print, loose, other, ...ambiguous];
     expect(rows()).toEqual(ordered.map(file => file.path));
-    expect(rows([jpg.path])).toEqual(ordered.filter(file => file !== jpg).map(file => file.path));
+    expect(rows([recipe.path])).toEqual(ordered.filter(file => file !== recipe).map(file => file.path));
     expect(visibleTreeRows([raw, ...files], {}).map(row => row.path)).toEqual([raw, ...files].map(f => f.path));
   });
   it("keeps single files flat and never invents missing companions", () => {
