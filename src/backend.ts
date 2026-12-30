@@ -1,4 +1,4 @@
-import type { CropState, Recipe } from "./crop";
+import { renderCrop, type CropState, type Recipe } from "./crop";
 import type {
   ConflictChoice,
   FileMetadata,
@@ -332,7 +332,23 @@ export function readCrop(path: string) {
   return invoke<CropState>("read_crop", { path });
 }
 
+type ExportResult = { exported: string; exportedPath: string };
+
 export function saveCrop(path: string, revision: string, profile: string, recipe: Recipe, jpeg: ArrayBuffer) {
-  type Result = { exported: string; exportedPath: string };
-  return invoke<Result | null>("save_crop", { path, revision, profile, recipe, jpeg });
+  return invoke<ExportResult | null>("save_crop", { path, revision, profile, recipe, jpeg });
+}
+
+export async function renderJpg(path?: string) {
+  const { sourcePath, revision, recipe } = await invoke<{
+    sourcePath: string; revision: string; recipe: Recipe;
+  }>("prepare_render", { path });
+  const image = new Image();
+  image.crossOrigin = "anonymous";
+  image.src = await readImageUrl(sourcePath, revision);
+  await image.decode();
+  if (image.naturalWidth !== recipe.size[0] || image.naturalHeight !== recipe.size[1]) {
+    throw new Error("Image dimensions changed. Open Edit and choose a new crop.");
+  }
+  const jpeg = await renderCrop(image, recipe);
+  return invoke<ExportResult | null>("render_jpg", { path, revision, jpeg });
 }

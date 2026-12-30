@@ -123,7 +123,7 @@ fn arg_strings(args: &Value, key: &str) -> Result<Vec<String>, String> {
 
 fn invalidate_after_command(cmd: &str, args: &Value) {
     match cmd {
-        "rename_path" | "save_crop" => {
+        "rename_path" | "save_crop" | "render_jpg" => {
             if let Ok(path) = arg_path(args, "path") {
                 folder_cache::invalidate(&path);
             }
@@ -238,6 +238,8 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
         "read_text_preview" => text_preview::read(&arg_path(args, "path")?),
         "read_crop" => recipe::read(&arg_path(args, "path")?),
         "save_crop" => recipe::save(&arg_path(args, "path")?, args),
+        "prepare_render" => recipe::prepare_render(&arg_path(args, "path")?),
+        "render_jpg" => recipe::render(&arg_path(args, "path")?, args),
         "read_image_path" => {
             let image_path = thumbnails::read_image_path(arg_path(args, "path")?.as_path())?;
             Ok(Value::String(image_path))

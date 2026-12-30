@@ -1,4 +1,4 @@
-//! A crop JPEG and its YAML recipe share a stem. Only the editor follows the recipe.
+//! A JPEG and its YAML recipe share a stem. Reading an image never applies a recipe.
 use crate::{folders, outcome, photo_io, photo_write, photoshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -151,7 +151,18 @@ fn sibling(photo: &Path, base: &OsStr, suffix: &str) -> PathBuf {
 // Use the same membership as the gallery, including named JPEG renderings.
 // Resolve the saved identifier against that list, never as a user-supplied path.
 fn jpeg_inputs(photo: &Path, base: &OsStr, output: &Path) -> Vec<(String, PathBuf)> {
-    let Some(shot) = photoshot::shot_for_path(photo) else {
+    let Some(shot) = photoshot::shot_for_path(photo).or_else(|| {
+        // A missing export isn't in the gallery yet. Find its shot by the
+        // settings file so named input JPEGs can still be resolved safely.
+        let dir = crate::folder_cache::snapshot(photo.parent()?, true).ok()?;
+        dir.shots
+            .iter()
+            .find(|shot| {
+                shot.group_files()
+                    .any(|file| file.path.file_name() == photo.file_name())
+            })
+            .cloned()
+    }) else {
         return Vec::new();
     };
     let mut prefix = base.to_owned();
@@ -178,7 +189,7 @@ fn jpeg_inputs(photo: &Path, base: &OsStr, output: &Path) -> Vec<(String, PathBu
         .collect()
 }
 
-fn source_for(output: &Path, base: &OsStr, source: &str) -> Result<PathBuf, String> {
+fn source_for(anchor: &Path, output: &Path, base: &OsStr, source: &str) -> Result<PathBuf, String> {
     if source
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b == b'.')
@@ -198,7 +209,7 @@ fn source_for(output: &Path, base: &OsStr, source: &str) -> Result<PathBuf, Stri
             ));
         }
     }
-    jpeg_inputs(output, base, output)
+    jpeg_inputs(anchor, base, output)
         .into_iter()
         .find(|(id, path)| id == source && path.is_file())
         .map(|(_, path)| path)
@@ -389,7 +400,7 @@ impl Sidecar {
                 .crop(&key, None)?
                 .ok_or("No export recipe found. Open the original to create a crop.")?;
             (
-                source_for(photo, base, &recipe.source)?,
+                source_for(photo, photo, base, &recipe.source)?,
                 photo.to_owned(),
                 Some(recipe),
             )
@@ -480,6 +491,62 @@ fn decode_export(encoded: &Value, recipe: &Recipe) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+struct RenderJob {
+    input: PathBuf,
+    output: PathBuf,
+    recipe: Recipe,
+    revision: String,
+}
+
+impl RenderJob {
+    fn load(path: &Path) -> Result<Self, String> {
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("amba"))
+        {
+            return Err("Render JPG requires an .amba file.".into());
+        }
+        let (bytes, doc) = read_document(path)?.ok_or("The .amba file is missing.")?;
+        if doc.version != 2 {
+            return Err("Open the original in Edit and save a version 2 export first.".into());
+        }
+        let base = doc.export_base(path)?;
+        let profile = image_suffix(path, base)?.rsplit_once('.').unwrap().0;
+        let key = doc.destination(profile, false)?;
+        let output = sibling(path, base, &key);
+        let recipe = doc.crop(&key, None)?.ok_or("Missing export settings.")?;
+        let input = source_for(path, &output, base, &recipe.source)?;
+        let revision = format!(
+            "{}:{:02x?}",
+            outcome::revision(&input),
+            Sha256::digest(&bytes)
+        );
+        Ok(Self {
+            input,
+            output,
+            recipe,
+            revision,
+        })
+    }
+}
+
+pub fn prepare_render(path: &Path) -> Result<Value, String> {
+    let job = RenderJob::load(path)?;
+    Ok(json!({
+        "sourcePath": folders::ui_path(&job.input), "recipe": job.recipe,
+        "revision": job.revision,
+    }))
+}
+
+pub fn render(path: &Path, args: &Value) -> Result<Value, String> {
+    // Re-resolve the source and destination after decoding and any replacement prompt.
+    let job = RenderJob::load(path)?;
+    if args["revision"].as_str() != Some(&job.revision) {
+        return Err("The input or .amba file changed. Render again.".into());
+    }
+    publish(&job.input, &job.output, job.recipe, args, None)
+}
+
 pub fn save(photo: &Path, args: &Value) -> Result<Value, String> {
     let mut file = Sidecar::load(photo)?;
     let recipe = Recipe::parse(args["recipe"].clone())?;
@@ -498,36 +565,45 @@ pub fn save(photo: &Path, args: &Value) -> Result<Value, String> {
     if let Some(profile) = args.get("profile") {
         file.select_profile(profile.as_str().ok_or("Invalid profile name")?)?;
     }
+    let output = file.output.clone();
+    publish(&input, &output, recipe, args, Some(file))
+}
+
+fn publish(
+    input: &Path,
+    output: &Path,
+    recipe: Recipe,
+    args: &Value,
+    edit: Option<Sidecar>,
+) -> Result<Value, String> {
     let data = args.get("jpeg").ok_or("Missing JPEG data")?;
-    let output = file.output;
     let name = output.file_name().unwrap().to_string_lossy();
     let mut previous = None;
-    match fs::symlink_metadata(&output) {
+    match fs::symlink_metadata(output) {
         Ok(meta) => {
             if !meta.is_file()
                 || meta.permissions().readonly()
-                || !crate::storage::can_replace(&output)
+                || !crate::storage::can_replace(output)
             {
                 return Err(format!(
                     "Cannot replace {name}. Check file permissions or links."
                 ));
             }
-            // A source symlink can resolve to its own proposed output.
-            if input.is_symlink()
-                && fs::canonicalize(&input).map_err(|e| e.to_string())?
-                    == fs::canonicalize(&output).map_err(|e| e.to_string())?
+            // Aliases and case-insensitive paths may point to the source itself.
+            if fs::canonicalize(input).map_err(|e| e.to_string())?
+                == fs::canonicalize(output).map_err(|e| e.to_string())?
             {
                 return Err("The JPEG destination is the source image".into());
             }
-            let revision = outcome::revision(&output);
+            let revision = outcome::revision(output);
             if args.get("replace").is_none() {
                 return Ok(json!({"conflict": {"name": name, "revision": revision}}));
             }
             if args["replace"] != revision {
                 return Err(format!("{name} changed. Review it and try again."));
             }
-            previous = Some(photo_io::bytes(&output).map_err(|e| e.to_string())?);
-            if outcome::revision(&output) != revision {
+            previous = Some(photo_io::bytes(output).map_err(|e| e.to_string())?);
+            if outcome::revision(output) != revision {
                 return Err(format!("{name} changed during save."));
             }
         }
@@ -535,6 +611,20 @@ pub fn save(photo: &Path, args: &Value) -> Result<Value, String> {
         Err(e) => return Err(format!("Cannot check {name}: {e}")),
     }
     let jpeg = decode_export(data, &recipe)?;
+    if let Some(file) = edit {
+        publish_edit(file, recipe, &jpeg, previous.as_deref())?;
+    } else {
+        photo_write::replace_file(output, &jpeg, previous.as_deref())?;
+    }
+    Ok(json!({"exported":name, "exportedPath":folders::ui_path(output)}))
+}
+
+fn publish_edit(
+    mut file: Sidecar,
+    recipe: Recipe,
+    jpeg: &[u8],
+    previous: Option<&[u8]>,
+) -> Result<(), String> {
     let value = json!(recipe);
     let changed = file.doc.recipes.get(&file.key) != Some(&value);
     let yaml = if changed {
@@ -551,7 +641,8 @@ pub fn save(photo: &Path, args: &Value) -> Result<Value, String> {
         None
     };
 
-    if let Err(err) = photo_write::replace_file(&output, &jpeg, previous.as_deref()) {
+    if let Err(err) = photo_write::replace_file(&file.output, jpeg, previous) {
+        let name = file.output.file_name().unwrap().to_string_lossy();
         // Two separate renames cannot be atomic. Undo our recipe change only
         // if the sidecar still contains exactly the bytes we published.
         if let Some(yaml) = yaml
@@ -564,7 +655,7 @@ pub fn save(photo: &Path, args: &Value) -> Result<Value, String> {
         }
         return Err(format!("Could not save {name}: {err}"));
     }
-    Ok(json!({"exported":name, "exportedPath":folders::ui_path(&output)}))
+    Ok(())
 }
 
 fn restore_sidecar(path: &Path, original: Option<&[u8]>, written: &[u8]) -> Result<(), String> {
@@ -592,6 +683,62 @@ mod tests {
             {"op":"rotate","degrees":90.0},
             {"op":"crop","aspectRatio":"1:1","x":0.0,"y":12.5,"width":360.0,"height":360.0}
         ]}})
+    }
+
+    #[test]
+    fn render_restores_a_missing_named_export_without_rewriting_yaml() {
+        let (_temp, dir) = crate::test_dir();
+        let original = dir.join("A.v1.jpg");
+        let named = dir.join("A.v1.web.jpg");
+        let path = dir.join("A.v1.detail.print.amba");
+        let output = dir.join("A.v1.detail.print.jpeg");
+        fs::write(&original, b"photo").unwrap();
+        fs::write(&named, b"input").unwrap();
+        let mut args = export_args(&original);
+        args["recipe"]["source"] = json!("web.jpg");
+        let yaml = format!(
+            "# keep\nversion: 2\nrecipes:\n  detail.print.jpeg: {}\n",
+            args["recipe"]
+        );
+        fs::write(&path, &yaml).unwrap();
+        let job = prepare_render(&path).unwrap();
+        assert_eq!(job["sourcePath"], folders::ui_path(&named));
+        args["revision"] = job["revision"].clone();
+        assert_eq!(
+            render(&path, &args).unwrap()["exportedPath"],
+            folders::ui_path(&output)
+        );
+        let existing = fs::read(&output).unwrap();
+        args["replace"] = render(&path, &args).unwrap()["conflict"]["revision"].clone();
+        fs::write(&path, format!("{yaml}# edited\n")).unwrap();
+        assert!(render(&path, &args).is_err());
+        fs::write(&path, &yaml).unwrap();
+        fs::write(&named, "changed input").unwrap();
+        assert!(render(&path, &args).is_err());
+        assert_eq!(fs::read(&output).unwrap(), existing);
+        assert_eq!(fs::read_to_string(path).unwrap(), yaml);
+        assert_eq!(fs::read(original).unwrap(), b"photo");
+    }
+
+    #[test]
+    fn render_requires_a_matching_export_and_a_separate_input() {
+        let (_temp, dir) = crate::test_dir();
+        let photo = dir.join("A.jpg");
+        let path = dir.join("A.square.amba");
+        fs::write(&photo, b"photo").unwrap();
+        let mut args = export_args(&photo);
+        for (key, source) in [
+            ("other.jpg", "jpg"),
+            ("square.jpg", "../B.jpg"),
+            ("square.jpg", "square.jpg"),
+            ("square.jpg", "missing.jpg"),
+        ] {
+            args["recipe"]["source"] = json!(source);
+            let doc = json!({"version": 2, "recipes": { (key): &args["recipe"] }});
+            fs::write(&path, doc.to_string()).unwrap();
+            assert!(prepare_render(&path).is_err());
+        }
+        assert!(!path.with_extension("jpg").exists());
     }
 
     #[test]

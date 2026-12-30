@@ -1,5 +1,6 @@
 // Run against a production build on a private display (xvfb-run -a npm run test:gui).
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
@@ -293,6 +294,64 @@ try {
     assert.equal(pixels.width, 360);
     assert.equal(pixels.height, 360);
     assert(pixels.top[2] > 220 && pixels.bottom[0] > 220);
+    // Rebuild a missing export from the recipe alone, including outside a display session.
+    const renderDir = folder();
+    const settings = path.join(renderDir, "Õhtu #1.crop.amba");
+    const result = path.join(renderDir, "Õhtu #1.crop.jpg");
+    fs.copyFileSync(source, path.join(renderDir, "Õhtu #1.ARW.jpg"));
+    const yaml = "# keep this comment\n" + firstRecipe;
+    fs.writeFileSync(settings, yaml);
+    const cliEnv = { ...env };
+    if (process.platform === "linux") delete cliEnv.DISPLAY;
+    const render = (...args) => spawnSync(packaged || electron, [
+      ...(packaged ? [] : [process.cwd()]), ...flags.filter(arg => !arg.startsWith("--ozone-platform")),
+      "--user-data-dir=" + path.join(root, "render-profile"), ...args, "--", path.basename(settings),
+    ], { env: cliEnv, cwd: renderDir, timeout: 20000, encoding: "utf8" });
+    const cli = render();
+    assert.equal(cli.status, 0, cli.stderr);
+    assert(cli.stdout.includes(path.basename(result)));
+    const cliJpeg = fs.readFileSync(result);
+    const conflict = render();
+    assert.equal(conflict.status, 1);
+    assert.match(conflict.stderr, /--force/);
+    assert.deepEqual(fs.readFileSync(result), cliJpeg);
+    assert.equal(render("--force").status, 0);
+    assert.equal(fs.readFileSync(settings, "utf8"), yaml);
+    fs.unlinkSync(result);
+    fs.writeFileSync(settings, yaml.replace("640", "641"));
+    const stale = render();
+    assert.equal(stale.status, 1);
+    assert.match(stale.stderr, /dimensions changed/);
+    assert(!fs.existsSync(result));
+    fs.writeFileSync(settings, yaml);
+    await navigate(renderDir);
+    await cards.first().dblclick();
+    const recipeRow = page.locator('.tree-label[title="Õhtu #1.crop.amba"]');
+    await recipeRow.click({ button: "right" });
+    await page.getByRole("button", { name: "Render JPG", exact: true }).click();
+    await checkViewer("Õhtu #1.crop.jpg");
+    await checkSplit(true);
+    assert.deepEqual(fs.readFileSync(result), rendered);
+    assert.equal(fs.readFileSync(settings, "utf8"), yaml);
+    await app.evaluate(({ dialog }) => {
+      globalThis.prevPrompt = dialog.showMessageBox;
+      dialog.showMessageBox = async (_window, options) => {
+        globalThis.renderPrompt = options.message;
+        return { response: 1 };
+      };
+    });
+    await recipeRow.dblclick();
+    await page.locator(".text-viewer code").click({ button: "right" });
+    await page.getByRole("button", { name: "Render JPG", exact: true }).click();
+    await checkViewer("Õhtu #1.crop.jpg");
+    assert.equal(await app.evaluate(() => globalThis.renderPrompt), "Replace Õhtu #1.crop.jpg?");
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.prevPrompt; });
+    assert.equal(fs.readFileSync(settings, "utf8"), yaml);
+    await key("Escape");
+    await navigate(exportDir);
+    await page.locator('img[alt="DSC01260.crop.jpg"]').dblclick();
+    await checkViewer("DSC01260.crop.jpg");
+    console.log("PASS Render JPG and command line rebuild an export without changing its settings");
     for (const original of ["DSC01260.ARW", "DSC01260.ARW.jpg"]) {
       await page.locator(`.tree-label[title="${original}"]`).click();
       await checkViewer("DSC01260.ARW.jpg");

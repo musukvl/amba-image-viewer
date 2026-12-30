@@ -39,6 +39,7 @@ export function loadingHistogramStatus(name: string): string {
 }
 
 export const OPERATION_ORDER = [
+  "render",
   "folder",
   "thumbnails",
   "gps",

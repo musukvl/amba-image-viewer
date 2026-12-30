@@ -4,6 +4,16 @@ import { pathToFileURL } from "node:url";
 import { parseLaunch } from "../electron/launch.ts";
 
 describe("desktop command line", () => {
+  it("renders a named export with optional explicit replacement", () => {
+    const file = "photos/Õhtu #1.detail.print.AMBA";
+    expect(parseLaunch(["electron", ".", "--", file], true)).toMatchObject({
+      launchPath: path.resolve(file), render: true, force: false,
+    });
+    expect(parseLaunch(["Amba", "--force", pathToFileURL(file).href], false))
+      .toMatchObject({ render: true, force: true });
+    expect(parseLaunch(["Amba", "photo.amba.jpg"], false).render).toBe(false);
+  });
+
   it("skips Electron's app argument and flags without restoring a bogus folder", () => {
     expect(parseLaunch(["electron", ".", "--no-sandbox"], true).launchPath).toBeUndefined();
     expect(parseLaunch(["electron", "--inspect=0", ".", "--", "a.PnG"], true).launchPath)

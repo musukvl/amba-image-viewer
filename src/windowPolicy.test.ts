@@ -12,10 +12,14 @@ it("always uses the bundled page in production and only local HTTP in developmen
 it("keeps viewer and editor commands bound to the application document", () => {
   const entry = "file:///app/index.html";
   expect(acceptsCommand("viewer", entry, entry, "open_folder")).toBe(true);
-  for (const command of ["read_text_preview", "read_crop", "save_crop"]) {
+  for (const command of ["read_text_preview", "read_crop", "save_crop", "prepare_render", "render_jpg"]) {
     expect(acceptsCommand("viewer", entry, entry, command)).toBe(true);
     expect(acceptsCommand("editor", entry, entry, command)).toBe(false);
   }
+  expect(acceptsCommand("viewer", entry, entry, "render_done")).toBe(false);
+  expect(acceptsCommand("render", entry + "?render", entry, "render_done")).toBe(true);
+  expect(acceptsCommand("render", entry + "?render", entry, "save_crop")).toBe(false);
+  expect(acceptsCommand("render", entry + "?render", entry, "delete_paths")).toBe(false);
   expect(acceptsCommand("viewer", entry, entry, "open_in_file_manager")).toBe(true);
   expect(acceptsCommand("editor", entry, entry, "open_in_file_manager")).toBe(false);
   expect(acceptsCommand("viewer", entry, entry, "open_ai_chat")).toBe(true);

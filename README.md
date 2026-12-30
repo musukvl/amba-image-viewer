@@ -67,8 +67,12 @@ After installing the Debian package, run
 ```bash
 amba-image-viewer ~/Pictures
 amba-image-viewer "Photos/holiday 01.jpg"
+amba-image-viewer "Photos/DSC01260.square.amba"
+amba-image-viewer --force "Photos/DSC01260.square.amba"
 amba-image-viewer --version
 ```
+
+Passing a version 2 `.amba` file renders the JPEG beside it and exits without opening the gallery. The command prints the output path on success and returns a nonzero exit code on failure. Use `--force` before the path to replace an existing export. Open the file from the tree inside Amba to preview its YAML.
 
 In PowerShell, use the installed executable. Adjust the path if you chose a different install location.
 
@@ -97,6 +101,7 @@ Drag the frame to move it or use the eight handles to resize it. Choose **Free**
 - The JPEG uses the crop’s pixel dimensions at 95% quality, independent of viewer zoom. Transparent areas become white. The copy does not inherit the original EXIF or XMP. For RAW without a companion JPEG, export uses the embedded preview.
 - Opening the RAW or its companion JPEG always shows the full preview. The original, its XMP and its thumbnail stay unchanged.
 - **Save** always renders from the input shown in the header. Keep the source and settings alongside the exported JPEG to resume editing.
+- To rebuild a JPEG after updating the source or deleting the export, right-click its `.amba` file and choose **Render JPG**. Amba asks before replacing an existing JPEG and opens the result. Both the menu and the command line preserve the saved extension (`.jpg` or `.jpeg`) and leave the YAML untouched. The input must still match the recorded pixel dimensions.
 
 The `.amba` file stores export settings in UTF-8 YAML and shares the JPEG’s stem. For example, `DSC06315.square.amba` records how to render `DSC06315.square.jpg` from `DSC06315.ARW.jpg`. Names are relative to the shot so renaming it preserves the link. Include the recipe and source when moving an editable crop. Cropping a named image such as `DSC06315.web.jpg` creates `DSC06315.web.crop.amba` and `DSC06315.web.crop.jpg`.
 

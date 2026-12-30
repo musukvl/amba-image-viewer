@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { desktopAvailable, errorMessage, loadAppInfo, loadShellSettings, resolveStartupFolder,
-  openAiChat, openDefault, openFolder, openInFileManager, openPositionEditor, openWith } from "./backend";
+  openAiChat, openDefault, openFolder, openInFileManager, openPositionEditor, openWith, renderJpg } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
 import { useFolderMap, useMapScan } from "./useFolderMap";
 import { canOpenInFileManager, oneDriveRoot } from "./storage";
@@ -294,6 +294,25 @@ function App() {
     if (menuFile) void open(menuFile.path).catch((err) => notify(errorMessage(err), true));
   }
 
+  async function showExport(name: string, path: string) {
+    if (gallery.active && !matches.has(path)) gallery.setFilter(noFilter);
+    const folder = await navigateTo(currentFolder, { path, mode: "open", scope: "row" });
+    if (!folder) return;
+    if (folder.entries.some(entry => entry.path === path)) notify(`Saved ${name}`);
+    else notify(`Saved ${name}, but could not open it.`, true);
+  }
+
+  async function renderSettings(path: string) {
+    const stillHere = captureDestination(currentFolder);
+    setOperation("render", "Rendering JPG…");
+    try {
+      const saved = await renderJpg(path);
+      if (saved && stillHere()) await showExport(saved.exported, saved.exportedPath);
+    } finally {
+      setOperation("render", null);
+    }
+  }
+
   useLayoutEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
@@ -550,13 +569,7 @@ function App() {
             ) : (
               <ImageViewer
                 path={readOnly ? undefined : preview?.path}
-                onExported={async (name, path) => {
-                  if (gallery.active && !matches.has(path)) gallery.setFilter(noFilter);
-                  const folder = await navigateTo(currentFolder, { path, mode: "open", scope: "row" });
-                  if (!folder) return;
-                  if (folder.entries.some(entry => entry.path === path)) notify(`Saved ${name}`);
-                  else notify(`Saved ${name}, but could not open it.`, true);
-                }}
+                onExported={showExport}
                 src={image.data}
                 error={image.error}
                 canGoPrevious={selectedImageIndex > 0}
@@ -643,6 +656,8 @@ function App() {
           fileName={menuFile?.name}
           onOpen={() => openMenuFile(openDefault)}
           onOpenWith={() => openMenuFile(openWith)}
+          onRenderJpg={menuFile && /\.amba$/i.test(menuFile.name) && !operations.render
+            ? () => openMenuFile(renderSettings) : undefined}
           onOpenInFileManager={menuTarget && canOpenInFileManager(menuTarget.path) ? () => {
             setMenu(null);
             const action = menuTarget.isDir ? "open folder" : "show file";

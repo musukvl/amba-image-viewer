@@ -1,5 +1,7 @@
 import { app, BrowserWindow, dialog, Menu, ipcMain, nativeImage, shell } from "electron";
 import { stat } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { acceptsCommand, commands, externalMapLink, LiveWindow, viewerEntry, type Role } from "./window-policy.js";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,12 +23,26 @@ if (launch.version) {
 }
 const here = path.dirname(fileURLToPath(import.meta.url));
 const backend = new BackendProcess();
+const renderOnly = launch.render && !statSync(launch.launchPath, { throwIfNoEntry: false })?.isDirectory();
 
-app.commandLine.appendSwitch("ignore-gpu-blocklist");
-app.commandLine.appendSwitch("enable-gpu-rasterization");
-app.commandLine.appendSwitch("enable-webgl");
-if (process.platform === "linux" && process.env.OZONE_PLATFORM) {
-  app.commandLine.appendSwitch("ozone-platform", process.env.OZONE_PLATFORM);
+if (renderOnly) {
+  // Linux chooses its display backend before loading this module. Start the
+  // renderer with the headless platform even when launched from a desktop.
+  if (process.platform === "linux" && app.commandLine.getSwitchValue("ozone-platform") !== "headless") {
+    const args = process.argv.slice(1).filter(arg => !arg.startsWith("--ozone-platform="));
+    const child = spawnSync(process.execPath, ["--ozone-platform=headless", "--disable-gpu", ...args],
+      { stdio: "inherit" });
+    if (child.error) console.error(child.error.message);
+    process.exit(child.status ?? 1);
+  }
+  app.disableHardwareAcceleration();
+} else {
+  app.commandLine.appendSwitch("ignore-gpu-blocklist");
+  app.commandLine.appendSwitch("enable-gpu-rasterization");
+  app.commandLine.appendSwitch("enable-webgl");
+  if (process.platform === "linux" && process.env.OZONE_PLATFORM) {
+    app.commandLine.appendSwitch("ozone-platform", process.env.OZONE_PLATFORM);
+  }
 }
 // XWayland can report one-second GLX refresh intervals. Keep Chromium's
 // frame limiter but avoid blocking viewer frames on that driver estimate.
@@ -123,8 +139,15 @@ function broadcast(eventName: string, payload: unknown): void {
   }
 }
 
+function finishRender(output?: string, error?: string) {
+  backend.stop();
+  if (output) console.log(output);
+  else console.error(error || "Could not render the JPEG.");
+  app.exit(output ? 0 : 1);
+}
+
 app.whenReady().then(() => {
-  installLinuxDesktopIcon();
+  if (!renderOnly) installLinuxDesktopIcon();
   const settings = shellSettings(app.getPath("appData"));
   let watching = Promise.resolve();
   const positions = new PositionCache();
@@ -132,14 +155,22 @@ app.whenReady().then(() => {
   backend.on("folder-changed", (payload) => broadcast("folder-changed", payload));
   backend.on("folder-watch-error", (payload) => broadcast("folder-watch-error", payload));
 
-  ipcMain.handle("amba:invoke", async (_event, cmd: string, args: Record<string, unknown>) => {
+  async function invoke(_event: Electron.IpcMainInvokeEvent, cmd: string, args: Record<string, unknown>) {
     const sender = BrowserWindow.fromWebContents(_event.sender);
-    const role = sender && (sender === viewer.current ? "viewer" : sender === positionEditor.current ? "editor" : null);
+    const role = sender && (sender === viewer.current ? (renderOnly ? "render" : "viewer")
+      : sender === positionEditor.current ? "editor" : null);
     const frame = _event.senderFrame;
     if (!role || !frame || frame !== _event.sender.mainFrame ||
         !acceptsCommand(role, frame.url, entry, cmd) ||
         !args || typeof args !== "object" || Array.isArray(args)) {
       throw new Error("Unauthorized desktop request");
+    }
+    if (role === "render") {
+      if (cmd === "render_done") {
+        finishRender(args.output as string, args.error as string);
+        return;
+      }
+      if (cmd === "prepare_render" || cmd === "render_jpg") args = { ...args, path: launch.launchPath };
     }
     if (cmd === "load_shell_settings") {
       return { ...await settings.load(), launchPath: launch.launchPath };
@@ -147,12 +178,16 @@ app.whenReady().then(() => {
     if (cmd === "save_shell_state") {
       return settings.save(args);
     }
-    if (cmd === "save_crop") {
+    if (cmd === "save_crop" || cmd === "render_jpg") {
       const { path, revision, profile, recipe, jpeg } = args;
       if (!(jpeg instanceof ArrayBuffer) || !sender) throw new Error("Missing rendered JPEG");
       const request = { path, revision, profile, recipe, jpeg: Buffer.from(jpeg).toString("base64") };
       const result = await backend.invoke(cmd, request) as { conflict?: { name: string; revision: string } };
       if (!result.conflict) return result;
+      if (role === "render") {
+        if (!launch.force) throw new Error(`${result.conflict.name} already exists. Use --force to replace it.`);
+        return backend.invoke(cmd, { ...request, replace: result.conflict.revision });
+      }
       // Only a native confirmation can authorize replacing this exact revision.
       const choice = await dialog.showMessageBox(sender, {
         type: "warning", buttons: ["Cancel", "Replace"], defaultId: 0, cancelId: 0,
@@ -309,9 +344,23 @@ app.whenReady().then(() => {
       return viewerReads.change(() => backend.invoke(cmd, args));
     }
     return backend.invoke(cmd, args);
-  });
+  }
+
+  ipcMain.handle("amba:invoke", renderOnly
+    ? (...args: Parameters<typeof invoke>) => invoke(...args).catch(error => finishRender(undefined, error.message))
+    : invoke);
 
   Menu.setApplicationMenu(null);
+  if (renderOnly) {
+    // Use the same Chromium image decoder and canvas as Edit without starting the gallery.
+    const worker = new BrowserWindow({ show: false, webPreferences: preferences("render") });
+    viewer.register(worker);
+    restrictWindow(worker);
+    worker.webContents.once("render-process-gone", (_, details) =>
+      finishRender(undefined, `Render process stopped: ${details.reason}`));
+    void worker.loadURL(entry + "?render").catch(error => finishRender(undefined, error.message));
+    return;
+  }
   const window = createWindow();
   window.webContents.once("did-finish-load", () => {
     console.log("Amba GPU status", app.getGPUFeatureStatus());

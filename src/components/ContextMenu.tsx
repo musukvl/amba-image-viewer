@@ -15,6 +15,7 @@ type ContextMenuProps = {
   fileName?: string;
   onOpen: () => void;
   onOpenWith: () => void;
+  onRenderJpg?: () => void;
   onOpenInFileManager?: () => void;
   onOpenAiChat?: (app: AiApp) => void;
   onCopy: () => void;
@@ -45,6 +46,7 @@ export function ContextMenu({
   fileName,
   onOpen,
   onOpenWith,
+  onRenderJpg,
   onOpenInFileManager,
   onOpenAiChat,
   onCopy,
@@ -72,6 +74,7 @@ export function ContextMenu({
             <FileName name={fileName} className="open-file-name" />
           </button>
           <button type="button" className="open-with" onClick={onOpenWith}>Open with…</button>
+          {onRenderJpg && <button type="button" disabled={readOnly} onClick={onRenderJpg}>Render JPG</button>}
         </>
       )}
       {onOpenInFileManager && (
