@@ -30,7 +30,17 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx tsc -p electron/tsconfig.json
       - run: npm test
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' || runner.os == 'macOS'
+        id: build
         run: npm run build
+      - name: Check Amba file URLs against the native macOS pasteboard
+        if: runner.os == 'macOS'
+        run: |
+          osacompile -o "$RUNNER_TEMP/finder-clipboard.scpt" scripts/finder-clipboard.applescript
+          npm run test:pasteboard
+      - name: Test file exchange with Finder on the macOS runner
+        if: "!cancelled() && runner.os == 'macOS' && steps.build.outcome == 'success'"
+        timeout-minutes: 3
+        run: npm run test:finder
       - if: runner.os == 'Linux'
         run: xvfb-run -a npm run smoke
