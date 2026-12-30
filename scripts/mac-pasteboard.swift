@@ -14,22 +14,22 @@ func filePaths() -> [String] {
 
 switch CommandLine.arguments[1] {
 case "write":
-    // Materialize each public.file-url before this short-lived writer exits.
-    let items = paths.map { path in
-        let item = NSPasteboardItem()
-        let url = URL(fileURLWithPath: path)
-        precondition(item.setString(url.absoluteString, forType: .fileURL))
-        return item
-    }
+    // Keep the owner available to serve all representations until Amba pastes.
     board.clearContents()
-    guard board.writeObjects(items) else { exit(1) }
+    guard board.writeObjects(paths.map { NSURL(fileURLWithPath: $0) }) else { exit(1) }
+    let generation = board.changeCount
+    let deadline = Date().addingTimeInterval(60)
+    while board.changeCount == generation && Date() < deadline {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
 case "check":
     let deadline = Date().addingTimeInterval(10)
     while filePaths() != paths {
         if Date() > deadline {
             let actual = filePaths()
+            let itemCount = board.pasteboardItems?.count ?? 0
             let matches = actual.filter { paths.contains($0) }.count
-            fputs("Expected \(paths.count) test file URLs, got \(actual.count) with \(matches) matches.\n", stderr)
+            fputs("Expected \(paths.count) test file URLs, found \(itemCount) pasteboard items, got \(actual.count) with \(matches) matches.\n", stderr)
             exit(1)
         }
         Thread.sleep(forTimeInterval: 0.1)

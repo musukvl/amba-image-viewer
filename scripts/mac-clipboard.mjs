@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -38,7 +38,7 @@ async function verifyFiles(dir) {
   }
 }
 
-let app;
+let app, writer;
 try {
   for (const dir of [source, exchange, destination]) fs.mkdirSync(dir);
   for (const [name, bytes] of fixtures) fs.writeFileSync(path.join(source, name), bytes);
@@ -69,7 +69,7 @@ try {
     finder("copy");
   } else {
     for (const [name, bytes] of fixtures) fs.writeFileSync(path.join(exchange, name), bytes);
-    board("write", exchange);
+    writer = spawn(tool, ["write", ...files(exchange)], { stdio: "inherit" });
   }
   board("check", exchange);
   await app.evaluate(({ app, BrowserWindow }) => {
@@ -98,6 +98,7 @@ try {
       board("clear", source);
     }
   } finally {
+    writer?.kill();
     await app?.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
