@@ -8,13 +8,14 @@ use clipboard_win::{Clipboard, empty, formats, is_format_avail, raw, register_fo
 use crate::{folders, ops};
 
 #[derive(Default)]
+#[cfg_attr(windows, derive(Clone))]
 pub struct FileClipboard {
     // On X11 the owner must keep serving the file list after Copy returns.
     #[cfg(not(windows))]
     handle: Mutex<Option<Clipboard>>,
     // Only the exact cut published by this process may be consumed by Amba.
     #[cfg(windows)]
-    cut_sequence: Mutex<Option<u32>>,
+    cut_sequence: std::sync::Arc<Mutex<Option<u32>>>,
 }
 
 impl FileClipboard {
@@ -46,7 +47,20 @@ impl FileClipboard {
             return Err("Selection requires the internal clipboard".into());
         }
         #[cfg(windows)]
-        return self.write_windows(&paths, cut);
+        {
+            let sequence = self.write_windows(&paths, cut)?;
+            if let Some(id) = sequence {
+                let clipboard = self.clone();
+                if let Err(err) = std::thread::Builder::new()
+                    .name("clipboard-cut".into())
+                    .spawn(move || clipboard.watch_cut(id, paths))
+                {
+                    self.check_cut(id, true)?;
+                    return Err(err.to_string());
+                }
+            }
+            Ok(sequence)
+        }
         #[cfg(not(windows))]
         self.access(|clipboard| clipboard.set().file_list(&paths))
             .map(|_| None)
@@ -82,6 +96,46 @@ impl FileClipboard {
             *owned = Some(sequence.get());
         }
         Ok(*owned)
+    }
+
+    #[cfg(windows)]
+    fn watch_cut(&self, sequence: u32, paths: Vec<PathBuf>) {
+        use notify::{RecursiveMode, Watcher};
+        use std::{collections::HashSet, sync::mpsc, time::Duration};
+
+        // Explorer can move CF_HDROP files without changing the clipboard.
+        // Watch the original directories even if the viewer navigates away.
+        let parents: HashSet<_> = paths.iter().filter_map(|path| path.parent()).collect();
+        let (wake, events) = mpsc::sync_channel(1);
+        let mut watcher = notify::recommended_watcher(move |_| {
+            let _ = wake.try_send(());
+        })
+        .ok();
+        let watching = watcher.as_mut().is_some_and(|watcher| {
+            parents
+                .iter()
+                .all(|dir| watcher.watch(dir, RecursiveMode::NonRecursive).is_ok())
+        });
+        while seq_num().map(|n| n.get()) == Some(sequence) {
+            // Check immediately after subscribing to cover a very fast paste.
+            if sources_gone(&paths) && parents.iter().all(|dir| dir.is_dir()) {
+                // check_cut compares again with the clipboard open. If another
+                // process has it locked, retry without holding the clipboard.
+                if self.check_cut(sequence, true).is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            if watching {
+                if events.recv_timeout(Duration::from_secs(2)).is_ok() {
+                    // Coalesce bursts from moving several files as one batch.
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
     }
 
     #[cfg(windows)]
@@ -134,5 +188,36 @@ impl FileClipboard {
             .collect::<Vec<_>>();
         // The UI handles conflicts one at a time. Collapse paired files before that loop.
         Ok(ops::independent_sources(&sources))
+    }
+}
+
+#[cfg(any(windows, test))]
+fn sources_gone(paths: &[PathBuf]) -> bool {
+    !paths.is_empty() && paths.iter().all(|path| {
+        matches!(path.symlink_metadata(), Err(err) if err.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_finishes_only_after_all_sources_leave_their_original_paths() {
+        let (_root, dir) = crate::test_dir();
+        let paths = [
+            dir.join("photo.jpg"),
+            dir.join("photo.xmp"),
+            dir.join("album"),
+        ];
+        std::fs::write(&paths[0], b"jpg").unwrap();
+        std::fs::write(&paths[1], b"xmp").unwrap();
+        std::fs::create_dir(&paths[2]).unwrap();
+        assert!(!sources_gone(&[]));
+        for (i, source) in paths.iter().enumerate() {
+            assert!(!sources_gone(&paths));
+            std::fs::rename(source, dir.join(format!("moved-{i}"))).unwrap();
+        }
+        assert!(sources_gone(&paths));
     }
 }

@@ -814,6 +814,27 @@ recipes:
     assert.deepEqual(fs.readdirSync(dir).sort(), ["destination", "source.jpg"]);
     console.log("PASS file and folder menus hide inapplicable actions and target the clicked folder");
   }
+  if (process.platform === "win32") {
+    // Explorer moves the files without going through Amba's transfer controller.
+    const source = folder("external.jpg", "external.xmp");
+    const target = folder();
+    await navigate(source);
+    await cards.first().click();
+    await key("Control+x");
+    await page.getByText("1 item ready to move", { exact: true }).waitFor();
+    await navigate(target);
+    const effect = () => app.evaluate(({ clipboard }) => clipboard.readBuffer("Preferred DropEffect")[0]);
+    fs.renameSync(path.join(source, "external.jpg"), path.join(target, "external.jpg"));
+    await cards.first().waitFor();
+    assert.equal(await effect(), 2, "the sidecar has not moved yet");
+    fs.renameSync(path.join(source, "external.xmp"), path.join(target, "external.xmp"));
+    await page.waitForFunction(async () => (await window.amba.invoke("read_clipboard_files", {})).length === 0);
+    assert.equal(await effect(), undefined);
+    await key("Control+v");
+    await page.getByText("No files on the clipboard", { exact: true }).waitFor();
+    assert.deepEqual(fs.readdirSync(target).sort(), ["external.jpg", "external.xmp"]);
+    console.log("PASS Windows releases the cut after the full external move and a second paste is empty");
+  }
   const parent = folder("preview.jpg");
   const child = path.join(parent, "Фото & #1");
   fs.mkdirSync(child);
