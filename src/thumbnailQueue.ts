@@ -1,7 +1,7 @@
 import type { FolderEntry, ThumbnailResult } from "./types";
 
-type Work = { path: string; revision: string; source: string };
-type Read<T> = (source: string, revision: string) => Promise<T>;
+type Work = { path: string; revision: string; source: string; size?: number };
+type Read<T> = (source: string, revision: string, size?: number) => Promise<T>;
 
 export function prioritize(entries: FolderEntry[], first: number, last: number) {
   return [...entries.slice(first, last), ...entries.slice(0, first), ...entries.slice(last)];
@@ -24,7 +24,7 @@ export class ViewportQueue<T> {
     this.wanted.clear();
     this.waiting.clear();
     for (const item of items) {
-      const key = JSON.stringify([item.source, item.revision]);
+      const key = JSON.stringify([item.source, item.revision, item.size]);
       const group = this.wanted.get(key) ?? [];
       group.push(item);
       this.wanted.set(key, group);
@@ -43,7 +43,7 @@ export class ViewportQueue<T> {
     for (const [key, [item]] of this.waiting) {
       if (this.active.size >= this.limit) break;
       this.waiting.delete(key);
-      const read = this.read(item.source, item.revision);
+      const read = this.read(item.source, item.revision, item.size);
       this.active.set(key, read);
       void read.catch(err => this.failure(item, err)).then(result => {
         this.active.delete(key);

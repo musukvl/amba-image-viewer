@@ -25,3 +25,21 @@ it("replaces queued SMB rows, reuses active previews and starts visible before o
   expect(deliver).toHaveBeenCalledTimes(1);
   queue.clear();
 });
+
+it("does not deliver an older in-flight preview after zooming", async () => {
+  const small = Promise.withResolvers<ThumbnailResult>();
+  const large = Promise.withResolvers<ThumbnailResult>();
+  const queue = new ThumbnailQueue((_, __, size) => size === 256 ? small.promise : large.promise);
+  const item = { path: "a.jpg", source: "a.jpg", revision: "1" };
+  const deliver = vi.fn();
+  const done = vi.fn();
+  queue.update([{ ...item, size: 256 }], deliver, done);
+  queue.update([{ ...item, size: 512 }], deliver, done);
+  const result = { path: item.path, url: "large", source: "os", error: null } as const;
+  large.resolve(result);
+  await vi.waitFor(() => expect(deliver).toHaveBeenCalledWith({ ...item, size: 512 }, result));
+  small.resolve({ ...result, url: "small" });
+  await small.promise;
+  await Promise.resolve();
+  expect(deliver).toHaveBeenCalledTimes(1);
+});

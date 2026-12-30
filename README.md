@@ -46,6 +46,8 @@ Pass a supported image path on the command line or paste it into **Path** to ope
 
 Use the buttons at the right of the gallery header to switch from **Tiles** (the default) to **Content**. Each Content row shows a preview, filename, rating, capture date, GPS link and shot settings. **Filter** lets you combine part of a filename, GPS status and an exact rating. Choose **None** for unrated photos. Closing the filter bar keeps filters active. **Clear** or opening another folder resets them.
 
+In **Tiles**, hold **Ctrl** and scroll the mouse wheel to resize previews. Opening another folder restores the default size. Scrolling without Ctrl moves through the folder.
+
 Open **⋯** next to Refresh in the file tree. **Show hidden** (`Ctrl+H`) toggles hidden files and folders in the tree and gallery. Amba remembers your choice between launches. **Collapse all** folds the tree while keeping the current folder or image open.
 
 Expand **Network** to see SMB computers and their shared folders. Opening an `smb://` address expands Network automatically. Use **Refresh** to search for computers again.
@@ -215,7 +217,7 @@ flowchart TB
 - Bundle identifier: `com.amba.imageviewer`
 - PixiJS image viewer
 - Vanilla OpenStreetMap tiles
-- JPEG thumbnails use embedded previews, OS thumbnails when available and a generated temporary cache.
+- On Linux, Tiles prefers cached system thumbnails at 256, 512 or 1024 pixels. Amba generates missing sizes for local JPEGs. Network folders can use smaller embedded or remote previews.
 
 ## Prerequisites
 

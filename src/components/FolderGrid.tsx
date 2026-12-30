@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { prioritize } from "../thumbnailQueue";
 import { AMBA_DRAG_TYPE } from "../format";
 import { FileName } from "./FileName";
@@ -12,7 +12,9 @@ type FolderGridProps = {
   emptyMessage: string;
   entries: FolderEntry[];
   previewName: (entry: FolderEntry) => string;
-  onVisible?: (entries: FolderEntry[]) => void;
+  onVisible: (viewport: { entries: FolderEntry[]; size?: number }) => void;
+  zoom: number;
+  onZoom: (zoom: number) => void;
   selectedPaths: Set<string>;
   previewKeys: Map<string, string>;
   thumbnails: Record<string, ThumbnailResult | undefined>;
@@ -22,9 +24,10 @@ type FolderGridProps = {
   onDragStartItem?: (path: string, event: DragEvent<HTMLElement>) => void;
 };
 
-const MIN_CARD_WIDTH = 124;
+const PREVIEW_WIDTHS = [112, 160, 200, 240, 320, 400, 512, 640, 800, 960];
+export const DEFAULT_GRID_ZOOM = PREVIEW_WIDTHS.indexOf(240);
 const GRID_GAP = 10;
-const CARD_HEIGHT = 124;
+const CONTENT_HEIGHT = 124;
 const OVERSCAN_ROWS = 2;
 
 function thumbnailBody(name: string, thumb: ThumbnailResult | undefined) {
@@ -51,6 +54,8 @@ export function FolderGrid({
   entries,
   previewName,
   onVisible,
+  zoom,
+  onZoom,
   selectedPaths,
   thumbnails,
   previewKeys,
@@ -85,14 +90,42 @@ export function FolderGrid({
   }, [entries.length]);
 
   const content = view === "content";
-  const columns = content ? 1 : Math.max(
-    1,
-    Math.floor(
-      (Math.max(viewport.width, MIN_CARD_WIDTH) + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP),
-    ),
-  );
+  const width = PREVIEW_WIDTHS[zoom];
+  const frameHeight = Math.round(width * 0.75);
+  const cardHeight = content ? CONTENT_HEIGHT : frameHeight + 38;
   const gap = content ? 2 : GRID_GAP;
-  const rowHeight = CARD_HEIGHT + gap;
+  const columns = content ? 1 : Math.max(1, Math.floor((viewport.width + gap) / (width + 14 + gap)));
+  const cardWidth = (viewport.width - gap * (columns - 1)) / columns;
+  const rowHeight = cardHeight + gap;
+  const size = content ? undefined : width <= 256 ? 256 : width <= 512 ? 512 : 1024;
+  const anchor = useRef<{ index: number; fraction: number; y: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || content) return;
+    let delta = 0;
+    function wheel(event: WheelEvent) {
+      if (!event.ctrlKey || !event.deltaY) return;
+      event.preventDefault();
+      delta += event.deltaY * (event.deltaMode === 0 ? 1 : 40);
+      if (Math.abs(delta) < 30) return;
+      const next = Math.max(0, Math.min(PREVIEW_WIDTHS.length - 1, zoom - Math.sign(delta)));
+      delta = 0;
+      if (next === zoom || !scroller) return;
+      const rect = scroller.getBoundingClientRect();
+      const y = event.clientY - rect.top;
+      const row = (scroller.scrollTop + y) / rowHeight;
+      const column = Math.floor((event.clientX - rect.left) / (cardWidth + gap));
+      anchor.current = {
+        index: Math.min(entries.length - 1, Math.floor(row) * columns + column),
+        fraction: row % 1, y,
+      };
+      onZoom(next);
+    }
+    scroller.addEventListener("wheel", wheel, { passive: false });
+    return () => scroller.removeEventListener("wheel", wheel);
+  }, [cardWidth, columns, content, entries.length, gap, onZoom, rowHeight, zoom]);
+
   const rowCount = Math.ceil(entries.length / columns);
   const startRow = Math.max(0, Math.floor(viewport.scrollTop / rowHeight) - OVERSCAN_ROWS);
   const visibleRows =
@@ -105,12 +138,28 @@ export function FolderGrid({
     if (!viewport.width) return;
     const first = (Math.floor(viewport.scrollTop / rowHeight) - startRow) * columns;
     const last = (Math.ceil((viewport.scrollTop + viewport.height) / rowHeight) - startRow) * columns;
-    onVisible?.(prioritize(visible, first, last));
-  }, [columns, onVisible, rowHeight, startRow, viewport, visible]);
+    onVisible({ entries: prioritize(visible, first, last), size });
+  }, [columns, onVisible, rowHeight, size, startRow, viewport, visible]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const scroller = scrollerRef.current;
-    if (!scroller || selectedPaths.size !== 1) {
+    if (!scroller) return;
+    // A zoom changes the row layout even when the selection hasn't moved.
+    if (anchor.current) {
+      const { index, fraction, y } = anchor.current;
+      anchor.current = null;
+      const top = Math.floor(index / columns) * rowHeight;
+      const anchored = top + fraction * rowHeight - y;
+      // Keep the entire shot visible when the new row fits in the pane.
+      const bottomAligned = top + cardHeight - scroller.clientHeight;
+      scroller.scrollTop = bottomAligned <= top
+        ? Math.max(bottomAligned, Math.min(top, anchored))
+        : anchored;
+      const scrollTop = scroller.scrollTop;
+      setViewport(previous => ({ ...previous, scrollTop }));
+      return;
+    }
+    if (selectedPaths.size !== 1) {
       return;
     }
     const selectedPath = [...selectedPaths][0];
@@ -120,19 +169,18 @@ export function FolderGrid({
     }
     const row = Math.floor(index / columns);
     const top = row * rowHeight;
-    const bottom = top + CARD_HEIGHT;
+    const bottom = top + cardHeight;
     if (top < scroller.scrollTop) {
       scroller.scrollTop = top;
     } else if (bottom > scroller.scrollTop + scroller.clientHeight) {
       scroller.scrollTop = bottom - scroller.clientHeight;
     }
-  }, [columns, entries, rowHeight, selectedPaths]);
+  }, [cardHeight, columns, entries, rowHeight, selectedPaths]);
 
   if (entries.length === 0) {
     return <p className="placeholder">{emptyMessage}</p>;
   }
 
-  const cardWidth = (Math.max(viewport.width, MIN_CARD_WIDTH) - gap * (columns - 1)) / columns;
   const Card = content ? "div" : "button";
 
   return (
@@ -160,7 +208,7 @@ export function FolderGrid({
                 top: row * rowHeight,
                 left: column * (cardWidth + gap),
                 width: cardWidth,
-                height: CARD_HEIGHT,
+                height: cardHeight,
               }}
               draggable
               onDragStart={(event) => {
@@ -199,7 +247,9 @@ export function FolderGrid({
                 </>
               ) : (
                 <>
-                  <div className="thumb-frame">{thumbnailBody(name, thumb)}</div>
+                  <div className="thumb-frame" style={{ height: frameHeight, maxWidth: width }}>
+                    {thumbnailBody(name, thumb)}
+                  </div>
                   <FileName className="thumb-name" name={name} />
                 </>
               )}

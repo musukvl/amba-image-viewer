@@ -97,10 +97,6 @@ fn encode_jpeg_raw(image: image::DynamicImage) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn encode_jpeg(image: image::DynamicImage) -> Result<Vec<u8>, String> {
-    encode_jpeg_raw(image.thumbnail(THUMB_SIZE, THUMB_SIZE))
-}
-
 const JPEG_HEADER_LIMIT: usize = 1024 * 1024;
 
 enum HeaderMode<'a> {
@@ -469,7 +465,7 @@ fn os_thumbnail_is_fresh(path: &Path, candidate: &Path, uri: &str) -> bool {
     true
 }
 
-fn os_thumbnail(path: &Path) -> Option<PathBuf> {
+fn os_thumbnail(path: &Path, sizes: &[&str]) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         let uri = linux_file_uri(path);
@@ -477,7 +473,7 @@ fn os_thumbnail(path: &Path) -> Option<PathBuf> {
         let root = linux_thumbnail_root()?;
         for candidate_uri in [uri.as_str(), relaxed_uri.as_str()] {
             let digest = md5_hex(candidate_uri.as_bytes());
-            for size in ["large", "x-large", "xx-large", "normal"] {
+            for size in sizes {
                 let candidate = root.join(size).join(format!("{digest}.png"));
                 if candidate.is_file() && os_thumbnail_is_fresh(path, &candidate, candidate_uri) {
                     return Some(candidate);
@@ -485,7 +481,7 @@ fn os_thumbnail(path: &Path) -> Option<PathBuf> {
             }
         }
     }
-    let _ = path;
+    let _ = (path, sizes);
     None
 }
 
@@ -498,19 +494,19 @@ fn restrict_thumbnail_dir(dir: &Path) {
     let _ = dir;
 }
 
-fn store_linux_os_thumbnail(path: &Path, bytes: &[u8]) -> Option<PathBuf> {
+fn store_linux_os_thumbnail(path: &Path, bytes: &[u8], pixels: u32) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         let root = linux_thumbnail_root()?;
         let uri = linux_file_uri(path);
         let digest = md5_hex(uri.as_bytes());
-        let size_dir = root.join("large");
+        let size_dir = root.join(grid_sizes(pixels)[0]);
         fs::create_dir_all(&size_dir).ok()?;
         restrict_thumbnail_dir(&root);
         restrict_thumbnail_dir(&size_dir);
         let image = image::load_from_memory(bytes).ok()?;
         let oriented = apply_orientation(image, jpeg_orientation(bytes).unwrap_or(1));
-        let thumb = oriented.thumbnail(THUMB_SIZE, THUMB_SIZE);
+        let thumb = oriented.thumbnail(pixels, pixels);
         let mut png = Vec::new();
         thumb
             .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
@@ -551,7 +547,7 @@ fn store_linux_os_thumbnail(path: &Path, bytes: &[u8]) -> Option<PathBuf> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (path, bytes);
+        let _ = (path, bytes, pixels);
         None
     }
 }
@@ -685,6 +681,7 @@ fn generated_thumbnail(
     path: &Path,
     bytes: &[u8],
     cache_path: &Path,
+    pixels: u32,
 ) -> Result<ThumbnailResult, String> {
     if cache_path.is_file() {
         return Ok(thumbnail_file_result(path, cache_path, "image/jpeg", "generated"));
@@ -692,7 +689,8 @@ fn generated_thumbnail(
 
     match image::load_from_memory(bytes) {
         Ok(image) => {
-            let encoded = encode_jpeg(apply_orientation(image, jpeg_orientation(bytes).unwrap_or(1)))?;
+            let oriented = apply_orientation(image, jpeg_orientation(bytes).unwrap_or(1));
+            let encoded = encode_jpeg_raw(oriented.thumbnail(pixels, pixels))?;
             fs::create_dir_all(thumbnail_dir()).map_err(|err| io_error_message(err, &thumbnail_dir()))?;
             crate::photo_io::publish(cache_path, &encoded).map_err(|err| io_error_message(err, cache_path))?;
             Ok(thumbnail_file_result(path, cache_path, "image/jpeg", "generated"))
@@ -717,11 +715,11 @@ fn cloud_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
             "generated",
         ));
     }
-    if let Some(file) = os_thumbnail(&source) {
+    if let Some(file) = os_thumbnail(&source, FALLBACK_SIZES) {
         return Ok(thumbnail_file_result(path, &file, "image/png", "os"));
     }
     if let Some(bytes) = crate::onedrive::preview(&source, THUMB_SIZE as i32) {
-        let thumb = generated_thumbnail(path, &bytes, &cache)?;
+        let thumb = generated_thumbnail(path, &bytes, &cache, THUMB_SIZE)?;
         if thumb.file_path.is_some() {
             return Ok(thumb);
         }
@@ -754,15 +752,44 @@ fn cloud_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
         if original.len() as u64 != item.size {
             return Err("Incomplete OneDrive download. Refresh and retry.".into());
         }
-        return generated_thumbnail(path, &original, &cache);
+        return generated_thumbnail(path, &original, &cache, THUMB_SIZE);
     }
     crate::workers::checkpoint()?;
     let viewable = crate::photoshot::resolve_viewable_path(&source)?;
     let bytes = crate::photo_io::bytes(&viewable).map_err(|e| e.to_string())?;
-    generated_thumbnail(path, &bytes, &cache)
+    generated_thumbnail(path, &bytes, &cache, THUMB_SIZE)
+}
+
+const FALLBACK_SIZES: &[&str] = &["large", "x-large", "xx-large", "normal"];
+
+fn grid_sizes(pixels: u32) -> &'static [&'static str] {
+    match pixels {
+        1024 => &["xx-large"],
+        512 => &["x-large", "xx-large"],
+        _ => &["large", "x-large", "xx-large"],
+    }
+}
+
+pub fn grid_thumbnail(path: &Path, pixels: u32) -> Result<ThumbnailResult, String> {
+    // Look up the system cache before reading even the JPEG header. A small
+    // EXIF thumbnail or a previous zoom level must not hide a sharper preview.
+    if let Some(file) = os_thumbnail(path, grid_sizes(pixels)) {
+        return Ok(thumbnail_file_result(path, &file, "image/png", "os"));
+    }
+    // Preserve the lightweight embedded/remote preview path on network mounts.
+    if crate::storage::is_onedrive(path) || crate::network::is_network_local_path(path)
+        || path.to_string_lossy().contains("/gvfs/") || crate::folders::viewer_mime(path).is_some()
+    {
+        return load_thumbnail(path);
+    }
+    load_with_size(path, Some(pixels))
 }
 
 pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
+    load_with_size(path, None)
+}
+
+fn load_with_size(path: &Path, grid_size: Option<u32>) -> Result<ThumbnailResult, String> {
     // Let the same Chromium decoder handle thumbnails and viewer textures for
     // formats such as AVIF and SVG. The renderer downsizes inside its bounded queue.
     if let Some(mime) = crate::folders::viewer_mime(path) {
@@ -779,10 +806,22 @@ pub fn load_thumbnail(path: &Path) -> Result<ThumbnailResult, String> {
         Ok(viewable) => viewable,
         Err(err) => return Ok(missing_thumbnail(path, err)),
     };
-    load_jpeg_thumbnail(path, &viewable)
+    // A standalone RAW can resolve to a cached JPEG with its own thumbnails.
+    if let Some(size) = grid_size {
+        if viewable != path {
+            if let Some(file) = os_thumbnail(&viewable, grid_sizes(size)) {
+                return Ok(thumbnail_file_result(path, &file, "image/png", "os"));
+            }
+        }
+    }
+    load_jpeg_thumbnail(path, &viewable, grid_size)
 }
 
-fn load_jpeg_thumbnail(request_path: &Path, path: &Path) -> Result<ThumbnailResult, String> {
+fn load_jpeg_thumbnail(
+    request_path: &Path,
+    path: &Path,
+    grid_size: Option<u32>,
+) -> Result<ThumbnailResult, String> {
     if !is_jpeg_path(path) {
         return Ok(missing_thumbnail(request_path, "Not a JPEG"));
     }
@@ -793,19 +832,20 @@ fn load_jpeg_thumbnail(request_path: &Path, path: &Path) -> Result<ThumbnailResu
         .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0);
-    let cache_path = cache_path_for(path, modified_ms, metadata.len());
-    let headers = read_jpeg_header_bytes(path)?;
-    if let Some(embedded) = embedded_jpeg_thumbnail(&headers) {
-        let file_path = write_embedded_thumbnail(path, &embedded)?;
-        return Ok(thumbnail_file_result(
-            request_path,
-            &file_path,
-            "image/jpeg",
-            "embedded",
-        ));
+    let pixels = grid_size.unwrap_or(THUMB_SIZE);
+    let mut cache_path = cache_path_for(path, modified_ms, metadata.len());
+    if pixels != THUMB_SIZE {
+        cache_path.set_extension(format!("{pixels}.jpg"));
     }
-    if let Some(os_path) = os_thumbnail(path) {
-        return Ok(thumbnail_file_result(request_path, &os_path, "image/png", "os"));
+    if grid_size.is_none() {
+        let headers = read_jpeg_header_bytes(path)?;
+        if let Some(embedded) = embedded_jpeg_thumbnail(&headers) {
+            let file_path = write_embedded_thumbnail(path, &embedded)?;
+            return Ok(thumbnail_file_result(request_path, &file_path, "image/jpeg", "embedded"));
+        }
+        if let Some(os_path) = os_thumbnail(path, FALLBACK_SIZES) {
+            return Ok(thumbnail_file_result(request_path, &os_path, "image/png", "os"));
+        }
     }
     if cache_path.is_file() {
         return Ok(thumbnail_file_result(
@@ -816,10 +856,18 @@ fn load_jpeg_thumbnail(request_path: &Path, path: &Path) -> Result<ThumbnailResu
         ));
     }
     let bytes = crate::photo_io::bytes(path).map_err(|err| io_error_message(err, path))?;
-    if let Some(os_path) = store_linux_os_thumbnail(path, &bytes) {
+    if let Some(os_path) = store_linux_os_thumbnail(path, &bytes, pixels) {
         return Ok(thumbnail_file_result(request_path, &os_path, "image/png", "os"));
     }
-    generated_thumbnail(request_path, &bytes, &cache_path)
+    let result = generated_thumbnail(request_path, &bytes, &cache_path, pixels)?;
+    // A damaged original can still have a usable camera preview.
+    if grid_size.is_some() && result.file_path.is_none() {
+        if let Some(embedded) = embedded_jpeg_thumbnail(&bytes) {
+            let file = write_embedded_thumbnail(path, &embedded)?;
+            return Ok(thumbnail_file_result(request_path, &file, "image/jpeg", "embedded"));
+        }
+    }
+    Ok(result)
 }
 
 pub fn try_embedded_thumbnail(path: &Path) -> Result<Option<ThumbnailResult>, String> {
@@ -1182,6 +1230,37 @@ mod tests {
         assert!(texts.contains_key("Thumb::MTime"));
         assert!(cache.dir.join("thumbnails").join("large").is_dir());
         let _ = cache;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn grid_uses_the_smallest_sufficient_system_preview_before_exif() {
+        let cache = CacheHomeGuard::new();
+        let jpeg = cache.dir.join("camera.jpg");
+        let full = image::RgbImage::new(1200, 800);
+        let full = encode_jpeg_raw(full.into()).unwrap();
+        let embedded = landscape_thumbnail();
+        fs::write(&jpeg, with_exif(&full, 6, Some((&embedded, None)))).unwrap();
+        assert_eq!(load_thumbnail(&jpeg).unwrap().source, "embedded");
+
+        let preview = |pixels| {
+            let thumb = grid_thumbnail(&jpeg, pixels).unwrap();
+            assert_eq!(thumb.source, "os");
+            PathBuf::from(thumb.file_path.unwrap())
+        };
+        let large = preview(256);
+        let xl = preview(512);
+        let xxl = preview(1024);
+        for (file, size, dir) in [
+            (&large, 256, "large"), (&xl, 512, "x-large"), (&xxl, 1024, "xx-large"),
+        ] {
+            assert_eq!(file.parent().unwrap().file_name().unwrap(), dir);
+            assert_eq!(image::image_dimensions(file).unwrap().1, size);
+            assert_eq!(&preview(size), file);
+        }
+        fs::remove_file(&xl).unwrap();
+        assert_eq!(preview(512), xxl);
+        assert_eq!(preview(256), large);
     }
 
     #[cfg(target_os = "linux")]

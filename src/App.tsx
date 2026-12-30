@@ -20,7 +20,7 @@ import { useThumbnails } from "./useThumbnails";
 import { usePhotoResources } from "./usePhotoResources";
 import { FileTree } from "./components/FileTree";
 import { FileName } from "./components/FileName";
-import { FolderGrid } from "./components/FolderGrid";
+import { DEFAULT_GRID_ZOOM, FolderGrid } from "./components/FolderGrid";
 import { GalleryControls, GalleryFilters } from "./components/GalleryControls";
 import { useGallery } from "./useGallery";
 import { noFilter } from "./gallery";
@@ -145,7 +145,10 @@ function App() {
     () => new Map(shots.map((e) => [e.path, previewRevision(e, index)])),
     [index, shots],
   );
-  const [visibleShots, setVisibleShots] = useState<FolderEntry[]>([]);
+  const [gridZoom, setGridZoom] = useState(DEFAULT_GRID_ZOOM);
+  useEffect(() => setGridZoom(DEFAULT_GRID_ZOOM), [currentFolder]);
+  const [{ entries: visibleShots, size: thumbnailSize }, setVisibleShots] =
+    useState<{ entries: FolderEntry[]; size?: number }>({ entries: [] });
   const gallery = useGallery(
     currentFolder, shots, index, visibleShots, folderView, geoPoints,
     points.snapshot === session.folder ? points.scan : "pending",
@@ -165,7 +168,7 @@ function App() {
   }, [dispatch, selectionBlocked, gallery.loading, index, matches, selected]);
   const readOnly = !session.folder.location?.capabilities.create;
   const thumbnails = useThumbnails(
-    visibleShots, previewKeys, folderView, setOperation,
+    visibleShots, previewKeys, folderView, setOperation, thumbnailSize,
   );
   // Folder watches rebuild selection objects even when the user hasn't moved.
   const selectionVersion = useRef(0);
@@ -610,6 +613,9 @@ function App() {
           <div className="pane-body center-body">
             {folderView ? (
               <FolderGrid
+                key={currentFolder}
+                zoom={gridZoom}
+                onZoom={setGridZoom}
                 view={gallery.view}
                 summaries={gallery.summaries}
                 emptyMessage={gallery.loading ? "Filtering photos…" : gallery.active

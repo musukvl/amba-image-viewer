@@ -139,8 +139,9 @@ export function photoGeoPoint(path: string, showHidden: boolean) {
 export async function loadThumbnail(
   path: string,
   revision?: string,
+  size?: number,
 ): Promise<ThumbnailResult> {
-  return invoke<ThumbnailResult>("load_thumbnail", { path, revision });
+  return invoke<ThumbnailResult>("load_thumbnail", { path, revision, size });
 }
 
 export async function readImageUrl(path: string, revision: string): Promise<string> {

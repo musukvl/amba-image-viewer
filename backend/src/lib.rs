@@ -241,8 +241,11 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             Ok(serde_json::to_value(thumb).unwrap())
         }
         "load_thumbnail" => {
-            let thumb: ThumbnailResult =
-                thumbnails::load_thumbnail(arg_path(args, "path")?.as_path())?;
+            let path = arg_path(args, "path")?;
+            let thumb: ThumbnailResult = match args["size"].as_u64() {
+                Some(size @ (256 | 512 | 1024)) => thumbnails::grid_thumbnail(&path, size as u32)?,
+                _ => thumbnails::load_thumbnail(&path)?,
+            };
             Ok(serde_json::to_value(thumb).unwrap())
         }
         "read_text_preview" => text_preview::read(&arg_path(args, "path")?),

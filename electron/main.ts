@@ -230,7 +230,8 @@ app.whenReady().then(() => {
     }
     if (cmd === "load_thumbnail") {
       const filePath = String(args.path ?? "");
-      const thumb = await loadThumbnail(backend, filePath);
+      const size = args.size === 256 || args.size === 512 || args.size === 1024 ? args.size : undefined;
+      const thumb = await loadThumbnail(backend, filePath, size);
       return thumb.url
         ? { ...thumb, url: versionedMediaUrl(thumb.url, args.revision) }
         : thumb;

@@ -74,6 +74,58 @@ try {
       dir => document.querySelector(".info-pane")?.innerText.includes(dir), dir);
   }
   await page.waitForFunction(() => document.querySelector(".address-input")?.value);
+  async function zoomGrid(delta) {
+    const height = await page.locator(".thumb-frame").first().evaluate(frame => frame.clientHeight);
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, delta);
+    await page.keyboard.up("Control");
+    await page.waitForFunction(height => document.querySelector(".thumb-frame").clientHeight !== height, height);
+  }
+  {
+    const dir = folder(...Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0") + ".jpg"));
+    await navigate(dir);
+    const grid = page.locator(".folder-grid");
+    const frame = cards.first().locator(".thumb-frame");
+    await page.waitForFunction(() => document.querySelector(".thumb-card img")?.naturalWidth);
+    const initial = await frame.boundingBox();
+    assert.equal(initial.height, 180);
+    if (process.platform === "linux") {
+      assert.equal(await frame.locator("img").evaluate(img => img.naturalWidth), 256);
+    }
+    assert(await cards.count() < 60);
+    await cards.first().click();
+    await grid.hover({ position: { x: 90, y: 120 } });
+    await page.mouse.wheel(0, 900);
+    await page.waitForFunction(() => document.querySelector(".folder-grid").scrollTop > 600);
+    const underPointer = () => grid.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return document.elementFromPoint(rect.x + 90, rect.y + 120)?.closest(".thumb-card")?.textContent;
+    });
+    const target = await underPointer();
+    assert(target?.endsWith(".jpg"));
+    await zoomGrid(-100);
+    assert((await frame.boundingBox()).height > initial.height);
+    assert.equal(await underPointer(), target);
+    if (process.platform === "linux") {
+      await page.waitForFunction(target => [...document.querySelectorAll(".thumb-card img")]
+        .some(img => img.alt === target && img.naturalWidth === 512), target);
+    }
+    await zoomGrid(100);
+    assert.equal((await frame.boundingBox()).height, initial.height);
+    for (let step = 0; step < 4; step++) await zoomGrid(-100);
+    assert.equal(await underPointer(), target);
+    if (process.platform === "linux") {
+      await page.waitForFunction(target => [...document.querySelectorAll(".thumb-card img")]
+        .some(img => img.alt === target && decodeURIComponent(img.src).includes("/xx-large/")), target);
+    }
+    await navigate(folder("reset.jpg"));
+    await cards.filter({ hasText: "reset.jpg" }).waitFor();
+    assert.equal((await frame.boundingBox()).height, initial.height);
+    await grid.hover({ position: { x: 90, y: 120 } });
+    await zoomGrid(-100);
+    assert.equal(await grid.evaluate(element => element.scrollTop), 0);
+    console.log("PASS #162 Ctrl+wheel zoom, scroll anchor, large previews and per-folder reset");
+  }
   const mixed = folder("00.jpg", "08.jfif", "09.jpe");
   const samples = ["aPNG", "Avif", "BMP", "cur", "gif", "ico", "PnG", "svg", "WebP"];
   for (const ext of samples) {
@@ -91,6 +143,10 @@ try {
   page.on("response", recordMime);
   await navigate(mixed);
   const names = fs.readdirSync(mixed).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  // Fit the mixed-format fixture in the virtualized viewport.
+  await page.locator(".folder-grid").hover({ position: { x: 30, y: 30 } });
+  await zoomGrid(100);
+  await zoomGrid(100);
   assert.equal(await cards.count(), names.length);
   await page.waitForFunction(count => [...document.querySelectorAll(".thumb-card img")]
     .filter(img => img.naturalWidth).length === count, names.length - 1);
@@ -244,6 +300,8 @@ try {
   assert.equal(fs.readFileSync(sidecar, "utf8"), savedYaml);
   assert.deepEqual(fs.readFileSync(output), savedImage);
   await openEdit.click();
+  // Simulate an external write only after the editor has read its revision.
+  await editDialog.waitFor();
   const external = "version: 1\nrecipes: {web: {source: jpg}}\n";
   fs.writeFileSync(sidecar, external);
   await editDialog.getByRole("button", { name: "Rotate left 90°" }).click();
@@ -793,7 +851,7 @@ recipes:
     await cards.first().click({ button: "right" });
     await checkMenu(["Edit", "Set position", "Copy"], ["New folder", "Paste", "Rename folder…"]);
     await key("Escape");
-    await background.click({ button: "right", position: { x: 10, y: 180 } });
+    await background.click({ button: "right", position: { x: 10, y: 245 } });
     await checkMenu(folderOnly, [...fileOnly, "Copy", "Cut", "Delete…", "Paste"]);
     await key("Escape");
     await cards.first().click({ button: "right" });
@@ -872,7 +930,7 @@ recipes:
   await childRow.click({ button: "right" });
   await checkMenu(["New folder"], ["Set position", "Edit", "Open with…"]);
   await checkOpenPath(fileManagerButton, child);
-  await page.locator(".folder-grid").click({ button: "right", position: { x: 10, y: 180 } });
+  await page.locator(".folder-grid").click({ button: "right", position: { x: 10, y: 245 } });
   await checkOpenPath(fileManagerButton, parent);
   assert.equal(await address.inputValue(), parent);
   await cards.first().click({ modifiers: ["Control"] });

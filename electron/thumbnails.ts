@@ -28,24 +28,24 @@ export function electronThumbnailsAvailable(): boolean {
   return process.platform !== "win32" && typeof nativeImage.createThumbnailFromPath === "function";
 }
 
-function electronThumbCachePath(filePath: string): string {
+function electronThumbCachePath(filePath: string, size: number): string {
   const digest = createHash("sha256").update(filePath).digest("hex");
-  return path.join(app.getPath("temp"), "amba-electron-thumbs", `${digest}.png`);
+  return path.join(app.getPath("temp"), "amba-electron-thumbs", `${digest}-${size}.png`);
 }
 
-async function electronOsThumbnail(filePath: string): Promise<ThumbnailResult | null> {
+async function electronOsThumbnail(filePath: string, size = THUMB_SIZE): Promise<ThumbnailResult | null> {
   if (!electronThumbnailsAvailable()) {
     return null;
   }
   try {
     const image = await nativeImage.createThumbnailFromPath(filePath, {
-      width: THUMB_SIZE,
-      height: THUMB_SIZE,
+      width: size,
+      height: size,
     });
     if (!image || image.isEmpty()) {
       return null;
     }
-    const cachePath = electronThumbCachePath(filePath);
+    const cachePath = electronThumbCachePath(filePath, size);
     fs.mkdirSync(path.dirname(cachePath), { recursive: true });
     const staged = cachePath + "." + randomUUID();
     try {
@@ -91,20 +91,23 @@ async function localFilesystemPath(
 export async function loadThumbnail(
   backend: BackendProcess,
   filePath: string,
+  size?: number,
 ): Promise<ThumbnailResult> {
-  if (!electronThumbnailsAvailable() || /\/gvfs\/onedrive:/.test(filePath) || /^(onedrive:\/\/|device:\/\/|amba-bytes:)|\.arw$/i.test(filePath)) {
+  // Rust selects the Freedesktop cache tier for Linux grid requests.
+  if (!electronThumbnailsAvailable() || (size && process.platform === "linux") ||
+      /\/gvfs\/onedrive:/.test(filePath) || /^(onedrive:\/\/|device:\/\/|amba-bytes:)|\.arw$/i.test(filePath)) {
     return toRendererThumbnail(
-      (await backend.invoke("load_thumbnail", { path: filePath })) as BackendThumbnail,
+      (await backend.invoke("load_thumbnail", { path: filePath, size })) as BackendThumbnail,
     );
   }
-  const embedded = (await backend.invoke("try_embedded_thumbnail", {
-    path: filePath,
-  })) as BackendThumbnail | null;
-  if (embedded?.filePath) {
-    return toRendererThumbnail(embedded);
+  if (!size) {
+    const embedded = (await backend.invoke("try_embedded_thumbnail", {
+      path: filePath,
+    })) as BackendThumbnail | null;
+    if (embedded?.filePath) return toRendererThumbnail(embedded);
   }
 
-  const osThumb = await electronOsThumbnail(await localFilesystemPath(backend, filePath));
+  const osThumb = await electronOsThumbnail(await localFilesystemPath(backend, filePath), size);
   if (osThumb) {
     return {
       ...osThumb,
@@ -113,6 +116,6 @@ export async function loadThumbnail(
   }
 
   return toRendererThumbnail(
-    (await backend.invoke("load_thumbnail", { path: filePath })) as BackendThumbnail,
+    (await backend.invoke("load_thumbnail", { path: filePath, size })) as BackendThumbnail,
   );
 }
