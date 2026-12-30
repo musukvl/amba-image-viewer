@@ -1166,7 +1166,8 @@ recipes:
   assert.deepEqual(await widths(), [left + 10, right]);
   const resizeWindow = await app.browserWindow(page);
   await resizeWindow.evaluate(win => win.setSize(860, 520));
-  await page.waitForFunction(() => innerWidth === 860);
+  const viewportWidth = await resizeWindow.evaluate(win => win.getContentSize()[0]);
+  await page.waitForFunction(width => innerWidth === width, viewportWidth);
   const treeDivider = dividers.first();
   const drag = async x => {
     const bounds = await treeDivider.boundingBox();
@@ -1176,7 +1177,7 @@ recipes:
     await page.mouse.up();
   };
   await drag(800);
-  assert.deepEqual(await widths(), [860 - 230 - right, right]);
+  assert.deepEqual(await widths(), [viewportWidth - 230 - right, right]);
   await treeDivider.press("ArrowRight");
   assert.equal(await page.locator(".center-pane").evaluate(node => node.clientWidth), 220);
   await drag(50);
