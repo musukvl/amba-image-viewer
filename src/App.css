@@ -469,14 +469,33 @@ input {
   padding: 0;
 }
 
-.tree-export > .tree-list .tree-twist::before {
-  content: "";
-  width: 12px;
-  height: 13px;
-  transform: translate(-6px, -6px);
-  border: solid #666;
-  border-width: 0 0 1px 1px;
-  border-bottom-left-radius: 3px;
+.tree-file-icon {
+  flex: 0 0 14px;
+  height: 14px;
+  color: #a4afb7;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.tree-export > .tree-list .tree-name {
+  font-size: 12px;
+}
+
+.tree-export > .tree-list .tree-item:not(.selected) {
+  color: #acb5bd;
+}
+
+.tree-item.selected .tree-file-icon {
+  color: #e2f2ff;
+}
+
+@container (max-width: 195px) {
+  .tree-file-icon {
+    display: none;
+  }
 }
 
 .shot-count {

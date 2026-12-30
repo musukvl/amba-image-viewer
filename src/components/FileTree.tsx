@@ -4,6 +4,7 @@ import type { OpenFolderResult } from "../backend";
 import { AMBA_DRAG_TYPE, formatPath, parentPath, locationKey, pathsEqual, isFolderAncestor as isUnderOrEqual, rebasePath } from "../format";
 import { groupTreeEntries, toSelection, visibleTreeRows, type TreeEntry } from "../session";
 import type { FolderEntry, RenameTarget, SelectionItem, TreeLocation } from "../types";
+import { TreeFileIcon } from "./TreeFileIcon";
 import { FileName } from "./FileName";
 import { FileTreeOptions } from "./FileTreeOptions";
 
@@ -432,7 +433,7 @@ export function FileTree({
             <button
               type="button"
               className={`tree-item tree-shot${selected ? " selected" : ""}`}
-              style={{ paddingLeft: 8 + depth * 12 }}
+              style={{ paddingLeft: 8 + depth * 10 }}
               aria-expanded={expanded}
               title={entry.name}
               onClick={() => toggleShot(entry.path)}
@@ -475,7 +476,7 @@ export function FileTree({
             className={`tree-item${selected ? " selected" : ""}${entry.isDir ? " folder" : ""}${
               isCurrentFolder ? " current-folder" : ""
             }`}
-            style={{ paddingLeft: 8 + depth * 12 }}
+            style={{ paddingLeft: 8 + depth * 10 }}
             onDragOver={(event) => {
               if (entry.isDir) {
                 event.preventDefault();
@@ -538,7 +539,11 @@ export function FileTree({
               onClick={(event) => onSelect(toSelection(entry), event, visibleRows)}
               onDoubleClick={openRow}
             >
-              {"kind" in entry ? <LocationIcon kind={entry.kind} /> : entry.isDir && <TreeIcon kind="folders" />}
+              {"kind" in entry ? <LocationIcon kind={entry.kind} /> : entry.isDir ? (
+                <TreeIcon kind="folders" />
+              ) : (
+                <TreeFileIcon entry={entry} />
+              )}
               {entry.isDir ? (
                 <span className="tree-name">{entry.name}</span>
               ) : (
