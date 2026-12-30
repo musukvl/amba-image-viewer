@@ -1,7 +1,33 @@
 import { app, shell } from "electron";
 import { spawn } from "node:child_process";
+import { access, constants, stat } from "node:fs/promises";
 import path from "node:path";
 import type { BackendProcess } from "./backend-process.js";
+
+async function codeExecutable() {
+  if (process.platform === "win32" || process.platform === "darwin") {
+    const installation = await app.getApplicationInfoForProtocol("vscode://");
+    // Avoid the code.cmd shell wrapper when passing user-controlled filenames.
+    return process.platform === "win32" ? installation.path :
+      path.join(installation.path, "Contents", "Resources", "app", "bin", "code");
+  }
+  return "code";
+}
+
+export async function availableAiApps() {
+  const codex = !!app.getApplicationNameForProtocol("codex://");
+  const executable = await codeExecutable().catch(() => null);
+  const candidates = executable === "code"
+    ? (process.env.PATH ?? "").split(path.delimiter).filter(Boolean).map(dir => path.join(dir, "code"))
+    : executable ? [executable] : [];
+  for (const candidate of candidates) {
+    try {
+      await access(candidate, constants.X_OK);
+      if ((await stat(candidate)).isFile()) return { codex, vscode: true };
+    } catch { /* Continue looking on PATH. */ }
+  }
+  return { codex, vscode: false };
+}
 
 export async function openAiChat(backend: Pick<BackendProcess, "invoke">, args: Record<string, unknown>) {
   const { app: target, folder, paths } = args;
@@ -40,14 +66,7 @@ async function openCodeChat(cwd: string, files: string[]) {
   const args = ["chat", ...files.flatMap(file => ["--add-file", file])];
   const windows = process.platform === "win32";
   try {
-    let executable = "code";
-    if (windows || process.platform === "darwin") {
-      const installation = await app.getApplicationInfoForProtocol("vscode://");
-      // Use Code.exe directly on Windows. The code.cmd wrapper would require
-      // passing user-controlled filenames through a command interpreter.
-      executable = windows ? installation.path :
-        path.join(installation.path, "Contents", "Resources", "app", "bin", "code");
-    }
+    const executable = await codeExecutable();
     await new Promise<void>((resolve, reject) => {
       const child = spawn(executable, args, {
         cwd, stdio: "ignore",

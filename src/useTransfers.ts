@@ -2,6 +2,7 @@ import type { OperationReport } from "./components/OperationResults";
 import { useRef, useState } from "react";
 import { errorMessage, executeTransfer, planTransfer, readClipboardFiles, writeClipboardFiles } from "./backend";
 import { createFileClipboard } from "./fileClipboard";
+import { isFolderAncestor } from "./format";
 import { fileName, transferNotice } from "./transfer";
 import { transfer, type Decision, type TransferSelection } from "./transferController";
 import type { Capabilities, ConflictChoice } from "./types";
@@ -24,9 +25,13 @@ export function useTransfers(
   } | null>(null);
   const [applyToRest, setApplyToRest] = useState(false);
 
+  function canTransfer({ sources, mode }: TransferSelection, destDir: string) {
+    return actions(destDir).create && sources.every(p => actions(p).transfer && (mode !== "cut" || actions(p).remove));
+  }
+
   async function startTransfer(selection: TransferSelection, destDir: string, isCurrent?: () => boolean) {
     const { sources, mode } = selection;
-    if (!actions(destDir).create || sources.some(p => !actions(p).transfer || (mode === "cut" && !actions(p).remove))) {
+    if (!canTransfer(selection, destDir)) {
       return notify("Transfer unavailable for this location", true);
     }
     if (!sources.length || transferRef.current) return;
@@ -88,10 +93,18 @@ export function useTransfers(
     clipboard.stage(selection, () => notify(count + " ready to copy within Amba only"));
   }
 
+  async function canPasteInto(destDir: string) {
+    if (!actions(destDir).create || transferRef.current) return false;
+    const selection = await clipboard.read();
+    return selection.sources.length > 0 && canTransfer(selection, destDir)
+      && !selection.sources.some(path => isFolderAncestor(path, destDir));
+  }
+
   async function pasteInto(destDir: string) {
     if (!actions(destDir).create || transferRef.current) return;
     try {
-      const isCurrent = captureDestination(destDir);
+      // Tree menus may target a child of the displayed folder.
+      const isCurrent = captureDestination(currentFolder);
       if (!isCurrent()) return notify("Wait for the folder to open before pasting", true);
       const selection = await clipboard.read();
       if (!isCurrent()) return notify("Paste cancelled because the folder changed");
@@ -102,5 +115,5 @@ export function useTransfers(
     }
   }
 
-  return { stage, pasteInto, startTransfer, conflictDialog };
+  return { stage, canPasteInto, pasteInto, startTransfer, conflictDialog };
 }

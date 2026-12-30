@@ -157,6 +157,10 @@ export function openWith(path: string): Promise<void> {
 
 export type AiApp = "vscode" | "codex";
 
+export function availableAiApps() {
+  return invoke<Record<AiApp, boolean>>("available_ai_apps");
+}
+
 export function openAiChat(app: AiApp, target: { folder: boolean; paths: string[] }): Promise<void> {
   return invoke("open_ai_chat", { app, ...target });
 }

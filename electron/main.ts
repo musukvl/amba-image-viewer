@@ -14,7 +14,7 @@ import { electronThumbnailsAvailable, loadThumbnail } from "./thumbnails.js";
 import { viewerReads } from "./viewer-reads.js";
 import { PositionCache } from "./position-cache.js";
 import { parseLaunch } from "./launch.js";
-import { openAiChat } from "./ai-chat.js";
+import { availableAiApps, openAiChat } from "./ai-chat.js";
 
 const launch = parseLaunch(process.argv, Boolean(process.defaultApp));
 if (launch.version) {
@@ -213,6 +213,7 @@ app.whenReady().then(() => {
         ? { ...thumb, url: versionedMediaUrl(thumb.url, args.revision) }
         : thumb;
     }
+    if (cmd === "available_ai_apps") return availableAiApps();
     if (cmd === "open_ai_chat") return openAiChat(backend, args);
     if (cmd === "open_default" || cmd === "open_in_file_manager") {
       // Resolve storage addresses to native paths and verify the target just before opening it.

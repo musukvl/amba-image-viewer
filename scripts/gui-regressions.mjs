@@ -179,6 +179,13 @@ try {
   const aspect = editDialog.getByRole("combobox", { name: "Aspect" });
   const profile = editDialog.getByRole("textbox", { name: "Profile" });
   const menuEdit = page.locator(".context-menu").getByRole("button", { name: "Edit", exact: true });
+  const menuButton = name => page.locator(".context-menu").getByRole("button", { name, exact: true });
+  async function checkMenu(visible, absent) {
+    await page.locator(".context-menu").waitFor();
+    assert.equal(await page.locator(".context-menu button:disabled").count(), 0);
+    for (const name of visible) assert(await menuButton(name).isVisible(), "Missing " + name);
+    for (const name of absent) assert.equal(await menuButton(name).count(), 0, "Unexpected " + name);
+  }
   async function editFromMenu(target, expectedInput, expectedProfile) {
     await target.click({ button: "right" });
     await menuEdit.click();
@@ -352,7 +359,7 @@ try {
     }
     await recipeRow.click();
     await openRecipeMenu();
-    assert.equal(await menuEdit.count(), 0);
+    await checkMenu(["Render JPG"], ["Edit", "Set position", "New folder", "Paste"]);
     await key("ArrowDown");
     assert(await page.locator(".context-menu .open-with:focus").count());
     await key("Escape");
@@ -671,7 +678,7 @@ try {
     await target.click({ button: "right" });
     const menu = page.locator(".context-menu");
     await menu.getByRole("button", { name: "Open with…", exact: true }).waitFor();
-    if (file.endsWith(".xmp")) assert.equal(await menuEdit.count(), 0);
+    if (file.endsWith(".xmp")) await checkMenu(["Open with…"], ["Edit", "Set position", "New folder", "Paste"]);
     assert.equal(await menu.locator(".open-file-name").textContent(), file);
     await checkOpenPath(menu.getByRole("button", { name: "Open", exact: true }), path.join(treeFolder, file));
     await target.click({ button: "right" });
@@ -773,6 +780,40 @@ recipes:
     console.log("PASS read-only XML and YAML preview, selection, wrapping and external changes");
   }
 
+  {
+    const dir = folder("source.jpg");
+    const destination = path.join(dir, "destination");
+    fs.mkdirSync(destination);
+    await navigate(dir);
+    const subfolder = page.locator('.tree-label[title="destination"]');
+    const background = page.locator(".folder-grid");
+    const folderOnly = ["New folder", "Rename folder…"];
+    const fileOnly = ["Open", "Open with…", "Edit", "Set position", "Render JPG"];
+    await cards.first().click({ button: "right" });
+    await checkMenu(["Edit", "Set position", "Copy"], ["New folder", "Paste", "Rename folder…"]);
+    await key("Escape");
+    await background.click({ button: "right", position: { x: 10, y: 180 } });
+    await checkMenu(folderOnly, [...fileOnly, "Copy", "Cut", "Delete…", "Paste"]);
+    await key("Escape");
+    await cards.first().click({ button: "right" });
+    await menuButton("Copy").click();
+    await subfolder.click({ button: "right" });
+    await menuButton("Paste").waitFor();
+    await checkMenu([...folderOnly, "Paste"], fileOnly);
+    await menuButton("Paste").click();
+    await page.locator(".status-text").filter({ hasText: "Copied 1" }).waitFor();
+    assert.deepEqual(fs.readFileSync(path.join(destination, "source.jpg")), fs.readFileSync(path.join(dir, "source.jpg")));
+    assert.equal(await address.inputValue(), dir);
+    await subfolder.click({ button: "right" });
+    await menuButton("New folder").click();
+    const input = page.locator("#rename-input");
+    await input.fill("nested");
+    await input.press("Enter");
+    await input.waitFor({ state: "hidden" });
+    assert(fs.statSync(path.join(destination, "nested")).isDirectory());
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["destination", "source.jpg"]);
+    console.log("PASS file and folder menus hide inapplicable actions and target the clicked folder");
+  }
   const parent = folder("preview.jpg");
   const child = path.join(parent, "Фото & #1");
   fs.mkdirSync(child);
@@ -781,6 +822,7 @@ recipes:
   await cards.first().dblclick();
   await viewer.waitFor();
   await childRow.click({ button: "right" });
+  await checkMenu(["New folder"], ["Set position", "Edit", "Open with…"]);
   await checkOpenPath(fileManagerButton, child);
   await page.locator(".folder-grid").click({ button: "right", position: { x: 10, y: 180 } });
   await checkOpenPath(fileManagerButton, parent);
@@ -819,7 +861,6 @@ recipes:
     });
     await target.click({ button: "right" });
     const menu = page.getByRole("group", { name: "Open with AI" });
-    await menu.getByRole("button", { name: "Open in VS Code Chat" }).waitFor();
     await menu.getByRole("button", { name: "Open in Codex" }).click();
     await menu.waitFor({ state: "detached" });
     const link = new URL(await Promise.race([

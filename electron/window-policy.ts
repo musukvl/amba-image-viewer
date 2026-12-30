@@ -4,7 +4,7 @@ const viewer = [
   "path_exists", "watch_folder", "load_thumbnail", "read_image_url", "read_text_preview", "read_crop", "save_crop", "image_histogram",
   "prepare_render", "render_jpg",
   "read_metadata", "read_metadata_fields", "open_default", "open_with", "open_in_file_manager",
-  "open_ai_chat", "folder_geo_points",
+  "available_ai_apps", "open_ai_chat", "folder_geo_points",
   "photo_geo_point", "open_position_editor", "rename_path", "create_folder",
   "write_clipboard_files", "read_clipboard_files", "plan_transfer", "copy_paths",
   "move_paths", "preview_delete", "delete_paths", "gpu_status",

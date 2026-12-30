@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import path from "node:path";
 import { beforeEach, expect, it, vi } from "vitest";
 import { app, shell } from "electron";
-import { openAiChat } from "../electron/ai-chat";
+import { availableAiApps, openAiChat } from "../electron/ai-chat";
 
 vi.mock("electron", () => ({
   app: {
@@ -13,6 +13,10 @@ vi.mock("electron", () => ({
 }));
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", () => ({ spawn }));
+const access = vi.hoisted(() => vi.fn());
+vi.mock("node:fs/promises", () => ({
+  access, constants: { X_OK: 1 }, stat: async () => ({ isFile: () => true }),
+}));
 
 const folder = path.resolve("Мои фото + 100% & #1");
 const files = ["one & two.jpg", "a\n--help.xmp"].map(name => path.join(folder, name));
@@ -21,6 +25,16 @@ const backend = { invoke: vi.fn() };
 beforeEach(() => {
   vi.clearAllMocks();
   backend.invoke.mockResolvedValue(files);
+});
+
+it("offers only detected chat applications without launching either", async () => {
+  access.mockRejectedValue(new Error("not installed"));
+  expect(await availableAiApps()).toEqual({ codex: true, vscode: false });
+  access.mockResolvedValue(undefined);
+  vi.mocked(app.getApplicationNameForProtocol).mockReturnValueOnce("");
+  expect(await availableAiApps()).toEqual({ codex: false, vscode: true });
+  expect(spawn).not.toHaveBeenCalled();
+  expect(shell.openExternal).not.toHaveBeenCalled();
 });
 
 it("prepares a Codex draft from resolved paths without interpreting filenames as URL parameters", async () => {

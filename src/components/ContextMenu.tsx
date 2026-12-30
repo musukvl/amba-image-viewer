@@ -1,16 +1,12 @@
-import { useLayoutEffect, useRef } from "react";
-import type { AiApp } from "../backend";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { availableAiApps, type AiApp } from "../backend";
 import type { RenameTarget } from "../types";
 import { FileName } from "./FileName";
 
 type ContextMenuProps = {
   x: number;
   y: number;
-  readOnly: boolean;
-  canTransfer: boolean;
-  canCut: boolean;
-  canDelete: boolean;
-  canRename: boolean;
+  onEmpty: () => void;
   renameKind?: RenameTarget["kind"];
   fileName?: string;
   onOpen: () => void;
@@ -19,14 +15,13 @@ type ContextMenuProps = {
   onRenderJpg?: () => void;
   onOpenInFileManager?: () => void;
   onOpenAiChat?: (app: AiApp) => void;
-  onCopy: () => void;
-  onCut: () => void;
-  onPaste: () => void;
-  onRename: () => void;
-  onNewFolder: () => void;
-  onDelete: () => void;
+  onCopy?: () => void;
+  onCut?: () => void;
+  onPaste?: () => void;
+  onRename?: () => void;
+  onNewFolder?: () => void;
+  onDelete?: () => void;
   onSetPosition?: () => void;
-  canSetPosition?: boolean;
 };
 
 export function fileManagerLabel(platform: string) {
@@ -38,11 +33,7 @@ export function fileManagerLabel(platform: string) {
 export function ContextMenu({
   x,
   y,
-  readOnly,
-  canTransfer,
-  canCut,
-  canDelete,
-  canRename,
+  onEmpty,
   renameKind,
   fileName,
   onOpen,
@@ -58,19 +49,30 @@ export function ContextMenu({
   onNewFolder,
   onDelete,
   onSetPosition,
-  canSetPosition = false,
 }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const [apps, setApps] = useState<Record<AiApp, boolean>>();
+  const canChat = !!onOpenAiChat;
+  useEffect(() => {
+    if (!canChat) return;
+    let active = true;
+    void availableAiApps().then(result => {
+      if (active) setApps(result);
+    }).catch(() => { /* Keep unavailable integrations hidden. */ });
+    return () => { active = false; };
+  }, [canChat]);
+
   useLayoutEffect(() => {
     const menu = ref.current!;
+    if (!menu.querySelector("button")) return onEmpty();
     menu.style.left = Math.max(0, Math.min(x, window.innerWidth - menu.offsetWidth)) + "px";
     menu.style.top = Math.max(0, Math.min(y, window.innerHeight - menu.offsetHeight)) + "px";
-  }, [x, y, fileName, renameKind, !!onEdit, !!onOpenInFileManager, !!onOpenAiChat]);
+  });
 
   useLayoutEffect(() => {
     const menu = ref.current!;
     const previous = document.activeElement;
-    menu.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
+    menu.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
     return () => {
       if (previous instanceof HTMLElement && previous.isConnected && menu.contains(document.activeElement)) {
         previous.focus({ preventScroll: true });
@@ -82,7 +84,7 @@ export function ContextMenu({
     const { key } = event;
     if (!["ArrowDown", "ArrowUp", "Home", "End", "Tab"].includes(key)) return;
     event.preventDefault();
-    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
     const current = items.findIndex(item => item === document.activeElement);
     const backwards = key === "ArrowUp" || (key === "Tab" && event.shiftKey);
     const next = key === "Home" ? 0 : key === "End" ? items.length - 1
@@ -98,9 +100,9 @@ export function ContextMenu({
             Open
             <FileName name={fileName} className="open-file-name" />
           </button>
-          {onEdit && <button type="button" disabled={readOnly} onClick={onEdit}>Edit</button>}
+          {onEdit && <button type="button" onClick={onEdit}>Edit</button>}
           <button type="button" className="open-with" onClick={onOpenWith}>Open with…</button>
-          {onRenderJpg && <button type="button" disabled={readOnly} onClick={onRenderJpg}>Render JPG</button>}
+          {onRenderJpg && <button type="button" onClick={onRenderJpg}>Render JPG</button>}
         </>
       )}
       {onOpenInFileManager && (
@@ -108,33 +110,23 @@ export function ContextMenu({
           {fileManagerLabel(navigator.platform)}
         </button>
       )}
-      {onOpenAiChat && (
+      {onCopy && <button type="button" onClick={onCopy}>Copy</button>}
+      {onCut && <button type="button" onClick={onCut}>Cut</button>}
+      {onRename && (
+        <button type="button" onClick={onRename}>
+          {renameKind === "folder" ? "Rename folder…" : renameKind === "shot" ? "Rename photoshot…" : "Rename file…"}
+        </button>
+      )}
+      {onDelete && <button type="button" onClick={onDelete}>Delete…</button>}
+      {onSetPosition && <button type="button" onClick={onSetPosition}>Set position</button>}
+      {onNewFolder && <button type="button" onClick={onNewFolder}>New folder</button>}
+      {onPaste && <button type="button" onClick={onPaste}>Paste</button>}
+      {onOpenAiChat && apps && (apps.vscode || apps.codex) && (
         <div role="group" aria-label="Open with AI" className="open-ai">
-          <button type="button" onClick={() => onOpenAiChat("vscode")}>Open in VS Code Chat</button>
-          <button type="button" onClick={() => onOpenAiChat("codex")}>Open in Codex</button>
+          {apps.vscode && <button type="button" onClick={() => onOpenAiChat("vscode")}>Open in VS Code Chat</button>}
+          {apps.codex && <button type="button" onClick={() => onOpenAiChat("codex")}>Open in Codex</button>}
         </div>
       )}
-      <button type="button" disabled={!canTransfer} onClick={onCopy}>
-        Copy
-      </button>
-      <button type="button" disabled={!canCut} onClick={onCut}>
-        Cut
-      </button>
-      <button type="button" disabled={readOnly} onClick={onPaste}>
-        Paste
-      </button>
-      <button type="button" disabled={!canRename} onClick={onRename}>
-        {renameKind === "folder" ? "Rename folder…" : renameKind === "shot" ? "Rename photoshot…" : "Rename file…"}
-      </button>
-      <button type="button" disabled={readOnly} onClick={onNewFolder}>
-        New folder
-      </button>
-      <button type="button" disabled={!canDelete} onClick={onDelete}>
-        Delete…
-      </button>
-      <button type="button" onClick={onSetPosition} disabled={!canSetPosition}>
-        Set position
-      </button>
     </div>
   );
 }

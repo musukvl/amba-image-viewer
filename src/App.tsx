@@ -3,7 +3,8 @@ import { desktopAvailable, errorMessage, loadAppInfo, loadShellSettings, resolve
   openAiChat, openDefault, openFolder, openInFileManager, openPositionEditor, openWith, renderJpg } from "./backend";
 import { usePaneLayout, clampPaneSizes } from "./usePaneLayout";
 import { useFolderMap, useMapScan } from "./useFolderMap";
-import { canOpenInFileManager, oneDriveRoot } from "./storage";
+import { actionsFor, canOpenInFileManager, oneDriveRoot } from "./storage";
+import { fileName } from "./transfer";
 import { useLocations } from "./useLocations";
 import { useFileActions } from "./useFileActions";
 import { AddressBar } from "./components/AddressBar";
@@ -46,6 +47,14 @@ import "./App.css";
 
 const TextViewer = lazy(() => import("./components/TextViewer"));
 
+type MenuTarget = {
+  x: number; y: number;
+  target: Pick<SelectionItem, "path" | "isDir">;
+  rename?: RenameTarget;
+  background?: boolean;
+  canPaste?: boolean;
+};
+
 function App() {
   const [ready, setReady] = useState(false);
   const [appLabel, setAppLabel] = useState("Amba");
@@ -53,9 +62,7 @@ function App() {
   const [status, setStatus] = useState("Starting…");
   const [statusKind, setStatusKind] = useState<"info" | "error">("info");
   const [operations, setOperations] = useState<Record<string, string>>({});
-  const [menu, setMenu] = useState<{
-    x: number; y: number; rename?: RenameTarget; target?: Pick<SelectionItem, "path" | "isDir">;
-  } | null>(null);
+  const [menu, setMenu] = useState<MenuTarget | null>(null);
   const setOperation = useCallback((id: string, message: string | null) => {
     setOperations((current) => {
       if (message == null) {
@@ -285,19 +292,42 @@ function App() {
     setResultsOpen(true);
   }
 
-  const { canSetPosition, canTransfer, canCut, canDelete, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
+  const { canSetPosition, canTransfer, canCut, canDelete, copySelection, canPasteInto, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
     renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete } = useFileActions(
     { session, navigateTo, refreshFolder, captureDestination }, targets, rootPaths, notify, setSelection, selectionBlocked, showFailure,
   );
-  const menuRename = menu ? menu.rename ?? defaultRename() : null;
   const menuTarget = menu?.target;
+  const menuFolder = menuTarget?.isDir ? menuTarget.path : undefined;
+  const writableFolder = !!menuFolder && actionsFor(menuFolder, index.location, index, rootPaths).create;
+  const menuRename = menu && (menu.background || primary) ? menu.rename ?? defaultRename() : null;
   const treeFile = menu?.rename?.kind === "file" ? menu.rename.path : undefined;
   const filePath = treeFile ?? textFile?.path;
   const openFile = menu || textFile ? openWithTarget(primary, filePath, index) : null;
-  const menuFile = menu && !selectionBlocked ? openFile : null;
-  const editable = menuTarget && !menuTarget.isDir && menuFile && !textFormat(menuFile.name)
+  const menuFile = menu && !menuFolder && !selectionBlocked ? openFile : null;
+  const editable = !readOnly && menuFile && !textFormat(menuFile.name)
     && (menuFile.isArw || isViewable(menuFile)) && targets.card;
-  const chatTarget = menu && !selectionBlocked ? aiChatTarget(selected, filePath, index) : null;
+  const chatTarget = menuFolder
+    ? writableFolder ? { folder: true, paths: [menuFolder] } : null
+    : menu && !selectionBlocked ? aiChatTarget(selected, filePath, index) : null;
+  const positionAvailable = !menuFolder && canSetPosition && targets.positionPaths.length === selected.length
+    && selected.every(item => !textFormat(commandPath(item)));
+
+  function showMenu(next: MenuTarget) {
+    setMenu(next);
+    if (next.target.isDir) {
+      void canPasteInto(next.target.path).then(available => {
+        if (available) setMenu(current => current === next ? { ...current, canPaste: true } : current);
+      }).catch(() => { /* An unreadable clipboard has no paste action. */ });
+    }
+  }
+
+  function menuAction(available: boolean, action: () => void) {
+    if (!available) return undefined;
+    return () => {
+      setMenu(null);
+      action();
+    };
+  }
 
   function openMenuFile(open: (path: string) => Promise<void>) {
     setMenu(null);
@@ -375,8 +405,9 @@ function App() {
         event.preventDefault();
         if (event.repeat) return;
         setMenu(null);
-        if (action === "delete") void runDelete();
-        else if (action === "paste") void pasteInto(currentFolder);
+        if (action === "paste") void pasteInto(menuFolder ?? currentFolder);
+        else if (menu?.background) return;
+        else if (action === "delete") void runDelete();
         else copySelection(action);
         return;
       }
@@ -472,7 +503,7 @@ function App() {
         ? { ...context, viewerPath: preview.path }
         : context;
       const target = context.kind === "shot" ? index.cards.get(row.path)?.source ?? row : row;
-      setMenu({ x: event.clientX, y: event.clientY, rename, target });
+      showMenu({ x: event.clientX, y: event.clientY, rename, target });
     }
   }
 
@@ -493,9 +524,12 @@ function App() {
         onContextMenu={(event) => {
           event.preventDefault();
           // Cards handle their own menu. The surrounding grid represents the open folder.
-          const center = (event.target as Element).closest(".center-body");
-          const target = folderView ? { path: currentFolder, isDir: true } : preview;
-          setMenu({ x: event.clientX, y: event.clientY, target: center && target ? target : undefined });
+          if (!(event.target as Element).closest(".center-body") || !currentFolder) return setMenu(null);
+          const point = { x: event.clientX, y: event.clientY };
+          if (folderView) {
+            showMenu({ ...point, background: true, target: { path: currentFolder, isDir: true },
+              rename: { kind: "folder", path: currentFolder, name: fileName(currentFolder) } });
+          } else if (preview) showMenu({ ...point, target: preview });
         }}
         onClick={() => setMenu(null)}
       >
@@ -579,7 +613,7 @@ function App() {
                 onContextMenuItem={(entry, event) => {
                   const target = previewFile(entry, index);
                   applyContextSelection(toSelection(entry), target.path);
-                  setMenu({ x: event.clientX, y: event.clientY, target });
+                  showMenu({ x: event.clientX, y: event.clientY, target });
                 }}
               />
             ) : textFile ? (
@@ -676,7 +710,7 @@ function App() {
         <ContextMenu
           x={menu.x}
           y={menu.y}
-          readOnly={readOnly}
+          onEmpty={() => setMenu(null)}
           fileName={menuFile?.name}
           onOpen={() => openMenuFile(openDefault)}
           onEdit={editable && primary ? () => {
@@ -685,7 +719,7 @@ function App() {
             setEditPath(editable.source.path);
           } : undefined}
           onOpenWith={() => openMenuFile(openWith)}
-          onRenderJpg={menuFile && /\.amba$/i.test(menuFile.name) && !operations.render
+          onRenderJpg={!readOnly && menuFile && /\.amba$/i.test(menuFile.name) && !operations.render
             ? () => openMenuFile(renderSettings) : undefined}
           onOpenInFileManager={menuTarget && canOpenInFileManager(menuTarget.path) ? () => {
             setMenu(null);
@@ -697,40 +731,14 @@ function App() {
             setMenu(null);
             void openAiChat(app, chatTarget).catch(err => notify(errorMessage(err), true));
           } : undefined}
-          canRename={canRename(menuRename)}
           renameKind={menuRename?.kind}
-          canTransfer={canTransfer}
-          canCut={canCut}
-          canDelete={canDelete}
-          onCopy={() => {
-            copySelection("copy");
-            setMenu(null);
-          }}
-          onCut={() => {
-            copySelection("cut");
-            setMenu(null);
-          }}
-          onPaste={() => {
-            void pasteInto(currentFolder);
-            setMenu(null);
-          }}
-          onRename={() => {
-            beginRename(menuRename);
-            setMenu(null);
-          }}
-          onNewFolder={() => {
-            void beginNewFolder();
-            setMenu(null);
-          }}
-          onDelete={() => {
-            void runDelete();
-            setMenu(null);
-          }}
-          canSetPosition={canSetPosition}
-          onSetPosition={() => {
-            setMenu(null);
-            editPosition();
-          }}
+          onCopy={menuAction(!menu.background && canTransfer, () => copySelection("copy"))}
+          onCut={menuAction(!menu.background && canCut, () => copySelection("cut"))}
+          onRename={menuAction(canRename(menuRename), () => beginRename(menuRename))}
+          onDelete={menuAction(!menu.background && canDelete, runDelete)}
+          onSetPosition={menuAction(positionAvailable, editPosition)}
+          onNewFolder={menuAction(writableFolder, () => beginNewFolder(menu.target.path))}
+          onPaste={menuAction(writableFolder && !!menu.canPaste, () => pasteInto(menu.target.path))}
         />
       ) : null}
 

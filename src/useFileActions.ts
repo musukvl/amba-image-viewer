@@ -31,7 +31,7 @@ export function useFileActions(
   } | null>(null);
 
   const actions = (path: string) => actionsFor(path, session.folder.location, index, rootPaths);
-  const { stage, pasteInto, startTransfer, conflictDialog } = useTransfers(folders, actions, notify, showFailure);
+  const { stage, canPasteInto, pasteInto, startTransfer, conflictDialog } = useTransfers(folders, actions, notify, showFailure);
   const complete = !selectionBlocked && filePaths.length > 0 && filePaths.length === selected.length;
   const canTransfer = complete && filePaths.every(path => actions(path).transfer);
   const canDelete = complete && filePaths.every(path => actions(path).remove);
@@ -132,26 +132,27 @@ export function useFileActions(
     }
   }
 
-  async function beginNewFolder() {
-    if (!actions(currentFolder).create) return;
+  async function beginNewFolder(parent: string) {
+    if (!actions(parent).create) return;
+    const stillHere = folders.captureDestination(currentFolder);
     try {
-      const listing = await listDir(currentFolder, true);
+      const listing = await listDir(parent, true);
       const name = nextUntitledName(listing.map((entry) => entry.name));
-      const result = await createFolder(currentFolder, name);
+      const result = await createFolder(parent, name);
+      if (!stillHere()) return;
       notify(result.message);
       const opened = await refreshFolder(currentFolder, true);
-      const created = opened?.entries.find((entry) => entry.name === name);
-      if (created) {
-        const item = toSelection(created);
-        setSelection(selectionFromItems([item], true));
-        beginRename({ kind: "folder", name, path: created.path });
-      }
+      if (!stillHere()) return;
+      const created = parent === currentFolder && opened?.entries.find(entry => entry.name === name);
+      if (created) setSelection(selectionFromItems([toSelection(created)], true));
+      const path = created ? created.path : result.outcomes[0]?.path;
+      if (path) beginRename({ kind: "folder", name, path });
     } catch (err: unknown) {
       notify(errorMessage(err),true);
     }
   }
 
 
-  return { canSetPosition, canDelete, canTransfer, canCut, copySelection, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
+  return { canSetPosition, canDelete, canTransfer, canCut, copySelection, canPasteInto, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
     renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete };
 }

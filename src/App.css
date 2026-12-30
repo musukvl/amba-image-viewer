@@ -1117,9 +1117,12 @@ input {
   white-space: nowrap;
 }
 
-.context-menu .open-with,
-.context-menu .open-ai {
+.context-menu .open-with {
   border-bottom: 1px solid #414141;
+}
+
+.context-menu .open-ai {
+  border-top: 1px solid #414141;
 }
 
 .open-file-name {
