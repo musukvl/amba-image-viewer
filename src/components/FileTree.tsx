@@ -451,9 +451,6 @@ export function FileTree({
               <span className="tree-twist" aria-hidden="true">{expanded ? "▾" : "▸"}</span>
               <TreeIcon kind="shots" />
               <span className="tree-name">{entry.name}</span>
-              <span className="shot-count">
-                {entry.shotFiles.reduce((count, file) => count + (file.exportSettings ? 2 : 1), 0)}
-              </span>
             </button>
             {expanded && (
               <ul className="tree-list">{renderEntries(entry.shotFiles, depth + 1)}</ul>

@@ -615,7 +615,8 @@ try {
     await navigate(dir);
     const shot = page.locator('.tree-shot[title="DSC01261"]');
     await shot.click();
-    assert.equal(await shot.locator(".shot-count").textContent(), "7");
+    assert.equal(await page.locator(".file-tree").getByRole("button", { name: "DSC01261", exact: true }).count(), 1);
+    assert.equal(await shot.locator("+ .tree-list .tree-label").count(), 7);
     const pairs = page.locator(".tree-export");
     assert.equal(await pairs.count(), 2);
     for (const [i, profile] of ["crop", "crop1"].entries()) {

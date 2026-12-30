@@ -498,15 +498,6 @@ input {
   }
 }
 
-.shot-count {
-  margin-left: auto;
-  padding: 0 5px;
-  border-radius: 8px;
-  background: #32383c;
-  color: #becbd3;
-  font-size: 11px;
-}
-
 .tree-name {
   overflow: hidden;
   text-overflow: ellipsis;
