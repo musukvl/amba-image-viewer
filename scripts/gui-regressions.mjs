@@ -315,9 +315,18 @@ try {
     assert.equal(conflict.status, 1);
     assert.match(conflict.stderr, /--force/);
     assert.deepEqual(fs.readFileSync(result), cliJpeg);
+    const upperResult = result.replace(/\.jpg$/, ".JPG");
+    const otherResult = result.replace(/\.jpg$/, ".jpeg");
+    fs.renameSync(result, upperResult);
     assert.equal(render("--force").status, 0);
+    assert.deepEqual(fs.readFileSync(upperResult), cliJpeg);
+    assert.equal(fs.readdirSync(renderDir).filter(name => /\.crop\.jpg$/i.test(name)).length, 1);
+    fs.renameSync(upperResult, otherResult);
+    assert.equal(render("--force").status, 1);
+    assert(!fs.existsSync(result));
+    assert.deepEqual(fs.readFileSync(otherResult), cliJpeg);
     assert.equal(fs.readFileSync(settings, "utf8"), yaml);
-    fs.unlinkSync(result);
+    fs.unlinkSync(otherResult);
     fs.writeFileSync(settings, yaml.replace("640", "641"));
     const stale = render();
     assert.equal(stale.status, 1);
@@ -327,8 +336,23 @@ try {
     await navigate(renderDir);
     await cards.first().dblclick();
     const recipeRow = page.locator('.tree-label[title="Õhtu #1.crop.amba"]');
-    await recipeRow.click({ button: "right" });
-    await page.getByRole("button", { name: "Render JPG", exact: true }).click();
+    const renderButton = page.getByRole("button", { name: "Render JPG", exact: true });
+    async function openRecipeMenu() {
+      if (process.platform === "darwin") await recipeRow.click({ button: "right" });
+      else await key("Shift+F10");
+      await renderButton.waitFor();
+    }
+    await recipeRow.click();
+    await openRecipeMenu();
+    await key("ArrowDown");
+    assert(await page.locator(".context-menu .open-with:focus").count());
+    await key("Escape");
+    assert(await recipeRow.evaluate(el => el === document.activeElement));
+    await openRecipeMenu();
+    await key("ArrowDown");
+    await key("ArrowDown");
+    assert(await renderButton.evaluate(el => el === document.activeElement));
+    await key("Enter");
     await checkViewer("Õhtu #1.crop.jpg");
     await checkSplit(true);
     assert.deepEqual(fs.readFileSync(result), rendered);
@@ -345,8 +369,49 @@ try {
     await page.getByRole("button", { name: "Render JPG", exact: true }).click();
     await checkViewer("Õhtu #1.crop.jpg");
     assert.equal(await app.evaluate(() => globalThis.renderPrompt), "Replace Õhtu #1.crop.jpg?");
-    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.prevPrompt; });
     assert.equal(fs.readFileSync(settings, "utf8"), yaml);
+    const angled = JSON.stringify({ version: 2, recipes: { "crop.jpg": {
+      source: "ARW.jpg", size: [640, 360], steps: [
+        { op: "rotate", degrees: 5 },
+        { op: "crop", aspectRatio: "free", x: 200, y: 90, width: 211.45, height: 115.7 },
+      ],
+    } } });
+    fs.writeFileSync(settings, angled);
+    // Hold the response so the user can start another edit before the
+    // background render completes, independent of CPU and fixture size.
+    await app.evaluate(({ dialog }) => {
+      globalThis.promptReady = new Promise((ready, reject) => {
+        const timer = setTimeout(() => reject(new Error("Missing replacement prompt")), 10000);
+        dialog.showMessageBox = () => new Promise(resolve => {
+          clearTimeout(timer);
+          globalThis.finishRender = () => resolve({ response: 1 });
+          ready();
+        });
+      });
+    });
+    await recipeRow.click({ button: "right" });
+    await renderButton.click();
+    await app.evaluate(() => globalThis.promptReady);
+    await page.locator('.tree-label[title="Õhtu #1.ARW.jpg"]').click();
+    await checkViewer("Õhtu #1.ARW.jpg");
+    await openEdit.click();
+    await aspect.selectOption("1:1");
+    await profile.fill("unfinished");
+    await app.evaluate(() => globalThis.finishRender());
+    await page.locator(".status-text").filter({ hasText: "Saved Õhtu #1.crop.jpg" }).waitFor();
+    assert.equal(await profile.inputValue(), "unfinished");
+    assert.equal(await aspect.inputValue(), "1:1");
+    assert(await profile.evaluate(el => el === document.activeElement));
+    await key("Escape");
+    await checkViewer("Õhtu #1.ARW.jpg");
+    console.log("PASS #154 background render preserves Edit and #159 keyboard menu targets the settings");
+    await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.prevPrompt; });
+    const angledJpeg = fs.readFileSync(result);
+    assert(!angledJpeg.equals(cliJpeg));
+    assert.equal(render("--force").status, 0);
+    assert.deepEqual(fs.readFileSync(result), angledJpeg);
+    assert.equal(fs.readFileSync(settings, "utf8"), angled);
+    console.log("PASS #157 CLI replacement respects paired extensions and #160 rotated exports match");
     await key("Escape");
     await navigate(exportDir);
     await page.locator('img[alt="DSC01260.crop.jpg"]').dblclick();
