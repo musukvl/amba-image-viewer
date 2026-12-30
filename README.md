@@ -56,7 +56,9 @@ Double-click a text file in the tree or press **Enter** to read it in the viewer
 
 Choose **Open in Explorer** (Windows), **Open in Finder** (macOS), or **Open in File Manager** (Linux) from the context menu. Right-click a folder to browse its contents or empty space in the grid to open the current folder. Right-click a file to select it in its containing folder. A tree row targets that exact file, while a thumbnail or the viewer targets the displayed image.
 
-Select files or folders in the tree, choose **Copy**, then **Paste** in your system file manager. Copying a photoshot includes its associated files. **Cut** stays within Amba. If the selection can only be copied within Amba, the status bar says so.
+Select files or folders in the tree, choose **Copy**, then **Paste** in your system file manager. Copying a photoshot includes its associated files.
+
+On Windows, choose **Cut** (`Ctrl+X`) and paste with `Ctrl+V` in Explorer or Amba to move the selection. Files stay in place until you paste. If another photo still needs a shared XMP, the status bar says **within Amba only**. Paste inside Amba to move the photo and copy the shared XMP. On macOS and Linux, **Cut** stays within Amba.
 
 **New folder** and **Paste** act on the folder you right-click in the tree. Right-click empty space in the grid to use the current folder. **Paste** appears when the clipboard contains files that can be transferred to that location. **Set position** is available for eligible photos.
 

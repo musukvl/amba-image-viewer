@@ -177,6 +177,11 @@ export function writeClipboardFiles(paths: string[]): Promise<void> {
   return invoke("write_clipboard_files", { paths });
 }
 
+export const windowsCut = {
+  write: (paths: string[]) => invoke<number>("write_clipboard_files", { paths, cut: true }),
+  check: (sequence: number, clear: boolean) => invoke<boolean>("check_clipboard_cut", { sequence, clear }),
+};
+
 export function readClipboardFiles(): Promise<string[]> {
   return invoke("read_clipboard_files");
 }

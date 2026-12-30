@@ -282,10 +282,17 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             )?;
             Ok(serde_json::to_value(result).unwrap())
         }
-        "write_clipboard_files" => {
-            backend.clipboard.write(&arg_strings(args, "paths")?)?;
-            Ok(Value::Null)
-        }
+        "write_clipboard_files" => Ok(json!(backend.clipboard.write(
+            &arg_strings(args, "paths")?, arg_bool(args, "cut"),
+        )?)),
+        #[cfg(windows)]
+        "check_clipboard_cut" => Ok(json!(backend.clipboard.check_cut(
+            args["sequence"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or("Missing clipboard sequence")?,
+            arg_bool(args, "clear"),
+        )?)),
         "read_clipboard_files" => Ok(json!(backend.clipboard.read()?)),
         "plan_transfer" => Ok(json!(ops::plan_transfer(
             &arg_strings(args, "sources")?,

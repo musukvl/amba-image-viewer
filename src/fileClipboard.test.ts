@@ -12,13 +12,13 @@ it("keeps a cancelled cut and retries only failed sources until the cut finishes
   const { clipboard, system } = setup();
   const first = cut();
   clipboard.stage(first, vi.fn());
-  expect(clipboard.completeCut(first, null)).toBe(false);
+  expect(await clipboard.completeCut(first, null)).toBe(false);
   expect(await clipboard.read()).toBe(first);
-  expect(clipboard.completeCut(first, ["b"])).toBe(true);
+  expect(await clipboard.completeCut(first, ["b"])).toBe(true);
   const retry = await clipboard.read();
   expect(retry).toEqual({ mode: "cut", sources: ["b"] });
   expect(system.read).not.toHaveBeenCalled();
-  expect(clipboard.completeCut(retry, [])).toBe(true);
+  expect(await clipboard.completeCut(retry, [])).toBe(true);
   expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["external"] });
   expect(system.write).not.toHaveBeenCalled();
 });
@@ -29,8 +29,8 @@ it("ignores an earlier paste or a drag even when the file list is identical", as
   clipboard.stage(first, vi.fn());
   const newer = { ...first };
   clipboard.stage(newer, vi.fn());
-  expect(clipboard.completeCut(first, ["b"])).toBe(false);
-  expect(clipboard.completeCut({ ...newer }, [])).toBe(false);
+  expect(await clipboard.completeCut(first, ["b"])).toBe(false);
+  expect(await clipboard.completeCut({ ...newer }, [])).toBe(false);
   expect(await clipboard.read()).toBe(newer);
 });
 
@@ -78,4 +78,68 @@ it("reports a mixed OneDrive selection as local without publishing a partial lis
   expect(await clipboard.read()).toBe(selection);
   expect(ready).toHaveBeenCalledExactlyOnceWith("local");
   expect(system.write).not.toHaveBeenCalled();
+});
+
+function setupWindows() {
+  const { system } = setup();
+  const nativeCut = {
+    write: vi.fn(async (_paths: string[]) => 42),
+    check: vi.fn(async (_sequence: number, _clear: boolean) => true),
+  };
+  return { system, nativeCut, clipboard: createFileClipboard({ ...system, cut: nativeCut }) };
+}
+
+it("publishes a Windows move, preserves cancellation and consumes only its own cut", async () => {
+  const { clipboard, nativeCut, system } = setupWindows();
+  const selection = cut();
+  const ready = vi.fn();
+  clipboard.stage(selection, ready);
+  expect(await clipboard.read()).toBe(selection);
+  expect(nativeCut.write).toHaveBeenCalledExactlyOnceWith(selection.sources);
+  expect(nativeCut.check).toHaveBeenCalledWith(42, false);
+  expect(ready).toHaveBeenCalledExactlyOnceWith("system");
+  expect(system.write).not.toHaveBeenCalled();
+  expect(await clipboard.completeCut(selection, null)).toBe(false);
+  expect(nativeCut.check).not.toHaveBeenCalledWith(42, true);
+  expect(await clipboard.completeCut(selection, ["b"])).toBe(true);
+  expect(nativeCut.check).toHaveBeenLastCalledWith(42, true);
+  const retry = await clipboard.read();
+  expect(retry).toEqual({ mode: "cut", sources: ["b"] });
+  expect(await clipboard.completeCut(retry, [])).toBe(true);
+  expect(nativeCut.write).toHaveBeenCalledOnce();
+  expect((await clipboard.read()).mode).toBe("copy");
+});
+
+it("drops a cut when Explorer consumes it or replaces it with a copy of the same files", async () => {
+  const { clipboard, nativeCut, system } = setupWindows();
+  const selection = cut();
+  clipboard.stage(selection, vi.fn());
+  system.read.mockResolvedValue(selection.sources);
+  nativeCut.check.mockResolvedValue(false);
+  expect(await clipboard.read()).toEqual({ mode: "copy", sources: selection.sources });
+  expect(await clipboard.completeCut(selection, [])).toBe(false);
+  expect(nativeCut.check).not.toHaveBeenCalledWith(42, true);
+});
+
+it("does not replace a newer external copy with retries after a partial move", async () => {
+  const { clipboard, nativeCut } = setupWindows();
+  const selection = cut();
+  clipboard.stage(selection, vi.fn());
+  expect(await clipboard.read()).toBe(selection);
+  nativeCut.check.mockResolvedValue(false);
+  expect(await clipboard.completeCut(selection, ["b"])).toBe(false);
+  expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["external"] });
+});
+
+it("keeps a failed native cut inside Amba and retires the previous Windows move", async () => {
+  const { clipboard, nativeCut } = setupWindows();
+  clipboard.stage(cut(), vi.fn());
+  await clipboard.read();
+  const newer = cut();
+  const ready = vi.fn();
+  nativeCut.write.mockRejectedValueOnce(new Error("shared XMP"));
+  clipboard.stage(newer, ready);
+  expect(await clipboard.read()).toBe(newer);
+  expect(ready).toHaveBeenCalledExactlyOnceWith("local");
+  expect(nativeCut.check).toHaveBeenLastCalledWith(42, true);
 });

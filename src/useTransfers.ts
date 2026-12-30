@@ -1,6 +1,6 @@
 import type { OperationReport } from "./components/OperationResults";
 import { useRef, useState } from "react";
-import { errorMessage, executeTransfer, planTransfer, readClipboardFiles, writeClipboardFiles } from "./backend";
+import { errorMessage, executeTransfer, planTransfer, readClipboardFiles, windowsCut, writeClipboardFiles } from "./backend";
 import { createFileClipboard } from "./fileClipboard";
 import { isFolderAncestor } from "./format";
 import { fileName, transferNotice } from "./transfer";
@@ -15,7 +15,10 @@ export function useTransfers(
   showFailure: (report: OperationReport) => void,
 ) {
   const { path: currentFolder, entries } = session.folder;
-  const [clipboard] = useState(() => createFileClipboard({ read: readClipboardFiles, write: writeClipboardFiles }));
+  const [clipboard] = useState(() => createFileClipboard({
+    read: readClipboardFiles, write: writeClipboardFiles,
+    cut: navigator.platform.startsWith("Win") ? windowsCut : undefined,
+  }));
   const transferRef = useRef(false);
   const [conflict, setConflict] = useState<{
     name: string;
@@ -52,7 +55,7 @@ export function useTransfers(
         }),
       });
 
-      const updatedCut = clipboard.completeCut(selection, result.retryPaths);
+      const updatedCut = await clipboard.completeCut(selection, result.retryPaths);
       const notice = transferNotice(mode, result);
       if (notice.error) {
         const retry = updatedCut && result.retryPaths?.length
@@ -90,8 +93,8 @@ export function useTransfers(
   function stage(selection: TransferSelection) {
     const count = selection.sources.length === 1 ? "1 item" : selection.sources.length + " items";
     clipboard.stage(selection, scope => {
-      if (selection.mode === "cut") return notify(count + " ready to move");
-      notify(count + " ready to copy" + (scope === "local" ? " within Amba only" : ""));
+      const verb = selection.mode === "cut" ? "move" : "copy";
+      notify(count + " ready to " + verb + (scope === "local" ? " within Amba only" : ""));
     });
   }
 

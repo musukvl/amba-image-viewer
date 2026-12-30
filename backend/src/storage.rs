@@ -446,7 +446,8 @@ pub fn authorize(cmd: &str, args: &Value) -> Result<(), String> {
                     "save_crop" | "read_crop" | "prepare_render" | "render_jpg" => actions.create && !a.root,
                     "open_with" => actions.open_with,
                     "move_paths" => actions.transfer && actions.remove,
-                    "write_clipboard_files" => actions.transfer && a.provider != Provider::Onedrive,
+                    "write_clipboard_files" => actions.transfer && a.provider != Provider::Onedrive
+                        && (!crate::arg_bool(args, "cut") || actions.remove),
                     _ => actions.transfer,
                 }
             }

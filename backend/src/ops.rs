@@ -701,8 +701,27 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> 
 
 // Expand logical items to physical files for the clipboard and deletion confirmation.
 // Never rediscover members while deleting them, since removing the primary can change grouping.
-fn selection_files(paths: &[String], deleting: bool) -> Result<Vec<(PathBuf, fs::FileType)>, String> {
+enum SelectionPurpose {
+    Copy,
+    Cut,
+    Delete,
+}
+
+fn selection_files(
+    paths: &[String],
+    purpose: SelectionPurpose,
+) -> Result<Vec<(PathBuf, fs::FileType)>, String> {
     let sources = transfer::source_units(paths)?;
+    // Explorer applies one drop effect to every member. A shared companion
+    // needs Amba's mixed move/copy plan so the other readers keep their XMP.
+    if matches!(purpose, SelectionPurpose::Cut)
+        && sources.units.iter().any(|(_, unit)| {
+            unit.extras.iter().any(|p| sources.sidecars.retains(p))
+        })
+    {
+        return Err("Shared sidecars require an internal move".into());
+    }
+    let deleting = matches!(purpose, SelectionPurpose::Delete);
     selection_members(sources.units, |path| deleting && sources.sidecars.retains(path))
         .into_iter()
         .map(|path| {
@@ -712,10 +731,23 @@ fn selection_files(paths: &[String], deleting: bool) -> Result<Vec<(PathBuf, fs:
         .collect()
 }
 
+pub fn clipboard_paths(paths: &[String], cut: bool) -> Result<Vec<PathBuf>, String> {
+    let purpose = if cut {
+        SelectionPurpose::Cut
+    } else {
+        SelectionPurpose::Copy
+    };
+    Ok(selection_files(paths, purpose)?
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect())
+}
+
+#[cfg(test)]
 pub fn selection_paths(paths: &[String]) -> Result<Vec<String>, String> {
-    Ok(selection_files(paths, false)?
+    Ok(clipboard_paths(paths, false)?
         .iter()
-        .map(|(path, _)| crate::folders::ui_path(path))
+        .map(|path| crate::folders::ui_path(path))
         .collect())
 }
 
@@ -728,7 +760,7 @@ pub struct DeleteTarget {
 }
 
 fn delete_plan(paths: &[String]) -> Result<Vec<(PathBuf, fs::FileType, DeleteTarget)>, String> {
-    selection_files(paths, true)?
+    selection_files(paths, SelectionPurpose::Delete)?
         .into_iter()
         .map(|(path, kind)| {
             let raw = crate::folders::ui_path(&path);
@@ -1474,6 +1506,18 @@ mod tests {
         let all = preview_delete(&paths).unwrap();
         assert_eq!(all.len(), 3);
         assert_eq!(all.iter().filter(|item| item.path.ends_with("a.xmp")).count(), 1);
+    }
+
+    #[test]
+    fn clipboard_cut_requires_all_readers_of_a_shared_sidecar() {
+        let (_root, dir) = crate::test_dir();
+        for name in ["a.jpg", "a.jpeg", "a.xmp"] {
+            fs::write(dir.join(name), name).unwrap();
+        }
+        let paths = ["a.jpg", "a.jpeg"].map(|name| crate::folders::ui_path(&dir.join(name)));
+        assert!(clipboard_paths(&paths[..1], true).is_err());
+        assert_eq!(clipboard_paths(&paths[..1], false).unwrap().len(), 2);
+        assert_eq!(clipboard_paths(&paths, true).unwrap().len(), 3);
     }
 
     #[test]

@@ -25,14 +25,16 @@ trash = "5.4.2"
 sha2 = "0.11.3"
 quick-xml = "0.43.0"
 memchr = "2.8"
-arboard = { version = "3.7.0", default-features = false }
 tempfile = "3.27.0"
+
+[target.'cfg(not(windows))'.dependencies]
+arboard = { version = "3.7.0", default-features = false }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
-clipboard-win = "5.5.1"
+clipboard-win = { version = "5.5.1", features = ["std"] }
 windows = { version = "0.62", features = [
     "Win32_NetworkManagement_NetManagement",
     "Win32_NetworkManagement_WNet",

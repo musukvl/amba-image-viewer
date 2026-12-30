@@ -890,22 +890,33 @@ recipes:
     await menuButton("Copy").click();
     await page.getByText("2 items ready to copy", { exact: true }).waitFor();
     // Read the native file drop from a separate process, outside Amba's paste path.
-    const probe = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", `
+    function checkWindowsDrop(effect) {
+      const probe = spawnSync("powershell.exe", ["-NoProfile", "-STA", "-Command", `
       $ErrorActionPreference = 'Stop'
       [Console]::OutputEncoding = [Text.Encoding]::UTF8
       Add-Type -AssemblyName System.Windows.Forms
       $data = [Windows.Forms.Clipboard]::GetDataObject()
       $effect = $data.GetData('Preferred DropEffect')
       @{ files = $data.GetData('FileDrop')
-         copyEffect = [BitConverter]::ToUInt32($effect.ToArray(), 0)
+         dropEffect = [BitConverter]::ToUInt32($effect.ToArray(), 0)
          text = $data.GetDataPresent('UnicodeText') } | ConvertTo-Json -Compress
-    `], { encoding: "utf8", windowsHide: true, timeout: 10000 });
-    assert.equal(probe.status, 0, probe.stderr);
-    const result = JSON.parse(probe.stdout.trim());
-    assert.equal(result.text, false);
-    assert.equal(result.copyEffect, 1);
-    assert.deepEqual(result.files.sort(), ["one.xmp", "two.xmp"].map(name => path.join(treeAlbum, name)));
-    console.log("PASS tree Copy replaces Windows clipboard data with the selected files");
+      `], { encoding: "utf8", windowsHide: true, timeout: 10000 });
+      assert.equal(probe.status, 0, probe.stderr);
+      const result = JSON.parse(probe.stdout.trim());
+      assert.equal(result.text, false);
+      assert.equal(result.dropEffect, effect);
+      assert.deepEqual(result.files.sort(), ["one.xmp", "two.xmp"].map(name => path.join(treeAlbum, name)));
+      for (const file of result.files) assert(fs.existsSync(file));
+    }
+    checkWindowsDrop(1);
+    await key("Control+x");
+    await page.getByText("2 items ready to move", { exact: true }).waitFor();
+    checkWindowsDrop(2);
+    await app.evaluate(({ clipboard }) => clipboard.writeText("a newer copy"));
+    await key("Control+v");
+    await page.getByText("No files on the clipboard", { exact: true }).waitFor();
+    assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), "a newer copy");
+    console.log("PASS tree Copy and Ctrl+X publish Windows files and respect subsequent clipboard changes");
   }
   await row("one.xmp").click({ button: "right" });
   await checkOpenPath(fileManagerButton, path.join(treeAlbum, "one.xmp"), { reveal: true });
@@ -1344,6 +1355,7 @@ recipes:
     ipcMain.removeHandler("amba:invoke");
     ipcMain.handle("amba:invoke", (_, cmd, args) => {
       if (cmd === "plan_transfer") return [{ source: args.sources[0], members: [{ path: args.sources[0] }], conflict: false }];
+      if (cmd === "check_clipboard_cut") return true;
       if (cmd === "move_paths") return { outcomes: [
         row("partial.jpg", "completed", "move"),
         row("shared.xmp", "completed", "copy"),
