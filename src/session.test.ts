@@ -239,16 +239,16 @@ describe("folder session", () => {
     const file = (name: string) => ({
       ...raw, path: "/photos/" + name, name, isJpeg: /\.jpe?g$/i.test(name),
     });
-    const jpg = file("A.crop.jpg"), jpeg = file("A.detail.print.JPEG");
+    const jpg = file("A.crop.jpg"), printJpg = file("A.detail.print.JPG");
     const recipe = file("A.crop.amba"), print = file("A.detail.print.AMBA");
-    const loose = file("A.crop1.amba"), other = file("A.other.jpg");
-    const ambiguous = [file("A.web.amba"), file("A.web.jpg"), file("A.web.jpeg")];
-    const files = [print, jpg, jpeg, loose, other, recipe, ...ambiguous];
+    const loose = file("A.crop1.amba"), other = file("A.crop1.jpeg");
+    const ambiguous = [file("A.web.amba"), file("A.web.jpg"), file("A.web.JPG")];
+    const files = [print, jpg, printJpg, loose, other, recipe, ...ambiguous];
     const shot = { ...folder.shots[0], members: [raw.path], artifacts: files.map(f => f.path) };
     const groups = groupTreeEntries([raw, ...files], [shot]);
     const rows = (folded: string[] = []) => visibleTreeRows(groups, {}, new Set([raw.path]), new Set(folded))
       .map(row => row.path);
-    const ordered = [raw, jpg, recipe, jpeg, print, loose, other, ...ambiguous];
+    const ordered = [raw, jpg, recipe, printJpg, print, loose, other, ...ambiguous];
     expect(rows()).toEqual(ordered.map(file => file.path));
     expect(rows([recipe.path])).toEqual(ordered.filter(file => file !== recipe).map(file => file.path));
     expect(visibleTreeRows([raw, ...files], {}).map(row => row.path)).toEqual([raw, ...files].map(f => f.path));

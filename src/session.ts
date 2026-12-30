@@ -94,7 +94,7 @@ function groupExports(files: FolderEntry[]): TreeFile[] {
   if (!files.some(file => /\.amba$/i.test(file.name))) return files;
   const pairs = new Map<string, { recipe?: FolderEntry; jpeg?: FolderEntry; ambiguous?: boolean }>();
   for (const file of files) {
-    const match = /\.(amba|jpe?g)$/i.exec(file.name);
+    const match = /\.(amba|jpg)$/i.exec(file.name);
     if (!match) continue;
     const stem = file.name.slice(0, match.index);
     const pair = pairs.get(stem) ?? {};

@@ -173,8 +173,8 @@ fn paired_path(desired: PathBuf) -> Result<PathBuf, String> {
             }
         } else if jpeg && folders::is_jpeg_path(path) {
             return Err(format!(
-                "Conflicting JPEG extension for {}",
-                desired.display()
+                "Conflicting JPEG extension. Move {} or choose another profile before exporting.",
+                name.to_string_lossy()
             ));
         }
     }
@@ -297,7 +297,9 @@ impl Document {
         matched.ok_or_else(|| "The .amba file does not describe this JPEG.".into())
     }
 
-    fn destination(&self, profile: &str, prefer_jpeg: bool) -> Result<String, String> {
+    // Older versions used the input extension as part of the recipe key.
+    // Only reading settings needs this fallback. All new exports use .jpg.
+    fn recipe_key(&self, profile: &str) -> Result<String, String> {
         let jpg = format!("{profile}.jpg");
         let jpeg = format!("{profile}.jpeg");
         match (
@@ -305,9 +307,7 @@ impl Document {
             self.recipes.contains_key(&jpeg),
         ) {
             (true, true) => Err("Conflicting export destinations in .amba".into()),
-            (true, _) => Ok(jpg),
             (_, true) => Ok(jpeg),
-            _ if prefer_jpeg => Ok(jpeg),
             _ => Ok(jpg),
         }
     }
@@ -377,10 +377,9 @@ impl Sidecar {
                 ));
             }
         }
-        let extension = self.key.rsplit_once('.').unwrap().1;
         self.path = destination("amba");
-        self.output = destination(extension);
-        self.key = format!("{profile}.{extension}");
+        self.output = destination("jpg");
+        self.key = format!("{profile}.jpg");
         self.original = None;
         self.doc.recipes.clear();
         Ok(())
@@ -437,30 +436,26 @@ impl Sidecar {
         };
         doc.upgrade()?;
         let definitions = legacy.as_ref().map_or(&doc, |(_, old)| old);
-        let jpeg = photo
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("jpeg"));
-        let key = definitions.destination(
-            profile,
-            jpeg && (editing_export || !sibling(photo, base, CROP_OUTPUT).exists()),
-        )?;
+        let key = definitions.recipe_key(profile)?;
         let (source_path, output, recipe) = if editing_export {
-            if jpeg != key.ends_with(".jpeg") {
-                return Err("The .amba recipe belongs to a different JPEG.".into());
-            }
             let recipe = definitions
                 .crop(&key, None)?
                 .ok_or("No export recipe found. Open the original to create a crop.")?;
+            let output = if photo.extension().unwrap().eq_ignore_ascii_case("jpg") {
+                photo.to_owned()
+            } else {
+                photo.with_extension("jpg")
+            };
             (
                 source_for(photo, photo, base, &recipe.source)?,
-                photo.to_owned(),
+                output,
                 Some(recipe),
             )
         } else {
             let suffix = image_suffix(photo, base)?;
             (
                 photo.to_owned(),
-                sibling(photo, base, &key),
+                sibling(photo, base, CROP_OUTPUT),
                 definitions.crop(&key, Some(suffix))?,
             )
         };
@@ -566,8 +561,8 @@ impl RenderJob {
         }
         let base = doc.export_base(path)?;
         let profile = image_suffix(path, base)?.rsplit_once('.').unwrap().0;
-        let key = doc.destination(profile, false)?;
-        let output = paired_path(sibling(path, base, &key))?;
+        let key = doc.recipe_key(profile)?;
+        let output = paired_path(path.with_extension("jpg"))?;
         let recipe = doc.crop(&key, None)?.ok_or("Missing export settings.")?;
         let input = source_for(path, &output, base, &recipe.source)?;
         let revision = format!(
@@ -681,9 +676,11 @@ fn publish_edit(
     previous: Option<&[u8]>,
 ) -> Result<(), String> {
     let value = json!(recipe);
-    let changed = file.doc.recipes.get(&file.key) != Some(&value);
+    let key = format!("{}.jpg", file.profile());
+    let changed = key != file.key || file.doc.recipes.get(&key) != Some(&value);
     let yaml = if changed {
-        file.doc.recipes.insert(file.key, value);
+        file.doc.recipes.remove(&file.key);
+        file.doc.recipes.insert(key, value);
         let yaml = serde_saphyr::to_string(&file.doc).map_err(|e| e.to_string())?;
         if yaml.len() > MAX_BYTES
             || serde_saphyr::from_str::<Document>(&yaml).as_ref().ok() != Some(&file.doc)
@@ -746,7 +743,7 @@ mod tests {
         let original = dir.join("A.v1.jpg");
         let named = dir.join("A.v1.web.jpg");
         let path = dir.join("A.v1.detail.print.amba");
-        let output = dir.join("A.v1.detail.print.jpeg");
+        let output = dir.join("A.v1.detail.print.jpg");
         fs::write(&original, b"photo").unwrap();
         fs::write(&named, b"input").unwrap();
         let mut args = export_args(&original);
@@ -771,8 +768,16 @@ mod tests {
         fs::write(&named, "changed input").unwrap();
         assert!(render(&path, &args).is_err());
         assert_eq!(fs::read(&output).unwrap(), existing);
-        assert_eq!(fs::read_to_string(path).unwrap(), yaml);
+        assert_eq!(fs::read_to_string(&path).unwrap(), yaml);
         assert_eq!(fs::read(original).unwrap(), b"photo");
+        // Only an explicit Edit > Save migrates an older recipe key.
+        let mut edit = export_args(&output);
+        edit["replace"] = json!(outcome::revision(&output));
+        save(&output, &edit).unwrap();
+        let saved = fs::read_to_string(path).unwrap();
+        assert!(saved.contains("detail.print.jpg:"));
+        assert!(!saved.contains("detail.print.jpeg:"));
+        assert!(!output.with_extension("jpeg").exists());
     }
 
     #[test]
@@ -977,7 +982,7 @@ mod tests {
         assert_eq!(read(&photo).unwrap()["profile"], "crop");
         args["profile"] = json!("square");
         save(&photo, &args).unwrap();
-        let square = dir.join("A.v1.square.jpeg");
+        let square = dir.join("A.v1.square.jpg");
         let settings = dir.join("A.v1.square.amba");
         let first = fs::read(&settings).unwrap();
         let view = read(&square).unwrap();
@@ -989,12 +994,12 @@ mod tests {
         second["profile"] = json!("detail.print");
         second["recipe"]["steps"][1]["y"] = json!(22.0);
         save(&square, &second).unwrap();
-        let print = dir.join("A.v1.detail.print.jpeg");
+        let print = dir.join("A.v1.detail.print.jpg");
         let view = read(&print).unwrap();
         assert_eq!(view["sourcePath"], folders::ui_path(&photo));
         assert_eq!(view["profile"], "detail.print");
         assert_eq!(view["recipe"], second["recipe"]);
-        assert_eq!(view["outputName"], "A.v1.detail.print.jpeg");
+        assert_eq!(view["outputName"], "A.v1.detail.print.jpg");
         let mut edit = export_args(&print);
         edit["profile"] = json!("detail.print");
         edit["replace"] = json!(outcome::revision(&print));
@@ -1029,7 +1034,7 @@ mod tests {
     fn reediting_jpeg_reuses_its_pair_and_checks_the_original() {
         let (_temp, dir) = crate::test_dir();
         let photo = dir.join("A.v1.ARW.jpeg");
-        let target = dir.join("A.v1.crop.jpeg");
+        let target = dir.join("A.v1.crop.jpg");
         let profile = dir.join("A.v1.crop.amba");
         fs::write(&photo, "photo").unwrap();
         let args = export_args(&photo);
@@ -1037,7 +1042,7 @@ mod tests {
         let view = read(&target).unwrap();
         assert_eq!(view["sourcePath"], folders::ui_path(&photo));
         assert_eq!(view["recipe"], args["recipe"]);
-        assert_eq!(view["outputName"], "A.v1.crop.jpeg");
+        assert_eq!(view["outputName"], "A.v1.crop.jpg");
         assert_eq!(read(&photo).unwrap(), view);
         let mut update = export_args(&target);
         update["recipe"]["steps"][1]["y"] = json!(50.0);

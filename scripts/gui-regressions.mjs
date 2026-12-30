@@ -370,7 +370,7 @@ try {
     await checkViewer("Õhtu #1.crop.jpg");
     assert.equal(await app.evaluate(() => globalThis.renderPrompt), "Replace Õhtu #1.crop.jpg?");
     assert.equal(fs.readFileSync(settings, "utf8"), yaml);
-    const angled = JSON.stringify({ version: 2, recipes: { "crop.jpg": {
+    const angled = JSON.stringify({ version: 2, recipes: { "crop.jpeg": {
       source: "ARW.jpg", size: [640, 360], steps: [
         { op: "rotate", degrees: 5 },
         { op: "crop", aspectRatio: "free", x: 200, y: 90, width: 211.45, height: 115.7 },
@@ -485,7 +485,7 @@ try {
   }
 
   {
-    const dir = folder("A.v1.ARW", "A.v1.ARW.jpg");
+    const dir = folder("A.v1.ARW", "A.v1.ARW.jpeg");
     await navigate(dir);
     await cards.first().dblclick();
     await openEdit.click();
@@ -497,6 +497,8 @@ try {
     await saveButton.click();
     await checkViewer("A.v1.square.jpg");
     const settings = fs.readFileSync(path.join(dir, "A.v1.square.amba"), "utf8");
+    assert.match(settings, /square\.jpg:/);
+    assert.match(settings, /source: ARW\.jpeg/);
     const square = fs.readFileSync(path.join(dir, "A.v1.square.jpg"));
     await openEdit.click();
     assert.equal(await profile.inputValue(), "square");
@@ -507,7 +509,7 @@ try {
     await saveButton.click();
     await checkViewer("A.v1.detail.print.jpg");
     await openEdit.click();
-    assert.equal(path.basename(await input.inputValue()), "A.v1.ARW.jpg");
+    assert.equal(path.basename(await input.inputValue()), "A.v1.ARW.jpeg");
     assert.equal(await profile.inputValue(), "detail.print");
     assert.equal(await aspect.inputValue(), "3:2");
     await profile.fill("square");
@@ -519,7 +521,7 @@ try {
     assert.equal(fs.readFileSync(path.join(dir, "A.v1.square.amba"), "utf8"), settings);
     assert.deepEqual(fs.readFileSync(path.join(dir, "A.v1.square.jpg")), square);
     assert.deepEqual(fs.readdirSync(dir).sort(), [
-      "A.v1.ARW", "A.v1.ARW.jpg", "A.v1.detail.print.amba", "A.v1.detail.print.jpg",
+      "A.v1.ARW", "A.v1.ARW.jpeg", "A.v1.detail.print.amba", "A.v1.detail.print.jpg",
       "A.v1.square.amba", "A.v1.square.jpg",
     ]);
     await key("Escape");
