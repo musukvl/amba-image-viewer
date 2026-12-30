@@ -185,6 +185,11 @@ export function readClipboardFiles(): Promise<string[]> {
   return invoke("read_clipboard_files");
 }
 
+export const systemCut = {
+  write: (paths: string[]) => invoke<void>("cut_clipboard_files", { paths }),
+  check: (clear: boolean) => invoke<boolean>("check_clipboard_cut", { clear }),
+};
+
 export function planTransfer(sources: string[], destDir: string) {
   return invoke<TransferReview[]>("plan_transfer", { sources, destDir });
 }

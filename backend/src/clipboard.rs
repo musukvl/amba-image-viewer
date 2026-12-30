@@ -21,14 +21,7 @@ impl FileClipboard {
     }
 
     pub fn write(&self, sources: &[String]) -> Result<(), String> {
-        let paths = ops::selection_paths(sources)?
-            .iter()
-            .map(|path| folders::decode_ui_path(path))
-            .collect::<Vec<_>>();
-        // arboard resolves symlinks and cannot round-trip non-UTF8 file URLs.
-        if paths.is_empty() || paths.iter().any(|p| p.is_symlink() || p.to_str().is_none()) {
-            return Err("Selection requires the internal clipboard".into());
-        }
+        let paths = ops::clipboard_paths(sources, false)?;
         self.access(|clipboard| clipboard.set().file_list(&paths))
     }
 

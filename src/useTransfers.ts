@@ -1,6 +1,6 @@
 import type { OperationReport } from "./components/OperationResults";
 import { useRef, useState } from "react";
-import { errorMessage, executeTransfer, planTransfer, readClipboardFiles, writeClipboardFiles } from "./backend";
+import { errorMessage, executeTransfer, planTransfer, readClipboardFiles, systemCut, writeClipboardFiles } from "./backend";
 import { createFileClipboard } from "./fileClipboard";
 import { isFolderAncestor } from "./format";
 import { fileName, transferNotice } from "./transfer";
@@ -15,7 +15,10 @@ export function useTransfers(
   showFailure: (report: OperationReport) => void,
 ) {
   const { path: currentFolder, entries } = session.folder;
-  const [clipboard] = useState(() => createFileClipboard({ read: readClipboardFiles, write: writeClipboardFiles }));
+  const [clipboard] = useState(() => createFileClipboard({
+    read: readClipboardFiles, write: writeClipboardFiles,
+    cut: navigator.platform.startsWith("Linux") ? systemCut : undefined,
+  }));
   const transferRef = useRef(false);
   const [conflict, setConflict] = useState<{
     name: string;
@@ -89,8 +92,9 @@ export function useTransfers(
 
   function stage(selection: TransferSelection) {
     const count = selection.sources.length === 1 ? "1 item" : selection.sources.length + " items";
-    notify(count + " ready to " + (selection.mode === "copy" ? "copy" : "move"));
-    clipboard.stage(selection, () => notify(count + " ready to copy within Amba only"));
+    const message = count + " ready to " + (selection.mode === "copy" ? "copy" : "move");
+    notify(message);
+    clipboard.stage(selection, () => notify(message + " within Amba only"));
   }
 
   async function canPasteInto(destDir: string) {

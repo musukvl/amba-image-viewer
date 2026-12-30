@@ -296,6 +296,10 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             backend.clipboard.write(&arg_strings(args, "paths")?)?;
             Ok(Value::Null)
         }
+        "cut_clipboard_files" => {
+            let paths = arg_strings(args, "paths")?;
+            Ok(json!(ops::clipboard_paths(&paths, true)?))
+        }
         "read_clipboard_files" => Ok(json!(backend.clipboard.read()?)),
         "plan_transfer" => Ok(json!(ops::plan_transfer(
             &arg_strings(args, "sources")?,

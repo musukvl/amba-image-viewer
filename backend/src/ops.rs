@@ -699,23 +699,59 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<FileOpResult, String> 
     })
 }
 
+enum SelectionPurpose {
+    Copy,
+    Cut,
+    Delete,
+}
+
 // Expand logical items to physical files for the clipboard and deletion confirmation.
 // Never rediscover members while deleting them, since removing the primary can change grouping.
-fn selection_files(paths: &[String], deleting: bool) -> Result<Vec<(PathBuf, fs::FileType)>, String> {
+fn selection_files(
+    paths: &[String],
+    purpose: SelectionPurpose,
+) -> Result<Vec<(PathBuf, fs::FileType)>, String> {
     let sources = transfer::source_units(paths)?;
-    selection_members(sources.units, |path| deleting && sources.sidecars.retains(path))
+    let members = selection_members(sources.units, |path| {
+        matches!(purpose, SelectionPurpose::Delete) && sources.sidecars.retains(path)
+    });
+    members
         .into_iter()
         .map(|path| {
+            // GNOME can only move the whole list. Amba can copy a shared XMP
+            // while moving its photo, leaving the other readers intact.
+            if matches!(purpose, SelectionPurpose::Cut) && sources.sidecars.retains(&path) {
+                return Err("Shared sidecars require a move within Amba".into());
+            }
             let info = fs::symlink_metadata(&path).map_err(|err| io_error_message(err, &path))?;
             Ok((path, info.file_type()))
         })
         .collect()
 }
 
+pub fn clipboard_paths(paths: &[String], cut: bool) -> Result<Vec<PathBuf>, String> {
+    let purpose = if cut {
+        SelectionPurpose::Cut
+    } else {
+        SelectionPurpose::Copy
+    };
+    let files = selection_files(paths, purpose)?;
+    // arboard resolves symlinks and cannot round-trip non-UTF8 file URLs.
+    if files.is_empty()
+        || files
+            .iter()
+            .any(|(path, kind)| !path.is_absolute() || kind.is_symlink() || path.to_str().is_none())
+    {
+        return Err("Selection requires the internal clipboard".into());
+    }
+    Ok(files.into_iter().map(|(path, _)| path).collect())
+}
+
+#[cfg(test)]
 pub fn selection_paths(paths: &[String]) -> Result<Vec<String>, String> {
-    Ok(selection_files(paths, false)?
+    Ok(clipboard_paths(paths, false)?
         .iter()
-        .map(|(path, _)| crate::folders::ui_path(path))
+        .map(|path| crate::folders::ui_path(path))
         .collect())
 }
 
@@ -728,7 +764,7 @@ pub struct DeleteTarget {
 }
 
 fn delete_plan(paths: &[String]) -> Result<Vec<(PathBuf, fs::FileType, DeleteTarget)>, String> {
-    selection_files(paths, true)?
+    selection_files(paths, SelectionPurpose::Delete)?
         .into_iter()
         .map(|(path, kind)| {
             let raw = crate::folders::ui_path(&path);
@@ -1484,6 +1520,8 @@ mod tests {
             fs::write(src.path().join(name), name).unwrap();
         }
         let paths = [crate::folders::ui_path(&src.path().join("a.jpg"))];
+        assert!(clipboard_paths(&paths, true).is_err());
+        assert_eq!(clipboard_paths(&paths, false).unwrap().len(), 2);
         assert_eq!(preview_delete(&paths).unwrap().len(), 1);
         let result = move_paths(&paths, dst.path(), ConflictChoice::KeepBoth).unwrap();
         assert!(result.partial_failure.is_none());
@@ -1520,6 +1558,7 @@ mod tests {
         let selected = vec![crate::folders::ui_path(&raw)];
         let files = selection_paths(&selected).unwrap();
         assert_eq!(files.len(), 3);
+        assert_eq!(clipboard_paths(&selected, true).unwrap().len(), 3);
         let sources = independent_sources(&files);
         assert_eq!(sources, selected);
         copy_paths(&sources, &dir, ConflictChoice::KeepBoth).unwrap();

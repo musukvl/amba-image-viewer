@@ -8,6 +8,49 @@ function setup() {
   return { system, clipboard: createFileClipboard(system) };
 }
 
+function linuxClipboard() {
+  const { system } = setup();
+  const cut = { write: vi.fn(async (_paths: string[]) => {}), check: vi.fn(async (_clear: boolean) => true) };
+  return { ...cut, clipboard: createFileClipboard({ ...system, cut }) };
+}
+
+it("drops a published cut when Files consumes or replaces it", async () => {
+  const { clipboard, write, check } = linuxClipboard();
+  const first = cut();
+  clipboard.stage(first, vi.fn());
+  expect(await clipboard.read()).toBe(first);
+  expect(write).toHaveBeenCalledWith(first.sources);
+  check.mockResolvedValueOnce(false);
+  expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["external"] });
+  expect(clipboard.completeCut(first, [])).toBe(false);
+  expect(check).not.toHaveBeenCalledWith(true);
+});
+
+it("keeps a cancelled system cut but removes the original list before retrying locally", async () => {
+  const { clipboard, check, write } = linuxClipboard();
+  const first = cut();
+  clipboard.stage(first, vi.fn());
+  await clipboard.read();
+  expect(clipboard.completeCut(first, null)).toBe(false);
+  expect(await clipboard.read()).toBe(first);
+  expect(check).not.toHaveBeenCalledWith(true);
+  expect(clipboard.completeCut(first, ["b"])).toBe(true);
+  expect(await clipboard.read()).toEqual({ mode: "cut", sources: ["b"] });
+  expect(check).toHaveBeenLastCalledWith(true);
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it("keeps a local cut if a selection cannot safely be moved by Files", async () => {
+  const { clipboard, write, check } = linuxClipboard();
+  write.mockRejectedValueOnce(new Error("shared sidecar"));
+  const fallback = vi.fn();
+  const first = cut();
+  clipboard.stage(first, fallback);
+  expect(await clipboard.read()).toBe(first);
+  expect(fallback).toHaveBeenCalledOnce();
+  expect(check).not.toHaveBeenCalled();
+});
+
 it("keeps a cancelled cut and retries only failed sources until the cut finishes", async () => {
   const { clipboard, system } = setup();
   const first = cut();
