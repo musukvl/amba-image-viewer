@@ -177,7 +177,8 @@ export async function renderCrop(image: HTMLImageElement, recipe: Recipe): Promi
   const width = Math.round(crop.width), height = Math.round(crop.height);
   if (!width || !height) throw new Error("Select at least one pixel in each direction.");
   const canvas = new OffscreenCanvas(width, height);
-  const ctx = canvas.getContext("2d", { alpha: false });
+  // Prefer CPU rasterization for export, as in the headless renderer.
+  const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
   if (!ctx) throw new Error("Could not create an image for export.");
   try {
     ctx.fillStyle = "white";
