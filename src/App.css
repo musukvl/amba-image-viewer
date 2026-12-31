@@ -845,7 +845,6 @@ input {
   justify-content: center;
   width: 100%;
   align-self: center;
-  background: #1b1b1b;
   overflow: hidden;
 }
 
@@ -888,6 +887,7 @@ input {
 }
 
 .content-row .thumb-frame {
+  background: #1b1b1b;
   flex: 0 0 min(28%, 150px);
   height: 100%;
   padding: 0;

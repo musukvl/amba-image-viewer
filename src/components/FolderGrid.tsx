@@ -26,6 +26,7 @@ type FolderGridProps = {
 
 const PREVIEW_WIDTHS = [112, 160, 200, 240, 320, 400, 512, 640, 800, 960];
 export const DEFAULT_GRID_ZOOM = PREVIEW_WIDTHS.indexOf(240);
+const CAMERA_ASPECT_RATIO = 3 / 2;
 const GRID_GAP = 10;
 const CONTENT_HEIGHT = 124;
 const OVERSCAN_ROWS = 2;
@@ -91,7 +92,7 @@ export function FolderGrid({
 
   const content = view === "content";
   const width = PREVIEW_WIDTHS[zoom];
-  const frameHeight = Math.round(width * 0.75);
+  const frameHeight = Math.round(width / CAMERA_ASPECT_RATIO);
   const cardHeight = content ? CONTENT_HEIGHT : frameHeight + 38;
   const gap = content ? 2 : GRID_GAP;
   const columns = content ? 1 : Math.max(1, Math.floor((viewport.width + gap) / (width + 14 + gap)));

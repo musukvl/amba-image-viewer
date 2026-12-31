@@ -94,7 +94,10 @@ try {
     const frame = cards.first().locator(".thumb-frame");
     await page.waitForFunction(() => document.querySelector(".thumb-card img")?.naturalWidth);
     const initial = await frame.boundingBox();
-    assert.equal(initial.height, 180);
+    assert.equal(initial.width, 240);
+    assert.equal(initial.height, 160);
+    assert.equal(await frame.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+    assert.equal(await frame.locator("img").evaluate(img => getComputedStyle(img).objectFit), "contain");
     if (process.platform === "linux") {
       assert.equal(await frame.locator("img").evaluate(img => img.naturalWidth), 256);
     }
@@ -110,7 +113,9 @@ try {
     const target = await underPointer();
     assert(target?.endsWith(".jpg"));
     await zoomGrid(-100);
-    assert((await frame.boundingBox()).height > initial.height);
+    const enlarged = await frame.boundingBox();
+    assert(enlarged.height > initial.height);
+    assert.equal(enlarged.height, Math.round(enlarged.width * 2 / 3));
     assert.equal(await underPointer(), target);
     if (process.platform === "linux") {
       await page.waitForFunction(target => [...document.querySelectorAll(".thumb-card img")]
