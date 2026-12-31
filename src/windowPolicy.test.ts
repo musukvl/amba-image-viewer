@@ -25,6 +25,11 @@ it("keeps viewer and editor commands bound to the application document", () => {
   expect(acceptsCommand("viewer", entry, entry, "open_ai_chat")).toBe(true);
   expect(acceptsCommand("editor", entry, entry, "open_ai_chat")).toBe(false);
   expect(acceptsCommand("viewer", entry, entry, "ai_paths")).toBe(false);
+  for (const command of ["prepare_file_drag", "start_file_drag"]) {
+    expect(acceptsCommand("viewer", entry, entry, command)).toBe(true);
+    expect(acceptsCommand("editor", entry, entry, command)).toBe(false);
+    expect(acceptsCommand("render", entry, entry, command)).toBe(false);
+  }
   expect(acceptsCommand("editor", entry + "?editor=position", entry, "preview_positions")).toBe(true);
   expect(acceptsCommand("editor", entry, entry, "delete_paths")).toBe(false);
   expect(acceptsCommand("viewer", entry, entry, "set_photo_positions")).toBe(false);

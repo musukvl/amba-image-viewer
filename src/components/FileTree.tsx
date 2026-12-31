@@ -1,7 +1,7 @@
 import { MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { oneDriveRoot } from "../storage";
 import type { OpenFolderResult } from "../backend";
-import { AMBA_DRAG_TYPE, formatPath, parentPath, locationKey, pathsEqual, isFolderAncestor as isUnderOrEqual, rebasePath } from "../format";
+import { formatPath, parentPath, locationKey, pathsEqual, isFolderAncestor as isUnderOrEqual, rebasePath } from "../format";
 import { groupTreeEntries, toSelection, visibleTreeRows, type SelectionScope, type TreeEntry } from "../session";
 import type { FolderEntry, RenameTarget, SelectionItem, TreeLocation } from "../types";
 import { TreeFileIcon } from "./TreeFileIcon";
@@ -25,7 +25,8 @@ type FileTreeProps = {
   onRename: (target: RenameTarget) => void;
   folderMove: [string, string] | null;
   onOpenItem: (item: SelectionItem, scope: SelectionScope) => void;
-  onDropOnFolder?: (sourcePath: string, destFolder: string, copy: boolean) => void;
+  onDragStartItem: (path: string, event: React.DragEvent) => void;
+  onDropOnFolder: (event: React.DragEvent, destFolder: string) => void;
   onLoadError: (message: string) => void;
   refreshKey?: number;
   discoveryRevision?: number;
@@ -167,6 +168,7 @@ export function FileTree({
   onRename,
   folderMove,
   onOpenItem,
+  onDragStartItem,
   onDropOnFolder,
   onLoadError,
   refreshKey = 0,
@@ -440,6 +442,8 @@ export function FileTree({
               style={{ paddingLeft: 8 + depth * 10 }}
               aria-expanded={expanded}
               title={entry.name}
+              draggable
+              onDragStart={event => onDragStartItem(entry.path, event)}
               onClick={event => {
                 const open = !event.ctrlKey && !event.metaKey && !event.shiftKey;
                 toggleShot(entry.path, open ? entry.preview.path : undefined);
@@ -493,10 +497,7 @@ export function FileTree({
               }
               event.preventDefault();
               event.stopPropagation();
-              const source = event.dataTransfer.getData(AMBA_DRAG_TYPE);
-              if (source) {
-                onDropOnFolder?.(source, entry.path, event.ctrlKey || event.metaKey);
-              }
+              onDropOnFolder(event, entry.path);
             }}
             onContextMenu={(event) => {
               event.preventDefault();
@@ -536,11 +537,8 @@ export function FileTree({
                 if (!event.repeat) openRow();
               }}
               title={"kind" in entry ? formatPath(entry.path) : entry.name}
-              draggable
-              onDragStart={(event) => {
-                event.dataTransfer.setData(AMBA_DRAG_TYPE, entry.path);
-                event.dataTransfer.effectAllowed = "copyMove";
-              }}
+              draggable={!("kind" in entry)}
+              onDragStart={event => onDragStartItem(entry.path, event)}
               onClick={(event) => onSelect(toSelection(entry), event, visibleRows)}
               onDoubleClick={openRow}
             >

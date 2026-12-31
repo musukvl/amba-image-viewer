@@ -25,6 +25,7 @@
     "perf": "node scripts/perf-backend.mjs",
     "verify:release": "node scripts/verify-release.mjs",
     "test:gui": "node scripts/gui-regressions.mjs",
+    "test:drag": "node scripts/desktop-drag.mjs",
     "test:pasteboard": "node scripts/mac-clipboard.mjs",
     "test:finder": "node scripts/mac-clipboard.mjs --finder"
   },

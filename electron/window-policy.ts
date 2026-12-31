@@ -7,6 +7,7 @@ const viewer = [
   "available_ai_apps", "open_ai_chat", "folder_geo_points",
   "photo_geo_point", "open_position_editor", "rename_path", "create_folder",
   "write_clipboard_files", "read_clipboard_files", "cut_clipboard_files", "check_clipboard_cut",
+  "prepare_file_drag", "start_file_drag",
   "plan_transfer", "copy_paths",
   "move_paths", "preview_delete", "delete_paths", "gpu_status",
 ] as const;

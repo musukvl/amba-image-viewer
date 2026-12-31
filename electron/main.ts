@@ -154,6 +154,9 @@ app.whenReady().then(() => {
   const gnomeFiles = "x-special/gnome-copied-files";
   let publishedCut: Buffer | undefined;
   let cutSequence = 0;
+  let dragId = 0;
+  let preparedDrag: { id: number; sender: number; files: string[] } | undefined;
+  const dragIcon = appIcon()?.resize({ width: 32, height: 32 });
   handleMediaProtocol();
   backend.on("folder-changed", (payload) => broadcast("folder-changed", payload));
   backend.on("folder-watch-error", (payload) => broadcast("folder-watch-error", payload));
@@ -180,6 +183,25 @@ app.whenReady().then(() => {
     }
     if (cmd === "save_shell_state") {
       return settings.save(args);
+    }
+    if (cmd === "prepare_file_drag") {
+      // Rust checks the storage capabilities and expands photoshots just like Copy.
+      // The mouse may have been released while waiting for a slow directory.
+      const id = ++dragId;
+      preparedDrag = undefined;
+      const files = await backend.invoke(cmd, { paths: args.paths }) as string[];
+      if (id !== dragId || _event.sender.isDestroyed()) return null;
+      if (!files.length || !files.every(file => path.isAbsolute(file))) throw new Error("Cannot drag these files");
+      preparedDrag = { id, sender: _event.sender.id, files };
+      return { id, files };
+    }
+    if (cmd === "start_file_drag") {
+      const drag = preparedDrag;
+      if (!drag || drag.id !== args.id || drag.sender !== _event.sender.id) return;
+      preparedDrag = undefined;
+      if (!dragIcon || dragIcon.isEmpty()) throw new Error("Missing file drag icon");
+      _event.sender.startDrag({ file: drag.files[0], files: drag.files, icon: dragIcon });
+      return;
     }
     if (cmd === "cut_clipboard_files") {
       if (process.platform !== "linux") throw new Error("System cut unavailable");

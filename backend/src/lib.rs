@@ -306,9 +306,9 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
                 .ok_or("Missing clipboard sequence")?,
             arg_bool(args, "clear"),
         )?)),
-        "cut_clipboard_files" => {
+        "cut_clipboard_files" | "prepare_file_drag" => {
             let paths = arg_strings(args, "paths")?;
-            Ok(json!(ops::clipboard_paths(&paths, true)?))
+            Ok(json!(ops::clipboard_paths(&paths, cmd == "cut_clipboard_files")?))
         }
         "read_clipboard_files" => {
             let files = backend.clipboard.read()?;

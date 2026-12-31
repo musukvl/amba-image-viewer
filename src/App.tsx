@@ -526,12 +526,35 @@ function App() {
     }
   }
 
-  function drop(source: string, destination: string, copy: boolean) {
-    const path = index.cards.get(source)?.path ?? source;
-    if (selectionBlocked && selectedPaths.has(path)) return;
-    const sources = selectedPaths.has(path) ? targets.filePaths : actionablePaths([source], currentFolder);
+  function dragTreeItem(path: string, event: React.DragEvent) {
+    const sources = treePaths.has(path)
+      ? (canTransfer ? targets.filePaths : [])
+      : actionablePaths([path], currentFolder);
+    if (!sources.length || sources.some(p => !actionsFor(p, index.location, index, rootPaths).transfer)) {
+      event.preventDefault();
+      return;
+    }
+    if (!window.amba?.startFileDrag || sources.some(p => oneDriveRoot(p) || p.startsWith("amba-bytes:"))) {
+      event.dataTransfer.setData(AMBA_DRAG_TYPE, path);
+      event.dataTransfer.effectAllowed = "copyMove";
+      return;
+    }
+    event.preventDefault();
+    void window.amba.startFileDrag(sources).catch(err => notify(errorMessage(err), true));
+  }
+
+  function drop(event: React.DragEvent, destination: string) {
+    const source = event.dataTransfer.getData(AMBA_DRAG_TYPE);
+    let sources = window.amba?.takeFileDrop?.();
+    if (!sources && source) {
+      const path = index.cards.get(source)?.path ?? source;
+      if (selectionBlocked && selectedPaths.has(path)) return;
+      sources = selectedPaths.has(path) ? targets.filePaths : actionablePaths([source], currentFolder);
+    }
+    if (!sources?.length || !destination) return;
+    const copy = event.ctrlKey || event.metaKey;
     const mode = copy || sources.some(oneDriveRoot) ? "copy" : "cut";
-    if (sources.length) void startTransfer({ sources, mode }, destination);
+    void startTransfer({ sources, mode }, destination);
   }
 
   return (
@@ -577,6 +600,7 @@ function App() {
             onRename={beginRename}
             folderMove={folderMove}
             onOpenItem={openItem}
+            onDragStartItem={dragTreeItem}
             onLoadError={(message) => notify(message, true)}
             onDropOnFolder={drop}
           />
@@ -594,11 +618,7 @@ function App() {
           }}
           onDrop={(event) => {
             event.preventDefault();
-            const source = event.dataTransfer.getData(AMBA_DRAG_TYPE);
-            if (!source || !currentFolder) {
-              return;
-            }
-            drop(source, currentFolder, event.ctrlKey || event.metaKey);
+            drop(event, currentFolder);
           }}
         >
           <div className="pane-header">
