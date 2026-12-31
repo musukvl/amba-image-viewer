@@ -12,7 +12,9 @@ import koffi from "koffi";
 const mac = process.platform === "darwin";
 const windows = process.platform === "win32";
 const handoff = process.argv.includes("--handoff");
-const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "amba-drag-"));
+// Windows TEMP is usually below hidden AppData, which the tree omits by default.
+const parent = windows ? os.homedir() : fs.realpathSync(os.tmpdir());
+const root = fs.mkdtempSync(path.join(parent, "amba-drag-"));
 const source = path.join(root, "Photos"), target = path.join(root, "Drop here");
 const names = ["Second.png", "Фото #1 %.jpg", "Фото #1 %.xmp"];
 const run = (cmd, ...args) => execFileSync(cmd, args.map(String), { encoding: "utf8", timeout: 30000 }).trim();
