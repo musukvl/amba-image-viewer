@@ -3,9 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setTimeout as wait } from "node:timers/promises";
-import electron from "electron";
-import { _electron } from "playwright-core";
+import { files, launchViewer, verifyFiles, writeFiles } from "./desktop-test.mjs";
 
 if (process.platform !== "darwin") throw new Error("This test requires a macOS desktop session.");
 const useFinder = process.argv.includes("--finder");
@@ -14,44 +12,19 @@ const source = path.join(root, "Originals");
 const exchange = path.join(root, "Finder");
 const destination = path.join(root, "Imported");
 const tool = path.join(root, "pasteboard");
-const fixtures = new Map([
-  ["Фото #1 %.jpg", "alpha.jpg"],
-  ["Фото #1 %.xmp", "alpha.xmp"],
-  ["Second image.png", "formats/square.png"],
-].map(([name, file]) => [name, fs.readFileSync(new URL("./fixtures/" + file, import.meta.url))]));
-const files = dir => [...fixtures.keys()].map(name => path.join(dir, name));
 const board = (action, dir) => execFileSync(tool, [action, ...files(dir)], { timeout: 15000 });
 let windowID = "";
 const finder = action => execFileSync("/usr/bin/osascript",
   ["scripts/finder-clipboard.applescript", action, exchange, windowID],
   { encoding: "utf8", timeout: 60000 }).trim();
 
-async function verifyFiles(dir) {
-  const deadline = Date.now() + 10000;
-  while (files(dir).some(file => !fs.existsSync(file) ||
-    fs.statSync(file).size !== fixtures.get(path.basename(file)).length) && Date.now() < deadline) {
-    await wait(100);
-  }
-  assert.deepEqual(fs.readdirSync(dir).filter(name => name !== ".DS_Store").sort(), [...fixtures.keys()].sort());
-  for (const [name, bytes] of fixtures) {
-    assert(fs.readFileSync(path.join(dir, name)).equals(bytes), "Content changed in " + name);
-  }
-}
-
 let app, writer;
 try {
   for (const dir of [source, exchange, destination]) fs.mkdirSync(dir);
-  for (const [name, bytes] of fixtures) fs.writeFileSync(path.join(source, name), bytes);
+  writeFiles(source);
   execFileSync("xcrun", ["swiftc", "scripts/mac-pasteboard.swift", "-o", tool], { timeout: 120000 });
 
-  const env = { ...process.env, AMBA_CONFIG_DIR: path.join(root, "settings") };
-  delete env.VITE_DEV_SERVER_URL;
-  const packaged = env.AMBA_GUI_EXECUTABLE;
-  app = await _electron.launch({
-    executablePath: packaged || electron,
-    args: [...(packaged ? [] : ["."]), "--user-data-dir=" + path.join(root, "profile"), "--", source],
-    env,
-  });
+  app = await launchViewer(root, source, process.env.AMBA_GUI_EXECUTABLE);
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
   await page.waitForFunction(() => document.querySelectorAll(".thumb-card").length === 2);
@@ -68,7 +41,7 @@ try {
     console.log("PASS Finder Command-V pasted all three files from Amba");
     finder("copy");
   } else {
-    for (const [name, bytes] of fixtures) fs.writeFileSync(path.join(exchange, name), bytes);
+    writeFiles(exchange);
     writer = spawn(tool, ["write", ...files(exchange)], { stdio: "inherit" });
   }
   board("check", exchange);

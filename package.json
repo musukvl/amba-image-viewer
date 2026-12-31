@@ -19,7 +19,7 @@
     "preview": "vite preview",
     "start": "node scripts/electron-launch.mjs",
     "backend": "cargo build --manifest-path backend/Cargo.toml",
-    "backend:test": "cargo test --manifest-path backend/Cargo.toml",
+    "backend:test": "cargo test --locked --manifest-path backend/Cargo.toml",
     "test": "vitest run",
     "smoke": "node scripts/smoke-release.mjs",
     "perf": "node scripts/perf-backend.mjs",

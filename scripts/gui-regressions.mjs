@@ -73,12 +73,11 @@ try {
   async function navigate(dir, waitForInfo = true) {
     await address.fill(dir);
     await address.press("Enter");
-    await page.waitForFunction(dir => {
+    await page.waitForFunction(({ dir, waitForInfo }) => {
       const input = document.querySelector(".address-input");
-      return input.value === dir && document.activeElement !== input;
-    }, dir);
-    if (waitForInfo) await page.waitForFunction(
-      dir => document.querySelector(".info-pane")?.innerText.includes(dir), dir);
+      return input.value === dir && document.activeElement !== input &&
+        (!waitForInfo || document.querySelector(".info-pane")?.innerText.includes(dir));
+    }, { dir, waitForInfo });
   }
   await page.waitForFunction(() => document.querySelector(".address-input")?.value);
   async function zoomGrid(delta) {
@@ -1260,16 +1259,21 @@ recipes:
   await cards.first().click();
   await key("Control+c");
   await page.getByText(/ready to copy/).waitFor();
-  for (let i = 0; i < 12; i++) {
-    const from = folder(), to = folder();
-    await navigate(from);
-    await navigate(to, false);
-    await key("Control+v");
-    await page.getByText(/Copied 2 items/).waitFor();
-    assert.deepEqual(fs.readdirSync(from), []);
-    assert.deepEqual(fs.readdirSync(to).sort(), ["alpha.jpg", "alpha.xmp"]);
-  }
-  console.log("PASS #107 immediate paste after navigation (12 attempts)");
+  const previousFolder = folder(), pasteFolder = folder();
+  await navigate(previousFolder);
+  await address.fill(pasteFolder);
+  // A Playwright round trip after blur can hide a stale keyboard handler.
+  // Paste as soon as the address bar releases focus.
+  await address.evaluate(input => input.addEventListener("blur", () => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "v", code: "KeyV", ctrlKey: true, bubbles: true, cancelable: true,
+    }));
+  }, { once: true }));
+  await address.press("Enter");
+  await page.getByText(/Copied 2 items/).waitFor();
+  assert.deepEqual(fs.readdirSync(previousFolder), []);
+  assert.deepEqual(fs.readdirSync(pasteFolder).sort(), ["alpha.jpg", "alpha.xmp"]);
+  console.log("PASS #107 immediate paste after navigation");
 
   const active = folder(), draft = folder();
   await navigate(active);

@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { prioritize, thumbnailPlan, ThumbnailQueue } from "./thumbnailQueue";
 import type { FolderEntry, ThumbnailResult } from "./types";
@@ -18,11 +19,14 @@ it("replaces queued SMB rows, reuses active previews and starts visible before o
   queue.update(items([entries[0], ...end]), deliver, done);
   expect(started).toHaveLength(2);
   release[1]();
-  await vi.waitFor(() => expect(started[2]).toBe(entries[998].path));
+  await setImmediate();
+  expect(started[2]).toBe(entries[998].path);
   expect(deliver).not.toHaveBeenCalled();
   release[0]();
-  await vi.waitFor(() => expect(started[3]).toBe(entries[999].path));
+  await setImmediate();
+  expect(started[3]).toBe(entries[999].path);
   expect(deliver).toHaveBeenCalledTimes(1);
+  expect(done).not.toHaveBeenCalled();
   queue.clear();
 });
 
@@ -37,10 +41,10 @@ it("does not deliver an older in-flight preview after zooming", async () => {
   queue.update([{ ...item, size: 512 }], deliver, done);
   const result = { path: item.path, url: "large", source: "os", error: null } as const;
   large.resolve(result);
-  await vi.waitFor(() => expect(deliver).toHaveBeenCalledWith({ ...item, size: 512 }, result));
+  await setImmediate();
+  expect(deliver).toHaveBeenCalledWith({ ...item, size: 512 }, result);
   small.resolve({ ...result, url: "small" });
-  await small.promise;
-  await Promise.resolve();
+  await setImmediate();
   expect(deliver).toHaveBeenCalledTimes(1);
   expect(done).toHaveBeenCalledTimes(1);
 });

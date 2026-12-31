@@ -57,13 +57,10 @@ try {
   check("rustc", ["--version"]);
   check("cargo", ["--version"]);
   check(process.execPath, [process.env.npm_execpath, "--version"]);
-  check("cargo", ["test", "--locked", "--manifest-path", "backend/Cargo.toml"]);
-  const tsc = "node_modules/typescript/bin/tsc";
-  check(process.execPath, [tsc, "--noEmit"]);
-  check(process.execPath, [tsc, "-p", "electron/tsconfig.json", "--noEmit"]);
+  check(process.execPath, [process.env.npm_execpath, "run", "backend:test"]);
   check(process.execPath, [process.env.npm_execpath, "test"]);
   check(process.execPath, [process.env.npm_execpath, "run", "build"]);
-  gui("smoke-release.mjs", path.join(scratch, "smoke"));
+  gui("smoke-release.mjs");
   gui("gui-regressions.mjs");
   record("Local checks passed. Record installed packages and real storage checks separately.");
 } catch (error) {

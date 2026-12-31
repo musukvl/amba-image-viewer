@@ -15,7 +15,7 @@ npm ci
 npm run verify:release
 ```
 
-The command records the revision and working tree, runs locked Rust tests, both TypeScript checks, frontend tests, the production build, smoke and GUI regressions. It stops at the first failing step. Each run writes a private log under `reports/local-*/`. GUI failures also capture window and Path dimensions and a screenshot when the page is available. Preserve the failing directory when retrying. For watcher allocation failures record OS limits and retry in an environment with available watch capacity. Do not silently skip that test.
+The command records the revision and working tree, runs locked Rust tests (`npm run backend:test`), frontend tests, the production build, smoke and GUI regressions. The build checks TypeScript for both the frontend and Electron. CI skips Rust test debug symbols while keeping debug assertions enabled. It stops at the first failing step. Each run writes a private log under `reports/local-*/`. GUI failures also capture window and Path dimensions and a screenshot when the page is available. Preserve the failing directory when retrying. For watcher allocation failures record OS limits and retry in an environment with available watch capacity. Do not silently skip that test.
 
 The local suite uses disposable data. On Linux it uses private X displays. It excludes optional benchmark and network-share environment overrides. Run the [mounted storage checks](storage-verification.md#adapter-checks) separately. Development Electron tests use a test-only sandbox override. Verify installed applications with their normal launcher and security settings too.
 
