@@ -1,32 +1,11 @@
-# Проверка буфера обмена в Ubuntu
+# Check clipboard transfers on Ubuntu
 
-В Ubuntu можно переносить файлы из Amba в «Файлы» GNOME (Nautilus) и внутри Amba. Из «Файлов» в Amba поддерживается только копирование.
+Open two disposable folders in Amba and GNOME Files. Put a fresh sample photo in the source folder for each check. Keep both apps open and paste into the destination with **Ctrl+V**.
 
-Выполните команды в Bash из корня [собранного проекта](../README.md#development) в ветке `main`. Они создадут две временные папки и пять копий тестового JPEG.
+| Action | Expected result |
+| --- | --- |
+| Copy between Amba and Files in either direction | Both folders contain the photo. |
+| Cut in Amba and paste in Files or another Amba folder | The original stays in place until the paste succeeds. Only the destination contains the photo afterward. |
+| Cut in Files and paste in Amba | Amba leaves the original in place. If Files provides a readable file list, Amba copies the photo. |
 
-```bash
-(
-  set -e
-  d=$(mktemp -d)
-  mkdir "$d/A" "$d/B"
-  for n in 1 2 3 4 5; do
-    cp scripts/fixtures/alpha.jpg "$d/A/$n.jpg"
-  done
-  nautilus "$d/B" &
-  npm start -- "$d/A"
-)
-```
-
-Для каждой строки выбирайте файл в папке `A`, нажимайте указанное сочетание и вставляйте в `B` через `Ctrl+V`. В Amba выбирайте файл в дереве. Оставьте оба приложения открытыми.
-
-| Файл | Откуда → куда | Действие | Ожидаемый результат |
-|---|---|---|---|
-| `1.jpg` | Amba → Файлы | `Ctrl+C` | Файл есть в обеих папках. |
-| `2.jpg` | Файлы → Amba | `Ctrl+C` | Файл есть в обеих папках. |
-| `3.jpg` | Файлы → Amba | `Ctrl+X` | Оригинал остаётся в `A`. Если список файлов доступен, Amba создаёт копию в `B`. |
-| `4.jpg` | Amba → Файлы | `Ctrl+X` | До вставки файл есть в `A`, после неё только в `B`. |
-| `5.jpg` | Amba → Amba | `Ctrl+X` | После вставки файл есть только в `B`. |
-
-После каждого перемещения снова нажмите `Ctrl+V` в папке `B`. Дубликат и ошибка об отсутствующем исходном файле не должны появиться.
-
-Если результат отличается, запишите номер шага, версию Ubuntu, вывод `echo "$XDG_SESSION_TYPE"` и сообщение в строке состояния Amba.
+After a successful move, paste again and check for duplicates or missing-source errors. If a check fails, include the Ubuntu version, desktop session type, transfer direction and status message in the [release report](local-release.md#record-the-result).

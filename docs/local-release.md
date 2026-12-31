@@ -1,60 +1,38 @@
-# Local release verification
+# Local release checklist
 
-## Evidence
+Start with a clean checkout of the candidate commit and the [build prerequisites](development.md). Use disposable copies of photos for write tests.
 
-Keep raw logs, screenshots and hardware notes in a private directory under the ignored `reports/` folder. Each attempt gets its own directory. Keep the first failure alongside any retry. Redact personal names, account identifiers, photo paths and mount addresses before sharing results.
-
-Save a sanitized summary with the release ticket or in a versioned release record. Include the commit SHA, clean or dirty checkout, application version, date, OS and architecture, Node and Rust versions, commands, results, unresolved failures and any missing hardware. For each artifact include the filename, SHA-256 digest, signing or notarization status and whether it was installed, extracted or run directly. A build or a simulated provider alone cannot verify a shipped package or a live account.
-
-## Local checks
-
-Use a clean checkout with Node 24, npm, stable Rust and the [platform prerequisites](../README.md#prerequisites). On Ubuntu install `xvfb` and `xauth`. From the repository root run
+## Run the automated checks
 
 ```sh
 npm ci
 npm run verify:release
 ```
 
-The command records the revision and working tree, runs locked Rust tests (`npm run backend:test`), frontend tests, the production build, smoke and GUI regressions. The build checks TypeScript for both the frontend and Electron. CI skips Rust test debug symbols while keeping debug assertions enabled. It stops at the first failing step. Each run writes a private log under `reports/local-*/`. GUI failures also capture window and Path dimensions and a screenshot when the page is available. Preserve the failing directory when retrying. For watcher allocation failures record OS limits and retry in an environment with available watch capacity. Do not silently skip that test.
+The local suite runs unit tests, builds Amba and checks startup and GUI workflows. Review the logs under `reports/`. Keep the original failure when retrying a check.
 
-The local suite uses disposable data. On Linux it uses private X displays. It excludes optional benchmark and network-share environment overrides. Run the [mounted storage checks](storage-verification.md#adapter-checks) separately. Development Electron tests use a test-only sandbox override. Verify installed applications with their normal launcher and security settings too.
+## Check the installed app
 
-## macOS file clipboard
+[Build the packages](development.md#package-and-publish) and test each format on its target platform. Launch the installed app with its normal security settings.
 
-After `npm run build`, run either test in a disposable macOS desktop session with Xcode Command Line Tools installed. Both run on the macOS CI runner, replace the system clipboard and clean up their temporary folders. Set `AMBA_GUI_EXECUTABLE` to an installed Amba executable to check that build.
+- **Installation** — Check first launch, upgrades, opening a folder or image from the desktop, restoring the last folder and uninstalling without affecting personal photos.
+- **Browsing** — Try long paths, mixed image formats, RAW and JPEG pairs, hidden sidecars and multiple selections.
+- **File operations** — Copy, move and rename a photoshot. Check conflicts and interrupted transfers. Review the permanent deletion prompt and cancel before trying it on disposable files.
+- **Editing** — Check that ratings and GPS coordinates persist in the expected files. Reopen a crop and verify that exporting it left the source unchanged.
+- **Storage** — Check [network shares, OneDrive and portable devices](storage-verification.md) on real connections. Record unavailable hardware separately.
 
-- `npm run test:pasteboard` uses Command-C and Command-V in Amba and an independent Swift client to read and write file URLs through AppKit.
-- `npm run test:finder` also opens a Finder window, pastes with Command-V and copies the files back with Command-A and Command-C. Allow the terminal to control Finder and System Events under Automation and to send keystrokes under Accessibility. Leave the desktop focused on the test while it runs.
+## Check desktop transfers
 
-The tests check two selected images, a paired XMP sidecar, Cyrillic filenames, spaces, `#` and `%`. They verify the original and pasted files byte for byte. Record the Finder result separately from the AppKit check.
+Use a disposable desktop session. These checks can move the pointer, open windows and replace the clipboard. Keep the desktop focused during each run.
 
-## Drag into a desktop folder
-
-After `npm run build`, run `npm run test:drag` on a disposable desktop. The test moves the system pointer and opens Finder, Windows Explorer or Nautilus. Leave the desktop focused on the test. On macOS, allow Finder automation and Accessibility access. The test drags two selected images from the tree and checks the originals and copies, including the paired XMP, byte for byte.
-
-The Windows CI runner uses `npm run test:drag -- --handoff` because its service session cannot open Explorer. This checks the paths and icon passed to Electron. Use the full command on an interactive Windows desktop to verify the drop itself.
-
-On Ubuntu, install `nautilus`, `xdotool`, `xvfb` and `xauth`. Run the test in a separate X session with its own D-Bus session.
+- On macOS, use `npm run test:pasteboard` and `npm run test:finder` with Xcode Command Line Tools installed. Finder automation may require Automation and Accessibility permissions.
+- On Windows and macOS, run `npm run test:drag` with Explorer or Finder available.
+- On Ubuntu, check [clipboard transfers with GNOME Files](ubuntu-clipboard.md). For drag-and-drop, install Nautilus, xdotool, Xvfb and xauth, then run
 
 ```sh
 env -u WAYLAND_DISPLAY GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s '-screen 0 1800x1000x24' npm run test:drag
 ```
 
-## Package checklist
+## Record the result
 
-Build the candidate from the recorded clean commit with `npm run dist -- --publish never`. Record a SHA-256 digest for each package. Use a disposable machine or profile, and only copies of photos for write tests. Repeat the checklist for each format being shipped.
-
-| Target | Installation checks |
-| --- | --- |
-| Linux x64 | Run the AppImage directly. Install and launch the deb from the desktop. Check Files integration. |
-| Windows x64 | Check installer identity and signature, launch, file associations and exclusive access to a displayed JPEG. |
-| macOS ARM64 (Apple Silicon) | Verify architecture, signing and notarization. Install from the DMG. Close all windows, reopen from the Dock and open the position editor twice. |
-
-1. Check clean launch, upgrade from the previous release, restart and restore of the last folder. Verify uninstall or removal without deleting personal photos.
-2. Open a file through the OS and navigate via Path and the tree. Check long addresses at minimum width, Ctrl selection, RAW previews, both JPEGs, hidden XMP and F2 targets.
-3. Exercise rename collisions and case changes. Copy and move with Skip, Replace and Keep both. Confirm the original bytes and sidecar associations. Review a permanent delete before cancelling and before deleting disposable targets.
-4. Force a locked companion, interrupted transfer and insufficient space on disposable storage. Reopen the operation report after navigation and copy the recovery paths. Verify only known failed sources are eligible for retry.
-5. Save GPS on a shot, inspect the JPEG and XMP, and retry a failed write. Test offline map recovery. Map tiles come from OpenStreetMap and reveal the viewed area. Opening the Google Maps link sends the selected coordinates to that service.
-6. Record real SMB, OneDrive and device results separately. Test reconnect, read-only protections and partial failures. Never count fixture results as hardware acceptance.
-
-To repeat the GUI scenarios against a specific packaged executable, set `AMBA_GUI_EXECUTABLE` to its absolute path and run `xvfb-run -a -s '-screen 0 1600x1000x24' npm run test:gui` on Linux. An extracted package check verifies its payload only. Record any sandbox override separately. Keep the release on hold for unresolved data loss or missing required platform checks.
+Record the tested commit, platform, package names and checksums, signing status, results and unresolved issues. Distinguish tests run from source from installed-package checks. Keep raw logs private and remove personal paths and account details from shared reports. Resolve data-loss risks and complete required platform checks before publishing.
