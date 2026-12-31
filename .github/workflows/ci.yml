@@ -17,13 +17,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Install GIO development files
+      - name: Install GIO development files and desktop test tools
         if: runner.os == 'Linux'
         run: |
-          if ! pkg-config --exists gio-2.0; then
-            sudo apt-get update
-            sudo apt-get install -y pkg-config libglib2.0-dev
-          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libglib2.0-dev nautilus xdotool xvfb xauth
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
       - run: npm run backend:test
@@ -41,9 +39,16 @@ jobs:
         if: "!cancelled() && runner.os == 'macOS' && steps.build.outcome == 'success'"
         timeout-minutes: 3
         run: npm run test:finder
-      - name: Drag a file tree selection into the system file manager
-        if: "!cancelled() && runner.os != 'Linux' && steps.build.outcome == 'success'"
+      - name: Drag a file tree selection into Finder
+        if: "!cancelled() && runner.os == 'macOS' && steps.build.outcome == 'success'"
         timeout-minutes: 2
         run: npm run test:drag
+      - name: Check the file tree selection passed to Electron on Windows
+        if: runner.os == 'Windows'
+        run: npm run test:drag -- --handoff
+      - name: Drag a file tree selection into Nautilus
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        run: GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s '-screen 0 1800x1000x24' npm run test:drag
       - if: runner.os == 'Linux'
         run: xvfb-run -a npm run smoke

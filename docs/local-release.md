@@ -28,6 +28,18 @@ After `npm run build`, run either test in a disposable macOS desktop session wit
 
 The tests check two selected images, a paired XMP sidecar, Cyrillic filenames, spaces, `#` and `%`. They verify the original and pasted files byte for byte. Record the Finder result separately from the AppKit check.
 
+## Drag into a desktop folder
+
+After `npm run build`, run `npm run test:drag` on a disposable desktop. The test moves the system pointer and opens Finder, Windows Explorer or Nautilus. Leave the desktop focused on the test. On macOS, allow Finder automation and Accessibility access. The test drags two selected images from the tree and checks the originals and copies, including the paired XMP, byte for byte.
+
+The Windows CI runner uses `npm run test:drag -- --handoff` because its service session cannot open Explorer. This checks the paths and icon passed to Electron. Use the full command on an interactive Windows desktop to verify the drop itself.
+
+On Ubuntu, install `nautilus`, `xdotool`, `xvfb` and `xauth`. Run the test in a separate X session with its own D-Bus session.
+
+```sh
+env -u WAYLAND_DISPLAY GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a -s '-screen 0 1800x1000x24' npm run test:drag
+```
+
 ## Package checklist
 
 Build the candidate from the recorded clean commit with `npm run dist -- --publish never`. Record a SHA-256 digest for each package. Use a disposable machine or profile, and only copies of photos for write tests. Repeat the checklist for each format being shipped.

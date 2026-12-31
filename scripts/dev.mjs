@@ -52,9 +52,8 @@ await waitForExit(run("npx", ["tsc", "-p", "electron/tsconfig.json"]), "electron
 run("npx", ["vite", "--port", String(vitePort), "--strictPort"]);
 await waitForVite(vitePort);
 
-const app = run(electron, [".", "--no-sandbox", "--ozone-platform=x11", ...process.argv.slice(2)], {
+const app = run(electron, [".", "--no-sandbox", ...process.argv.slice(2)], {
   VITE_DEV_SERVER_URL: `http://127.0.0.1:${vitePort}`,
-  OZONE_PLATFORM: "x11",
 });
 
 function shutdown() {

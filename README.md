@@ -60,6 +60,8 @@ Choose **Open in Explorer** (Windows), **Open in Finder** (macOS), or **Open in 
 
 Select files or folders in the tree, choose **Copy**, then **Paste** in your system file manager. Copying a photoshot includes its associated files.
 
+You can also drag a local file, folder or selection from the tree into an open folder in Finder, Windows Explorer or Ubuntu Files (Nautilus). This copies the files and leaves the originals in place. Dragging a photoshot includes its associated files. Within Amba, drop onto a folder to move the selection, or hold **Ctrl** (**Cmd** on macOS) to copy it.
+
 Choose **Cut** (`Ctrl+X`) in Amba and paste with `Ctrl+V` in Amba, Windows Explorer or Ubuntu Files (Nautilus). Files stay in place until you paste. On macOS, **Cut** stays within Amba.
 
 If another photo still needs a shared XMP, the status bar says **within Amba only**. Paste inside Amba to move the photo and copy the shared XMP.

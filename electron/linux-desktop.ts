@@ -19,13 +19,10 @@ function quote(value: string): string {
 function desktopEntry(appRoot: string, iconPath: string): string {
   const { build } = JSON.parse(fs.readFileSync(path.join(appRoot, "package.json"), "utf8"));
   const exec = [
-    "env",
-    "OZONE_PLATFORM=x11",
     process.execPath,
     appRoot,
     "--no-sandbox",
     "--disable-gpu-sandbox",
-    "--ozone-platform=x11",
   ]
     .map(quote)
     .join(" ");

@@ -3,9 +3,9 @@ import electron from "electron";
 import { pathToFileURL } from "node:url";
 
 export function launch(args, options) {
-  // Electron selects Ozone before main.ts runs. Match the desktop launcher on
-  // Linux with XWayland while leaving Wayland-only sessions and overrides alone.
-  const platform = process.env.OZONE_PLATFORM || (process.env.DISPLAY && "x11");
+  // Use native Wayland for file drags into Nautilus. Electron detects the
+  // session at startup unless the caller explicitly selects a display backend.
+  const platform = process.env.OZONE_PLATFORM;
   const flags = process.platform === "linux" && platform && !args.some(a => a.startsWith("--ozone-platform"))
     ? [`--ozone-platform=${platform}`] : [];
   return spawn(electron, [".", "--no-sandbox", ...flags, ...args], options);

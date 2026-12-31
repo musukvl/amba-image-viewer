@@ -11,6 +11,7 @@ import koffi from "koffi";
 
 const mac = process.platform === "darwin";
 const windows = process.platform === "win32";
+const handoff = process.argv.includes("--handoff");
 const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "amba-drag-"));
 const source = path.join(root, "Photos"), target = path.join(root, "Drop here");
 const names = ["Second.png", "Фото #1 %.jpg", "Фото #1 %.xmp"];
@@ -100,12 +101,6 @@ try {
     args: [".", "--no-sandbox", "--user-data-dir=" + path.join(root, "profile"), "--", source] });
   const page = await app.firstWindow();
   page.on("pageerror", error => console.error(error.message));
-  page.on("console", msg => { if (msg.text().startsWith("Drag test:")) console.log(msg.text()); });
-  await page.evaluate(() => {
-    for (const name of ["mousedown", "dragstart", "dragend", "drop"]) {
-      window.addEventListener(name, e => console.log("Drag test:", name, e.target?.className), true);
-    }
-  });
   page.setDefaultTimeout(15000);
   const area = await app.evaluate(({ screen, BrowserWindow }) => {
     const area = screen.getPrimaryDisplay().workArea;
@@ -113,9 +108,11 @@ try {
     return area;
   });
   const right = area.x + area.width;
-  assert(area.width >= 1000, "Drag test needs at least 1000 screen points");
-  closeTarget = await openTarget(right, area.y);
-  await wait(800);
+  if (!handoff) {
+    assert(area.width >= 1000, "Drag test needs at least 1000 screen points");
+    closeTarget = await openTarget(right, area.y);
+    await wait(800);
+  }
   const origin = await app.evaluate(({ app, BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
     app.focus({ steal: true });
@@ -128,31 +125,55 @@ try {
   for (const name of names.slice(0, 2)) await row(name).click({ modifiers: [mac ? "Meta" : "Control"] });
   await page.waitForFunction(() => document.querySelectorAll(".tree-item.selected").length === 2);
   const box = await row(names[0]).boundingBox();
-  const sx = origin.x + Math.round(box.x + 25), sy = origin.y + Math.round(box.y + box.height / 2);
-  const tx = right - 95, ty = area.y + 315;
-  console.log("Dragging from", sx, sy, "to", tx, ty, "in", area);
-  const mouse = pointer();
-  mouse("move", sx, sy);
-  await wait(100);
-  mouse("down", sx, sy);
-  try {
-    await wait(120);
-    mouse("drag", sx + 15, sy);
-    await wait(400);
-    for (let i = 1; i <= 40; ++i) {
-      mouse("drag", Math.round(sx + (tx - sx) * i / 40), Math.round(sy + (ty - sy) * i / 40));
-      await wait(25);
+  if (handoff) {
+    // A Windows service session has no Explorer desktop. Exercise a trusted
+    // Chromium drag and check the exact files handed to the native API.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].webContents.startDrag = ({ files, icon }) => {
+        globalThis.draggedFiles = icon.isEmpty() ? [] : files;
+      };
+    });
+    await page.mouse.move(box.x + 25, box.y + box.height / 2);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(box.x + 60, box.y + box.height / 2, { steps: 5 });
+      let files;
+      for (let i = 0; i < 50 && !files; i++) {
+        await wait(100);
+        files = await app.evaluate(() => globalThis.draggedFiles);
+      }
+      assert.deepEqual(files?.sort(), names.map(name => path.join(source, name)).sort());
+    } finally {
+      await page.mouse.up();
     }
-    await wait(400);
-  } finally {
-    mouse("up", tx, ty);
+    console.log("PASS file tree selection handed to Electron startDrag");
+  } else {
+    const sx = origin.x + Math.round(box.x + 25), sy = origin.y + Math.round(box.y + box.height / 2);
+    const tx = right - 95, ty = area.y + 315;
+    console.log("Dragging from", sx, sy, "to", tx, ty, "in", area);
+    const mouse = pointer();
+    mouse("move", sx, sy);
+    await wait(100);
+    mouse("down", sx, sy);
+    try {
+      await wait(120);
+      mouse("drag", sx + 15, sy);
+      await wait(400);
+      for (let i = 1; i <= 40; ++i) {
+        mouse("drag", Math.round(sx + (tx - sx) * i / 40), Math.round(sy + (ty - sy) * i / 40));
+        await wait(25);
+      }
+      await wait(400);
+    } finally {
+      mouse("up", tx, ty);
+    }
+    for (let i = 0; i < 80 && !names.every(name => fs.existsSync(path.join(target, name))); i++) await wait(100);
+    for (const dir of [source, target]) {
+      assert.deepEqual(fs.readdirSync(dir).filter(name => name !== ".DS_Store").sort(), names);
+      names.forEach((name, i) => assert(fs.readFileSync(path.join(dir, name)).equals(bytes[i]), name));
+    }
+    console.log("PASS native file tree drag to", mac ? "Finder" : windows ? "Explorer" : "Nautilus");
   }
-  for (let i = 0; i < 80 && !names.every(name => fs.existsSync(path.join(target, name))); i++) await wait(100);
-  for (const dir of [source, target]) {
-    assert.deepEqual(fs.readdirSync(dir).filter(name => name !== ".DS_Store").sort(), names);
-    names.forEach((name, i) => assert(fs.readFileSync(path.join(dir, name)).equals(bytes[i]), name));
-  }
-  console.log("PASS native file tree drag to", mac ? "Finder" : windows ? "Explorer" : "Nautilus");
 } finally {
   try {
     closeTarget?.();
