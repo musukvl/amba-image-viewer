@@ -226,6 +226,9 @@ try {
   const sidecar = path.join(editDir, "landscape.crop.amba");
   const output = path.join(editDir, "landscape.crop.jpg");
   const originals = ["landscape.jpg", "landscape.xmp"].map(name => path.join(editDir, name));
+  fs.writeFileSync(originals[1], fs.readFileSync(originals[1], "utf8").replace(
+    '<rdf:Description ', '<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" dc:description="Берег &amp; море" ',
+  ));
   const beforeEdit = originals.map(file => fs.readFileSync(file));
   await navigate(editDir);
   await cards.first().dblclick();
@@ -282,6 +285,13 @@ try {
   await checkViewer("landscape.crop.jpg");
   const savedYaml = fs.readFileSync(sidecar, "utf8");
   const savedImage = fs.readFileSync(output);
+  const exportInfo = page.locator(".info-pane");
+  await exportInfo.getByText(/30\.00000° N/).waitFor();
+  await exportInfo.getByText("Берег & море", { exact: true }).first().waitFor();
+  assert(savedImage.includes(Buffer.from("TestCamera")));
+  assert(savedImage.includes(Buffer.from("Берег &amp; море")));
+  assert(!fs.existsSync(path.join(editDir, "landscape.crop.xmp")));
+  console.log("PASS Edit embeds camera data, GPS and a Unicode caption in the exported JPEG");
   assert.match(savedYaml, /degrees: 90\.1/);
   assert.match(savedYaml, /crop\.jpg:/);
   await page.locator('.tree-label[title="landscape.jpg"]').click();

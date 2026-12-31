@@ -1,3 +1,6 @@
+mod export;
+pub(crate) use export::inherit_metadata;
+
 fn u16_from(bytes: &[u8], le: bool) -> u16 {
     if le {
         u16::from_le_bytes([bytes[0], bytes[1]])

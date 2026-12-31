@@ -295,6 +295,14 @@ fn apply_exif_path(result: &mut FileMetadata, path: &Path, fill_missing: bool) {
 }
 
 fn apply_exif_fields(result: &mut FileMetadata, exif: &exif::Exif, fill_missing: bool) {
+    if result.description.is_none()
+        && let Some(field) = exif.get_field(Tag::ImageDescription, In::PRIMARY)
+        && let Value::Ascii(values) = &field.value
+        && let Some(value) = values.first()
+    {
+        result.description = std::str::from_utf8(value).ok().map(str::trim)
+            .filter(|text| !text.is_empty()).map(str::to_owned);
+    }
     let assign = |slot: &mut Option<String>, value: Option<String>| {
         if fill_missing {
             fill_if_empty(slot, value);
@@ -498,7 +506,7 @@ fn raw_fields_missing(result: &FileMetadata) -> bool {
 
 const GPS_HEADER_LIMIT: usize = 1024 * 1024;
 
-fn gps_from_exif(exif: &exif::Exif) -> Option<(f64, f64)> {
+pub(crate) fn gps_from_exif(exif: &exif::Exif) -> Option<(f64, f64)> {
     let latitude = gps_coord(exif, Tag::GPSLatitude, Tag::GPSLatitudeRef)?;
     let longitude = gps_coord(exif, Tag::GPSLongitude, Tag::GPSLongitudeRef)?;
     (latitude.abs() <= 90. && longitude.abs() <= 180.).then_some((latitude, longitude))

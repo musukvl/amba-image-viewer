@@ -220,7 +220,9 @@ pub fn parse_xmp(xml: &str) -> Result<XmpSummary, String> {
                 result.keywords.push(value.into());
                 return;
             }
-            "Make"
+            "creator"
+            | "rights"
+            | "Make"
             | "Model"
             | "Lens"
             | "LensModel"

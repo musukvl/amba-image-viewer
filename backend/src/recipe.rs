@@ -660,7 +660,12 @@ fn publish(
         Err(e) if e.kind() == io::ErrorKind::NotFound && args.get("replace").is_none() => {}
         Err(e) => return Err(format!("Cannot check {name}: {e}")),
     }
+    let revision = outcome::revision(input);
     let jpeg = decode_export(data, &recipe)?;
+    let jpeg = crate::metadata_edit::inherit_metadata(input, jpeg)?;
+    if outcome::revision(input) != revision {
+        return Err("The input changed while copying metadata. Export again.".into());
+    }
     if let Some(file) = edit {
         publish_edit(file, recipe, &jpeg, previous.as_deref())?;
     } else {
@@ -745,7 +750,14 @@ mod tests {
         let path = dir.join("A.v1.detail.print.amba");
         let output = dir.join("A.v1.detail.print.jpg");
         fs::write(&original, b"photo").unwrap();
-        fs::write(&named, b"input").unwrap();
+        let image = include_bytes!("../../scripts/fixtures/alpha.jpg");
+        let named_jpeg = crate::metadata_edit::updated_jpeg(image, -33.875, 151.25).unwrap();
+        fs::write(&named, &named_jpeg).unwrap();
+        fs::write(
+            dir.join("A.v1.xmp"),
+            include_bytes!("../../scripts/fixtures/alpha.xmp"),
+        )
+        .unwrap();
         let mut args = export_args(&original);
         args["recipe"]["source"] = json!("web.jpg");
         let yaml = format!(
@@ -761,6 +773,13 @@ mod tests {
             folders::ui_path(&output)
         );
         let existing = fs::read(&output).unwrap();
+        let info = crate::metadata::read_metadata(&output).unwrap();
+        assert_eq!(
+            (info.latitude, info.longitude),
+            (Some(-33.875), Some(151.25))
+        );
+        assert_eq!(info.rating, None);
+        assert_eq!(fs::read(&named).unwrap(), named_jpeg);
         args["replace"] = render(&path, &args).unwrap()["conflict"]["revision"].clone();
         fs::write(&path, format!("{yaml}# edited\n")).unwrap();
         assert!(render(&path, &args).is_err());
@@ -1161,7 +1180,12 @@ mod tests {
             .unwrap();
         let result = save(&photo, &args).unwrap();
         assert_eq!(result["exported"], "DSC01260.crop.jpg");
-        assert_eq!(fs::read(&target).unwrap(), jpeg);
+        let exported = fs::read(&target).unwrap();
+        let scan = |bytes: &[u8]| memchr::memmem::find(bytes, &[0xff, 0xda]).unwrap();
+        assert_eq!(&exported[scan(&exported)..], &jpeg[scan(&jpeg)..]);
+        let info = crate::metadata::read_metadata(&target).unwrap();
+        assert_eq!(info.camera_make.as_deref(), Some("TestCamera"));
+        assert_eq!((info.width, info.height), (Some(360), Some(360)));
         assert_eq!(result["exportedPath"], folders::ui_path(&target));
         args["revision"] = read(&photo).unwrap()["revision"].clone();
         let conflict = save(&photo, &args).unwrap();
@@ -1172,7 +1196,7 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"changed");
         args["replace"] = json!(outcome::revision(&target));
         save(&photo, &args).unwrap();
-        assert_eq!(fs::read(&target).unwrap(), jpeg);
+        assert_eq!(fs::read(&target).unwrap(), exported);
         assert_eq!(fs::read(&photo).unwrap(), original);
     }
 
