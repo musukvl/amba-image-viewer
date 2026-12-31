@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, Menu, ipcMain, nativeImage, shell } from "electron";
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, Menu, ipcMain, nativeImage, shell } from "electron";
 import { stat } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -151,8 +151,8 @@ app.whenReady().then(() => {
   const settings = shellSettings(app.getPath("appData"));
   let watching = Promise.resolve();
   const positions = new PositionCache();
-  const gnomeFiles = "x-special/gnome-copied-files";
-  let publishedCut: Buffer | undefined;
+  const gnomeFiles = 'electron application/osclipboard;format="x-special/gnome-copied-files"';
+  let publishedCut: string | undefined;
   let cutSequence = 0;
   let dragId = 0;
   let preparedDrag: { id: number; sender: number; files: string[] } | undefined;
@@ -209,15 +209,19 @@ app.whenReady().then(() => {
       // followed by the physical file URLs, one per line.
       const paths = await backend.invoke(cmd, { paths: args.paths }) as string[];
       if (!paths.length) throw new Error("No files to cut");
-      const data = Buffer.from(["cut", ...paths.map(p => pathToFileURL(p).href)].join("\n"));
-      clipboard.writeBuffer(gnomeFiles, data);
+      const data = ["cut", ...paths.map(p => pathToFileURL(p).href)].join("\n");
+      await clipboard.write([new ClipboardItem({ [gnomeFiles]: new Blob([data]) })]);
       publishedCut = data;
       return ++cutSequence;
     }
     if (process.platform === "linux" && cmd === "check_clipboard_cut") {
-      if (args.sequence !== undefined && args.sequence !== cutSequence) return false;
+      if (!publishedCut || (args.sequence !== undefined && args.sequence !== cutSequence)) return false;
       // Nautilus clears the clipboard after a move. Never clear a newer selection.
-      const current = !!publishedCut && clipboard.readBuffer(gnomeFiles).equals(publishedCut);
+      const sequence = cutSequence;
+      const item = (await clipboard.read()).find(entry => entry.types.includes(gnomeFiles));
+      const data = item && await (await item.getType(gnomeFiles)).text();
+      if (sequence !== cutSequence || !publishedCut) return false;
+      const current = data === publishedCut;
       if (current && args.clear === true) clipboard.clear();
       if (!current || args.clear === true) publishedCut = undefined;
       return current;

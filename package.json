@@ -106,23 +106,30 @@
     }
   },
   "dependencies": {
-    "highlight.js": "~11.11.0",
-    "koffi": "^3.5.1",
+    "highlight.js": "~11.13.0",
+    "koffi": "^3.6.0",
     "lowlight": "^3.3.0",
     "pixi.js": "^8.24.0",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0",
-    "@types/react": "^19.1.8",
-    "@types/react-dom": "^19.1.6",
-    "@vitejs/plugin-react": "^6.0.2",
-    "electron": "^43.10.1",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.3",
     "electron-builder": "^26.18.0",
     "playwright-core": "^1.66.1",
-    "typescript": "~6.0.3",
-    "vite": "^8.0.16",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "semver@7.7": "^7.8.6",
+      "minimatch@9 || 10": "^11.0.31",
+      "tar@7": "^8.2.3"
+    }
   }
 }

@@ -31,6 +31,13 @@ const app = await _electron.launch({
   chromiumSandbox: Boolean(packaged) && process.env.AMBA_TEST_NO_SANDBOX !== "1",
   args: [...(packaged ? [] : ["."]), ...flags, "--user-data-dir=" + path.join(root, "profile"), "--", launchImage], env,
 });
+function readNativeClipboard(format) {
+  return app.evaluate(async ({ clipboard }, name) => {
+    const type = `electron application/osclipboard;format="${name}"`;
+    const item = (await clipboard.read()).find(entry => entry.types.includes(type));
+    return item ? Array.from(await (await item.getType(type)).bytes()) : [];
+  }, format);
+}
 let page;
 try {
   let offline = false;
@@ -902,7 +909,7 @@ recipes:
     await key("Control+x");
     await page.getByText("1 item ready to move", { exact: true }).waitFor();
     await navigate(target);
-    const effect = () => app.evaluate(({ clipboard }) => clipboard.readBuffer("Preferred DropEffect")[0]);
+    const effect = async () => (await readNativeClipboard("Preferred DropEffect"))[0];
     fs.renameSync(path.join(source, "external.jpg"), path.join(target, "external.jpg"));
     await cards.first().waitFor();
     assert.equal(await effect(), 2, "the sidecar has not moved yet");
@@ -1146,8 +1153,7 @@ recipes:
     await cards.first().click();
     await key("Control+x");
     await page.waitForFunction(() => window.amba.invoke("check_clipboard_cut"));
-    const readCut = () => app.evaluate(({ clipboard }) =>
-      clipboard.readBuffer("x-special/gnome-copied-files").toString());
+    const readCut = async () => Buffer.from(await readNativeClipboard("x-special/gnome-copied-files")).toString();
     assert.equal(await readCut(), ["cut", ...names.map(name => pathToFileURL(path.join(src, name)).href)].join("\n"));
     await navigate(dest);
     await key("Control+v");
