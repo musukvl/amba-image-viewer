@@ -144,14 +144,6 @@ try {
       path.join(mixed, "square." + ext));
   }
   fs.writeFileSync(path.join(mixed, "broken.png"), "invalid");
-  const mimeTypes = new Map();
-  function recordMime(response) {
-    const url = new URL(response.url());
-    if (url.protocol === "amba-media:") {
-      mimeTypes.set(path.basename(decodeURIComponent(url.pathname)), response.headers()["content-type"]);
-    }
-  }
-  page.on("response", recordMime);
   await navigate(mixed);
   const names = fs.readdirSync(mixed).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   // Fit the mixed-format fixture in the virtualized viewport.
@@ -194,10 +186,16 @@ try {
       assert(await viewerIsRed(), name);
       const ext = path.extname(name).slice(1).toLowerCase();
       const mime = { ico: "x-icon", cur: "x-icon", svg: "svg+xml" }[ext] ?? ext;
-      assert.equal(mimeTypes.get(name), "image/" + mime, name);
+      // Chromium may omit custom protocol responses from Playwright's network events.
+      const contentType = await page.evaluate(async file => {
+        const url = await window.amba.invoke("read_image_url", { path: file });
+        const response = await fetch(url);
+        if (!response.ok) throw Error("Image request failed: " + response.status);
+        return response.headers.get("content-type");
+      }, path.join(mixed, name));
+      assert.equal(contentType, "image/" + mime, name);
     }
   }
-  page.off("response", recordMime);
   const viewerButton = name => page.locator(".viewer-toolbar").getByRole("button", { name, exact: true });
   for (const name of ["Previous", "Next", "Zoom in", "Zoom out", "Fit"]) {
     const button = viewerButton(name);
@@ -919,6 +917,9 @@ recipes:
     assert.equal(await effect(), 2, "the sidecar has not moved yet");
     fs.renameSync(path.join(source, "external.xmp"), path.join(target, "external.xmp"));
     await page.waitForFunction(async () => (await window.amba.invoke("read_clipboard_files", {})).length === 0);
+    // The clipboard watcher clears the native move effect asynchronously.
+    const deadline = Date.now() + 3000;
+    while ((await effect()) === 2 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
     assert.equal(await effect(), undefined);
     await key("Control+v");
     await page.getByText("No files on the clipboard", { exact: true }).waitFor();
