@@ -1,11 +1,11 @@
 import { oneDriveRoot } from "./storage";
-import type { TransferSelection } from "./transferController";
+import type { TransferChildren, TransferSelection } from "./transferController";
 
 type SystemClipboard = {
   read: () => Promise<{ sources: string[]; cutSequence: number | null }>;
-  write: (paths: string[]) => Promise<void>;
+  write: (paths: string[], children: TransferChildren) => Promise<void>;
   cut?: {
-    write: (paths: string[]) => Promise<number>;
+    write: (paths: string[], children: TransferChildren) => Promise<number>;
     check: (sequence: number, clear: boolean) => Promise<boolean>;
   };
 };
@@ -14,6 +14,7 @@ export function createFileClipboard(system: SystemClipboard) {
   let local: TransferSelection | null = null;
   let cutSequence: number | null = null;
   let pending = Promise.resolve();
+  let published: { files: Set<string>; selection: TransferSelection } | null = null;
 
   async function retireCut() {
     const sequence = cutSequence;
@@ -24,18 +25,20 @@ export function createFileClipboard(system: SystemClipboard) {
 
   function stage(selection: TransferSelection, onReady: (scope: "system" | "local") => void) {
     local = selection;
+    published = null;
     pending = pending.then(async () => {
       if (local !== selection) return;
       // GNOME clipboard owners may stat every source through a busy FUSE mount.
       const localOnly = selection.sources.some(oneDriveRoot) || (selection.mode === "cut" && !system.cut);
+      const children = selection.children ?? {};
       let scope: "system" | "local" = "system";
       try {
         if (localOnly) {
           scope = "local";
         } else if (selection.mode === "cut" && system.cut) {
-          cutSequence = await system.cut.write(selection.sources);
+          cutSequence = await system.cut.write(selection.sources, children);
         } else {
-          await system.write(selection.sources);
+          await system.write(selection.sources, children);
           cutSequence = null;
         }
       } catch {
@@ -43,7 +46,13 @@ export function createFileClipboard(system: SystemClipboard) {
       }
       if (scope === "local") await retireCut();
       if (local !== selection) return;
-      if (scope === "system" && selection.mode === "copy") local = null;
+      if (scope === "system" && selection.mode === "copy") {
+        // Keep one conflict decision per copied subtree while the OS still
+        // holds exactly these paths. Other applications may reorder them.
+        const files = new Set([...selection.sources, ...Object.values(children).flat()]);
+        published = { files, selection };
+        local = null;
+      }
       onReady(scope);
     });
   }
@@ -65,11 +74,19 @@ export function createFileClipboard(system: SystemClipboard) {
     if (staged !== pending) return read();
     if (local) return local;
     if (snapshot.cutSequence !== null && system.cut) {
+      published = null;
       cutSequence = snapshot.cutSequence;
-      local = { mode: "cut", sources: snapshot.sources, exactFiles: true };
+      local = { mode: "cut", sources: snapshot.sources, children: {} };
       return local;
     }
-    return { mode: "copy", sources: snapshot.sources };
+    if (published) {
+      const { files, selection } = published;
+      if (files.size === new Set(snapshot.sources).size && snapshot.sources.every(path => files.has(path))) {
+        return selection;
+      }
+      published = null;
+    }
+    return { mode: "copy", sources: snapshot.sources, children: {} };
   }
 
   // A system cut may have been cancelled while Amba was asking about conflicts.

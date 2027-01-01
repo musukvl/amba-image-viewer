@@ -48,10 +48,12 @@ export function nextSelection(options: {
     }
   }
   if (additive) {
-    const exists = current.some((entry) => entry.path === item.path);
+    const matches = (entry: SelectionItem) => item.rowPath && entry.rowPath
+      ? entry.rowPath === item.rowPath
+      : entry.path === item.path;
     return {
-      selected: exists
-        ? current.filter((entry) => entry.path !== item.path)
+      selected: current.some(matches)
+        ? current.filter(entry => !matches(entry))
         : [...current, item],
       lastClickedPath: item.path,
     };
@@ -121,7 +123,7 @@ export function selectionAfterContextMenu(options: {
   stayInFolder?: boolean;
 }): SelectionState {
   const current = selectedItems(options.current);
-  if (current.some((entry) => entry.path === options.item.path)) {
+  if (current.some(entry => entry.path === options.item.path && entry.rowPath === options.item.rowPath)) {
     return options.current;
   }
   return selectionFromItems([options.item], options.stayInFolder);

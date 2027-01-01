@@ -1,3 +1,4 @@
+import type { TransferChildren } from "./transferController";
 import { renderCrop, type CropState, type Recipe } from "./crop";
 import type {
   ConflictChoice,
@@ -179,14 +180,14 @@ export async function renamePath({ path, kind }: RenameTarget, newName: string) 
   return invoke<[string, string][]>("rename_path", { path, kind, newName });
 }
 
-export function writeClipboardFiles(paths: string[]): Promise<void> {
-  return invoke("write_clipboard_files", { paths });
+export function writeClipboardFiles(paths: string[], children: TransferChildren): Promise<void> {
+  return invoke("write_clipboard_files", { paths, children });
 }
 
 export const systemCut = {
-  write: (paths: string[]) => navigator.platform.startsWith("Linux")
-    ? invoke<number>("cut_clipboard_files", { paths })
-    : invoke<number>("write_clipboard_files", { paths, cut: true }),
+  write: (paths: string[], children: TransferChildren) => navigator.platform.startsWith("Linux")
+    ? invoke<number>("cut_clipboard_files", { paths, children })
+    : invoke<number>("write_clipboard_files", { paths, children, cut: true }),
   check: (sequence: number, clear: boolean) => invoke<boolean>("check_clipboard_cut", { sequence, clear }),
 };
 
@@ -194,16 +195,16 @@ export function readClipboardFiles(): Promise<{ sources: string[]; cutSequence: 
   return invoke("read_clipboard_files", { withOperation: true });
 }
 
-export function planTransfer(sources: string[], destDir: string, exactFiles = false) {
-  return invoke<TransferReview[]>("plan_transfer", { sources, destDir, exactFiles });
+export function planTransfer(sources: string[], destDir: string, children?: TransferChildren) {
+  return invoke<TransferReview[]>("plan_transfer", { sources, destDir, children });
 }
 
 export function executeTransfer(
   mode: "copy" | "cut", sources: string[], destDir: string,
-  plan: TransferReview[], choices: ConflictChoice[], exactFiles = false,
+  plan: TransferReview[], choices: ConflictChoice[], children?: TransferChildren,
 ) {
   return invoke<FileOpResult | { reviewChanged: true }>(mode === "copy" ? "copy_paths" : "move_paths", {
-    sources, destDir, plan, choices, exactFiles,
+    sources, destDir, plan, choices, children,
   });
 }
 

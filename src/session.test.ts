@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   aiChatTarget,
   centerMode,
+  clipboardSelection,
   fileTreeRoots,
   groupTreeEntries,
   indexFolder,
@@ -18,7 +19,7 @@ import {
   treeRange,
   visibleTreeRows,
 } from "./session";
-import { selectedItems, selectionFromItems } from "./selection";
+import { commandPath, nextSelection, selectedItems, selectionFromItems } from "./selection";
 import { selectionTargets } from "./selectionTargets";
 import type { FolderEntry } from "./types";
 import type { OpenFolderResult } from "./backend";
@@ -219,8 +220,8 @@ describe("folder session", () => {
     const expanded = visibleTreeRows(groups, {}, new Set([raw.path]));
     expect(expanded.map((row) => row.path)).toEqual([other.path, directory.path, ...shot.members]);
     const index = indexFolder({ ...data, entries, shots });
-    expect(treeRange(expanded, raw.path, xmp.path, index)?.map((item) => item.path))
-      .toEqual([raw.path, camera.path]);
+    expect(treeRange(expanded, raw.path, xmp.path, index)?.map(commandPath))
+      .toEqual(shot.members);
   });
   it("shows dotted artifacts once without redirecting their selections to the RAW", () => {
     const data = fixture();
@@ -253,7 +254,16 @@ describe("folder session", () => {
     const ambiguous = [file("A.web.amba"), file("A.web.jpg"), file("A.web.JPG")];
     const files = [print, jpg, printJpg, loose, other, recipe, ...ambiguous];
     const shot = { ...folder.shots[0], members: [raw.path], artifacts: files.map(f => f.path) };
-    const groups = groupTreeEntries([raw, ...files], [shot]);
+    const data = { ...folder, entries: [raw, ...files], shots: [shot] };
+    const groups = groupTreeEntries(data.entries, data.shots);
+    const selection = [jpg, recipe, loose, ...ambiguous].map(item => resolveRow(item, indexFolder(data)));
+    expect(clipboardSelection(selection, data, "shots")).toEqual({
+      sources: [jpg, loose, ...ambiguous].map(item => item.path),
+      children: { [jpg.path]: [recipe.path] },
+    });
+    expect(clipboardSelection(selection, data, "folders")).toEqual({
+      sources: selection.map(commandPath), children: {},
+    });
     const rows = (folded: string[] = []) => visibleTreeRows(groups, {}, new Set([raw.path]), new Set(folded))
       .map(row => row.path);
     const ordered = [raw, jpg, recipe, printJpg, print, loose, other, ...ambiguous];
@@ -300,10 +310,10 @@ describe("folder session", () => {
     expect(gone.focus).toBeNull();
     expect(selectedItems(gone.selection)).toHaveLength(0);
   });
-  it("deduplicates tree ranges in the order displayed", () => {
+  it("keeps physical tree ranges in the order displayed", () => {
     const rows = [...folder.entries].reverse();
-    expect(treeRange(rows, rows[0].path, rows[3].path, index)?.map((row) => row.name)).toEqual(
-      ["B.jpg", "A.arw"],
+    expect(treeRange(rows, rows[0].path, rows[3].path, index)?.map(commandPath)).toEqual(
+      rows.map(row => row.path),
     );
     const nested = visibleTreeRows(
       [
@@ -420,17 +430,30 @@ it("preserves each physical row in a multi-selection and protects ancestors", ()
   expect(targets.treePaths).toEqual(new Set(["/", sidecar.path, other.path]));
 });
 
-it("keeps a shot selected when a tree range ends on its sidecar or after a shot rename", () => {
-  const raw = folder.entries[0];
-  const range = treeRange(folder.entries, raw.path, sidecar.path, index)!;
-  expect(range).toHaveLength(1);
-  expect(range[0].rowPath).toBeUndefined();
-  expect(range[0].path).toBe(raw.path);
+it("keeps physical rows from the same shot separate through Ctrl, Shift and refresh", () => {
+  const [raw, jpeg] = folder.entries;
+  const range = treeRange(folder.entries, jpeg.path, sidecar.path, index)!;
+  const { selected: rows } = nextSelection({
+    item: resolveRow(sidecar, index), current: [resolveRow(jpeg, index)], ordered: [],
+    modifiers: { ctrlKey: true, shiftKey: false, metaKey: false }, lastClickedPath: jpeg.path,
+  });
+  expect(rows).toEqual(range);
+  const state = sessionReducer(first, { type: "select", selection: selectionFromItems(rows) });
+  const refreshed = sessionReducer(state, { ...accept, keep: true });
+  expect(clipboardSelection(selectedItems(refreshed.selection), folder, "shots")).toEqual({
+    sources: [jpeg.path, sidecar.path], children: {},
+  });
+  expect(clipboardSelection([resolveRow(raw, index)], folder, "shots").children).toEqual({});
+});
+
+it("keeps the logical shot after a shot rename", () => {
   const renamed = sessionReducer(selected, {
     ...accept, target: { path: sidecar.path, mode: "inspect", scope: "card" },
   });
   expect(renamed.focus).toBe(sidecar.path);
-  expect(selectedItems(renamed.selection)).toEqual(range);
+  expect(clipboardSelection(selectedItems(renamed.selection), folder, "shots")).toEqual({
+    sources: [folder.entries[0].path], children: { [folder.entries[0].path]: [folder.entries[1].path, sidecar.path] },
+  });
   expect(centerMode(renamed.selection)).toBe("grid");
 });
 

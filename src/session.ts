@@ -2,6 +2,7 @@ import { isFolderAncestor, locationKey, pathsEqual, rebasePath } from "./format"
 import { actionsFor, devicePath, oneDriveRoot } from "./storage";
 import type { AiChatTarget, OpenFolderResult } from "./backend";
 import {
+  commandPath,
   isViewable,
   emptySelection,
   isFolderView,
@@ -133,7 +134,7 @@ export function renameSelection(item: SelectionItem, index: FolderIndex): Rename
   return { kind: item.isDir ? "folder" : "file", name: item.name, path: item.path };
 }
 
-// Keep groups out of the selection model. Only their physical children can be acted on.
+// The heading shares its path with the primary file. A physical row also has rowPath.
 export function groupTreeEntries(entries: FolderEntry[], shots: FolderEntry[]): TreeEntry[] {
   const remaining = new Map(entries.map((entry) => [entry.path, entry]));
   const groups: TreeEntry[] = [];
@@ -154,6 +155,31 @@ export function groupTreeEntries(entries: FolderEntry[], shots: FolderEntry[]): 
     });
   }
   return groups.length ? [...remaining.values(), ...groups] : entries;
+}
+
+// Snapshot the same hierarchy as the tree, including collapsed children.
+// Keep roots separate so a conflict or a retry applies to the whole selection unit.
+export function clipboardSelection(items: SelectionItem[], folder: OpenFolderResult, view: "shots" | "folders") {
+  const sources = items.map(commandPath);
+  const children: Record<string, string[]> = {};
+  const selected = new Set(sources);
+  const headings = new Set(items.filter(item => !item.rowPath).map(item => item.path));
+  if (view === "shots" || headings.size) {
+    for (const entry of groupTreeEntries(folder.entries, folder.shots)) {
+      if (!("shotFiles" in entry)) continue;
+      if (headings.has(entry.path)) {
+        children[entry.path] = entry.shotFiles.flatMap(file =>
+          file.exportSettings ? [file.path, file.exportSettings.path] : [file.path],
+        ).filter(path => path !== entry.path);
+      } else if (view === "shots") {
+        for (const file of entry.shotFiles) {
+          if (file.exportSettings && selected.has(file.path)) children[file.path] = [file.exportSettings.path];
+        }
+      }
+    }
+  }
+  const covered = new Set(Object.values(children).flat());
+  return { sources: sources.filter(path => !covered.has(path)), children };
 }
 
 export function resolveRow(row: SelectionItem, index: FolderIndex) {
@@ -239,15 +265,10 @@ export function treeRange(
   const start = rows.findIndex((row) => row.path === anchor);
   const last = rows.findIndex((row) => row.path === end);
   if (start < 0 || last < 0) return null;
-  const items = rows
+  // Multiple physical rows may share a gallery card without selecting its other children.
+  return rows
     .slice(Math.min(start, last), Math.max(start, last) + 1)
-    .map((row) => resolveRow(row, index));
-  const selected = new Map<string, SelectionItem>();
-  for (const item of items) {
-    // Multiple physical rows that resolve to one card represent the shot together.
-    selected.set(item.path, selected.has(item.path) ? toSelection(item) : item);
-  }
-  return [...selected.values()];
+    .map(row => resolveRow(row, index));
 }
 
 export function previewRevision(card: FolderEntry, index: FolderIndex) {
@@ -352,7 +373,7 @@ export function sessionReducer(state: Session, action: SessionAction): Session {
         : index.cards.get(old.path) ?? index.files.get(old.path);
       if (fresh) {
         const item = old.rowPath ? resolveRow(fresh, index) : toSelection(fresh);
-        remaining.set(item.path, item);
+        remaining.set(commandPath(item), item);
       }
     }
   }

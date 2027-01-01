@@ -4,7 +4,7 @@ import { useState, useRef, useEffect } from "react";
 import { type DeleteTarget, createFolder, errorMessage, listDir, renamePath,
   previewDelete, deletePaths, watchFolder } from "./backend";
 import type { SelectionTargets } from "./selectionTargets";
-import { navigationAfterRename, renameSelection, toSelection } from "./session";
+import { clipboardSelection, navigationAfterRename, renameSelection, toSelection } from "./session";
 import { selectionFromItems, type SelectionState } from "./selection";
 import type { RenameTarget } from "./types";
 import { isFolderAncestor, parentPath, rebasePath } from "./format";
@@ -15,6 +15,7 @@ import type { useFolderSession } from "./useFolderSession";
 export function useFileActions(
   folders: Pick<ReturnType<typeof useFolderSession>, "session" | "navigateTo" | "refreshFolder" | "captureDestination">,
   targets: SelectionTargets,
+  treeView: "shots" | "folders",
   rootPaths: Set<string>, notify: (message:string,error?:boolean)=>void,
   setSelection: (selection: SelectionState)=>void,
   selectionBlocked: boolean,
@@ -40,7 +41,7 @@ export function useFileActions(
 
   function copySelection(mode: "copy" | "cut") {
     if (!canTransfer || (mode === "cut" && !canCut)) return;
-    stage({ mode, sources: filePaths });
+    stage({ mode, ...clipboardSelection(selected, session.folder, treeView) });
   }
 
   const deleteRequest = useRef(0);

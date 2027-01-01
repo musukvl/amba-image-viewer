@@ -36,11 +36,50 @@ pub(super) struct Sources {
     pub sidecars: SourceSidecars,
 }
 
-pub(super) fn source_units(sources: &[String]) -> Result<Sources, String> {
+pub enum TransferScope {
+    Photos,
+    // Only the listed children of each clipboard root can join its operation.
+    Clipboard(HashMap<String, Vec<String>>),
+}
+
+// The renderer identifies the selected subtree. Only use native members of
+// the same shot, and never add siblings created since Copy or Cut.
+fn clipboard_unit(
+    path: &Path,
+    dir: &crate::folder_cache::Directory,
+    children: &[String],
+) -> Result<TransferUnit, String> {
+    const CHANGED: &str = "Photo group changed. Select it again.";
+    let primary = dir.canonical.join(path.file_name().ok_or(CHANGED)?);
+    let shot = dir.shot_for_member(&primary).ok_or(CHANGED)?;
+    let wanted: HashSet<_> = children.iter().map(String::as_str).collect();
+    let extras: Vec<_> = shot
+        .group_files()
+        .filter(|m| m.path != primary && wanted.contains(crate::folders::ui_path(&m.path).as_str()))
+        .map(|m| m.path.clone())
+        .collect();
+    if extras.len() != children.len() {
+        return Err(CHANGED.into());
+    }
+    Ok(TransferUnit { primary, extras })
+}
+
+pub(super) fn source_units(scope: &TransferScope, sources: &[String]) -> Result<Sources, String> {
     let mut parents = HashMap::new();
     let mut units = Vec::new();
     for raw in sources {
         let path = crate::storage::Address::parse(raw).native()?;
+        let children = match scope {
+            TransferScope::Photos => None,
+            TransferScope::Clipboard(groups) => match groups.get(raw) {
+                Some(files) if !files.is_empty() => Some(files),
+                _ => {
+                    let unit = TransferUnit { primary: path, extras: vec![] };
+                    units.push((raw.clone(), unit));
+                    continue;
+                }
+            },
+        };
         let parent = path.parent().ok_or("Cannot transfer a root")?;
         if !parents.contains_key(parent) {
             parents.insert(
@@ -49,7 +88,11 @@ pub(super) fn source_units(sources: &[String]) -> Result<Sources, String> {
             );
         }
         let dir = &parents[parent];
-        units.push((raw.clone(), indexed_unit(&path, dir)));
+        let unit = match children {
+            Some(paths) => clipboard_unit(&path, dir, paths)?,
+            None => indexed_unit(&path, dir),
+        };
+        units.push((raw.clone(), unit));
     }
     let groups = group_sidecars(independent(units));
     let sidecars = if groups.iter().all(|(_, unit)| unit.extras.is_empty()) {
@@ -66,36 +109,15 @@ pub(super) fn source_units(sources: &[String]) -> Result<Sources, String> {
 
 #[cfg(test)]
 pub(super) fn source_paths(sources: &[String]) -> Result<Vec<String>, String> {
-    Ok(source_units(sources)?
+    Ok(source_units(&TransferScope::Photos, sources)?
         .units
         .into_iter()
         .map(|(raw, _)| raw)
         .collect())
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum TransferScope {
-    Photos,
-    ExactFiles,
-}
-
-fn prepare(scope: TransferScope, sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
-    let Sources {
-        units,
-        mut sidecars,
-    } = match scope {
-        TransferScope::Photos => source_units(sources)?,
-        TransferScope::ExactFiles => {
-            // Explorer gives physical paths. Never infer additional files to
-            // move at the source, or obsolete companions at the destination.
-            let mut units = Vec::with_capacity(sources.len());
-            for source in sources {
-                let primary = crate::storage::Address::parse(source).native()?;
-                units.push((source.clone(), TransferUnit { primary, extras: vec![] }));
-            }
-            Sources { units: independent(units), sidecars: SourceSidecars::default() }
-        }
-    };
+fn prepare(scope: &TransferScope, sources: &[String], dest: &Path) -> Result<Vec<Planned>, String> {
+    let Sources { units, mut sidecars } = source_units(scope, sources)?;
     let directory = crate::folder_cache::open_directory(dest, true)?;
     let destination_readers = Arc::new(DestinationReaders::new(&directory));
     units
@@ -148,7 +170,7 @@ fn prepare(scope: TransferScope, sources: &[String], dest: &Path) -> Result<Vec<
                 replace_blocked =
                     Some("Another photo uses this sidecar. Skip it or keep both.".into());
             }
-            let mut previous = (conflict && scope == TransferScope::Photos)
+            let mut previous = (conflict && matches!(scope, TransferScope::Photos))
                 .then(|| indexed_unit(&primary_dest, &directory))
                 .filter(|old| same_path(&old.primary, &primary_dest))
                 .map(|old| old.extras)
@@ -191,7 +213,7 @@ impl From<String> for TransferError {
 }
 
 impl TransferScope {
-    pub fn plan(self, sources: &[String], dest: &Path) -> Result<Vec<TransferReview>, String> {
+    pub fn plan(&self, sources: &[String], dest: &Path) -> Result<Vec<TransferReview>, String> {
         let dest = crate::folders::canonical_directory(dest)?;
         Ok(prepare(self, sources, &dest)?
             .into_iter()
@@ -200,7 +222,7 @@ impl TransferScope {
     }
 
     pub fn execute(
-        self,
+        &self,
         sources: &[String],
         dest: &Path,
         reviewed: &[TransferReview],
@@ -224,7 +246,7 @@ pub(super) fn transfer_paths(
     moving: bool,
 ) -> Result<FileOpResult, String> {
     let dest = crate::folders::canonical_directory(dest)?;
-    let batch = prepare(TransferScope::Photos, sources, &dest)?;
+    let batch = prepare(&TransferScope::Photos, sources, &dest)?;
     let choices = vec![conflict; batch.len()];
     execute(batch, &dest, &choices, moving)
 }
@@ -233,6 +255,33 @@ pub(super) fn transfer_paths(
 mod tests {
     use super::*;
     use crate::folders::ui_path;
+
+    #[test]
+    fn clipboard_subtrees_keep_their_own_children_and_conflict_decisions() {
+        let (_source, src) = crate::test_dir();
+        let (_destination, dst) = crate::test_dir();
+        let file = |name| ui_path(&src.join(name));
+        for name in ["A.ARW", "A.ARW.jpg", "A.crop.jpg", "A.crop.amba", "A.xmp", "B.jpg"] {
+            fs::write(src.join(name), name).unwrap();
+        }
+        let roots = [file("A.ARW.jpg"), file("A.crop.jpg")];
+        let scope = TransferScope::Clipboard([(file("A.crop.jpg"), vec![file("A.crop.amba")])].into());
+        let published = clipboard_paths(&roots, true, &scope).unwrap();
+        assert_eq!(published, ["A.ARW.jpg", "A.crop.jpg", "A.crop.amba"].map(|n| src.join(n)));
+        fs::write(dst.join("A.crop.amba"), "keep").unwrap();
+        let plan = scope.plan(&roots, &dst).unwrap();
+        assert_eq!(plan.len(), 2);
+        assert!(!plan[0].conflict && plan[1].conflict);
+        let choices = [ConflictChoice::KeepBoth; 2];
+        scope.execute(&roots, &dst, &plan, &choices, false).unwrap();
+        for ext in ["jpg", "amba"] {
+            assert_eq!(fs::read_to_string(dst.join(format!("A.crop (1).{ext}"))).unwrap(), format!("A.crop.{ext}"));
+        }
+        assert_eq!(fs::read_to_string(dst.join("A.crop.amba")).unwrap(), "keep");
+        assert_eq!(fs::read_dir(&dst).unwrap().count(), 4);
+        let unrelated = TransferScope::Clipboard([(file("A.crop.jpg"), vec![file("B.jpg")])].into());
+        assert!(unrelated.plan(&roots, &dst).is_err());
+    }
 
     #[test]
     fn explorer_move_only_replaces_the_selected_file() {
@@ -244,7 +293,7 @@ mod tests {
         }
         fs::write(src.join("shot.jpg"), b"new").unwrap();
         let files = [ui_path(&src.join("shot.jpg"))];
-        let scope = TransferScope::ExactFiles;
+        let scope = TransferScope::Clipboard(HashMap::new());
         let plan = scope.plan(&files, &dst).unwrap();
         assert_eq!(plan[0].members.len(), 1);
         assert!(plan[0].obsolete.is_empty());
@@ -380,7 +429,7 @@ mod tests {
                 if scenario == "skip" {
                     fs::write(dst.path().join("a.ARW.jpg"), "unrelated").unwrap();
                 }
-                let plan = prepare(TransferScope::Photos, &paths, dst.path()).unwrap();
+                let plan = prepare(&TransferScope::Photos, &paths, dst.path()).unwrap();
                 if scenario == "fail" {
                     fs::write(&reader, "changed").unwrap();
                 }
@@ -434,7 +483,7 @@ mod tests {
             fs::write(&path, "original").unwrap();
             ui_path(&path)
         });
-        let plan = prepare(TransferScope::Photos, &paths, dst.path()).unwrap();
+        let plan = prepare(&TransferScope::Photos, &paths, dst.path()).unwrap();
         fs::write(src.path().join("b.jpg"), "modified later").unwrap();
         let result = execute(plan, dst.path(), &[ConflictChoice::KeepBoth; 2], true).unwrap();
         assert_eq!(result.outcomes.len(), 2);

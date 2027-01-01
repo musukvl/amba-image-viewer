@@ -15,16 +15,16 @@ npm ci
 npm run verify:release
 ```
 
-The command records the revision and working tree, runs locked Rust tests (`npm run backend:test`), frontend tests, the production build, smoke and GUI regressions. The build checks TypeScript for both the frontend and Electron. CI skips Rust test debug symbols while keeping debug assertions enabled. It stops at the first failing step. Each run writes a private log under `reports/local-*/`. GUI failures also capture window and Path dimensions and a screenshot when the page is available. Preserve the failing directory when retrying. For watcher allocation failures record OS limits and retry in an environment with available watch capacity. Do not silently skip that test.
+The command records the revision and working tree, runs locked Rust tests (`npm run backend:test`), frontend tests, the production build and GUI regressions. The GUI suite covers startup and opening a JPEG. For just the quick smoke check after a build, run `npm run smoke` (on Linux, `xvfb-run -a npm run smoke`). The build checks TypeScript for both the frontend and Electron. CI skips Rust test debug symbols while keeping debug assertions enabled. It stops at the first failing step. Each run writes a private log under `reports/local-*/`. GUI failures also capture window and Path dimensions and a screenshot when the page is available. Preserve the failing directory when retrying. For watcher allocation failures record OS limits and retry in an environment with available watch capacity. Do not silently skip that test.
 
 The local suite uses disposable data. On Linux it uses private X displays. It excludes optional benchmark and network-share environment overrides. Run the [mounted storage checks](storage-verification.md#adapter-checks) separately. Development Electron tests use a test-only sandbox override. Verify installed applications with their normal launcher and security settings too.
 
 ## macOS file clipboard
 
-After `npm run build`, run either test in a disposable macOS desktop session with Xcode Command Line Tools installed. Both run on the macOS CI runner, replace the system clipboard and clean up their temporary folders. Set `AMBA_GUI_EXECUTABLE` to an installed Amba executable to check that build.
+After `npm run build`, run either test in a disposable macOS desktop session with Xcode Command Line Tools installed. Both replace the system clipboard and clean up their temporary folders. The macOS CI runner uses `npm run test:finder` to cover Finder and AppKit in one Electron session. Set `AMBA_GUI_EXECUTABLE` to an installed Amba executable to check that build.
 
-- `npm run test:pasteboard` uses Command-C and Command-V in Amba and an independent Swift client to read and write file URLs through AppKit.
-- `npm run test:finder` also opens a Finder window, pastes with Command-V and copies the files back with Command-A and Command-C. Allow the terminal to control Finder and System Events under Automation and to send keystrokes under Accessibility. Leave the desktop focused on the test while it runs.
+- `npm run test:pasteboard` uses Command-C and Command-V in Amba and an independent Swift client to read and write file URLs through AppKit. Use this standalone check when Finder automation is unavailable.
+- `npm run test:finder` checks the URLs with AppKit, pastes into Finder with Command-V and copies the files back with Command-A and Command-C. It also checks that Amba reads a single JPEG supplied by the Swift client without adding its XMP. Allow the terminal to control Finder and System Events under Automation and to send keystrokes under Accessibility. Leave the desktop focused on the test while it runs.
 
 The tests check two selected images, a paired XMP sidecar, Cyrillic filenames, spaces, `#` and `%`. They verify the original and pasted files byte for byte. Record the Finder result separately from the AppKit check.
 

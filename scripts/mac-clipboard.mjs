@@ -12,13 +12,17 @@ const source = path.join(root, "Originals");
 const exchange = path.join(root, "Finder");
 const destination = path.join(root, "Imported");
 const tool = path.join(root, "pasteboard");
-const board = (action, dir) => execFileSync(tool, [action, ...files(dir)], { timeout: 15000 });
+const board = (action, paths) => execFileSync(tool, [action, ...paths], { timeout: 15000 });
 let windowID = "";
 const finder = action => execFileSync("/usr/bin/osascript",
   ["scripts/finder-clipboard.applescript", action, exchange, windowID],
   { encoding: "utf8", timeout: 60000 }).trim();
 
-let app, writer;
+let app, writer, written;
+function publish(paths) {
+  written = paths;
+  writer = spawn(tool, ["write", ...paths], { stdio: "inherit" });
+}
 try {
   for (const dir of [source, exchange, destination]) fs.mkdirSync(dir);
   writeFiles(source);
@@ -31,7 +35,7 @@ try {
   await page.locator(".thumb-card").first().click();
   await page.keyboard.press("Meta+a");
   await page.keyboard.press("Meta+c");
-  board("check", source);
+  board("check", files(source));
   console.log("PASS Amba Command-C publishes three native file URLs for two selected images");
 
   if (useFinder) {
@@ -42,9 +46,9 @@ try {
     finder("copy");
   } else {
     writeFiles(exchange);
-    writer = spawn(tool, ["write", ...files(exchange)], { stdio: "inherit" });
+    publish(files(exchange));
   }
-  board("check", exchange);
+  board("check", files(exchange));
   await app.evaluate(({ app, BrowserWindow }) => {
     app.focus({ steal: true });
     BrowserWindow.getAllWindows()[0].focus();
@@ -54,21 +58,31 @@ try {
   await address.press("Enter");
   await page.waitForFunction(dir => document.querySelector(".info-pane")?.innerText.includes(dir), destination);
   // A stale local selection would produce identical bytes from Originals.
-  // Verify Amba reads the new paths and groups the XMP with its JPEG.
-  const incoming = await page.evaluate(() => window.amba.invoke("read_clipboard_files"));
-  assert.deepEqual(incoming.sort(), files(exchange).filter(file => !file.endsWith(".xmp")).sort());
+  // Verify Amba reads the exact paths Finder or AppKit supplied.
+  const incoming = () => page.evaluate(() => window.amba.invoke("read_clipboard_files"));
+  assert.deepEqual((await incoming()).sort(), files(exchange).sort());
   await page.keyboard.press("Meta+v");
   await page.getByText("Copied 3 items", { exact: true }).waitFor();
   await verifyFiles(destination);
   await verifyFiles(source);
   await verifyFiles(exchange);
   console.log("PASS " + (useFinder ? "Finder" : "AppKit") + " to Amba Command-V preserves all files and bytes");
+
+  if (useFinder) {
+    // Exercise the independent AppKit writer without a second build or launch.
+    const jpeg = files(source).filter(file => file.endsWith(".jpg"));
+    publish(jpeg);
+    board("check", jpeg);
+    assert.deepEqual(await incoming(), jpeg);
+    console.log("PASS AppKit JPEG selection leaves the adjacent XMP out of the clipboard");
+  }
 } finally {
   try {
     if (windowID) finder("close");
     if (fs.existsSync(tool)) {
-      board("clear", exchange);
-      board("clear", source);
+      if (written) board("clear", written);
+      if (useFinder) board("clear", files(exchange));
+      board("clear", files(source));
     }
   } finally {
     writer?.kill();

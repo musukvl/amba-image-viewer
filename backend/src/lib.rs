@@ -296,7 +296,7 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
             Ok(serde_json::to_value(result).unwrap())
         }
         "write_clipboard_files" => Ok(json!(backend.clipboard.write(
-            &arg_strings(args, "paths")?, arg_bool(args, "cut"),
+            &arg_strings(args, "paths")?, arg_bool(args, "cut"), &transfer_scope(args)?,
         )?)),
         #[cfg(windows)]
         "check_clipboard_cut" => Ok(json!(backend.clipboard.check_cut(
@@ -308,7 +308,7 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
         )?)),
         "cut_clipboard_files" | "prepare_file_drag" => {
             let paths = arg_strings(args, "paths")?;
-            Ok(json!(ops::clipboard_paths(&paths, cmd == "cut_clipboard_files")?))
+            Ok(json!(ops::clipboard_paths(&paths, cmd == "cut_clipboard_files", &transfer_scope(args)?)?))
         }
         "read_clipboard_files" => {
             let files = backend.clipboard.read()?;
@@ -318,7 +318,7 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
                 Ok(json!(files.sources))
             }
         }
-        "plan_transfer" => Ok(json!(transfer_scope(args).plan(
+        "plan_transfer" => Ok(json!(transfer_scope(args)?.plan(
             &arg_strings(args, "sources")?,
             &arg_path(args, "destDir")?,
         )?)),
@@ -327,7 +327,7 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
                 .map_err(|_| "Missing or invalid transfer review")?;
             let choices: Vec<ConflictChoice> = serde_json::from_value(args["choices"].clone())
                 .map_err(|_| "Missing or invalid conflict choices")?;
-            match transfer_scope(args).execute(
+            match transfer_scope(args)?.execute(
                 &arg_strings(args, "sources")?,
                 &arg_path(args, "destDir")?,
                 &plan,
@@ -369,11 +369,14 @@ fn handle_command(backend: &Backend, cmd: &str, args: &Value) -> Result<Value, S
     }
 }
 
-fn transfer_scope(args: &Value) -> ops::TransferScope {
-    if arg_bool(args, "exactFiles") {
-        ops::TransferScope::ExactFiles
+fn transfer_scope(args: &Value) -> Result<ops::TransferScope, String> {
+    if let Some(children) = args.get("children") {
+        let groups = serde_json::from_value(children.clone()).map_err(|_| "Invalid clipboard groups")?;
+        Ok(ops::TransferScope::Clipboard(groups))
+    } else if arg_bool(args, "exactFiles") {
+        Ok(ops::TransferScope::Clipboard(Default::default()))
     } else {
-        ops::TransferScope::Photos
+        Ok(ops::TransferScope::Photos)
     }
 }
 

@@ -137,19 +137,6 @@ fn indexed_unit(path: &Path, dir: &crate::folder_cache::Directory) -> TransferUn
     }
 }
 
-fn unit_for(path: &Path) -> TransferUnit {
-    if let Some(dir) = path
-        .parent()
-        .and_then(|parent| crate::folder_cache::snapshot(parent, true).ok())
-    {
-        return indexed_unit(path, &dir);
-    }
-    TransferUnit {
-        primary: path.to_owned(),
-        extras: vec![],
-    }
-}
-
 fn name_available(path: &Path) -> bool {
     // A dangling symlink still occupies a directory entry.
     matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
@@ -607,21 +594,6 @@ fn canonical_key(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-pub fn independent_sources(sources: &[String]) -> Vec<String> {
-    independent(
-        sources
-            .iter()
-            .map(|source| {
-                let path = crate::folders::decode_ui_path(source);
-                (source.clone(), unit_for(&path))
-            })
-            .collect(),
-    )
-    .into_iter()
-    .map(|(raw, _)| raw)
-    .collect()
-}
-
 // Compare directory aliases consistently without conflating a link with its target.
 fn entry_key(path: &Path) -> PathBuf {
     match (path.parent(), path.file_name()) {
@@ -710,8 +682,9 @@ enum SelectionPurpose {
 fn selection_files(
     paths: &[String],
     purpose: SelectionPurpose,
+    scope: &TransferScope,
 ) -> Result<Vec<(PathBuf, fs::FileType)>, String> {
-    let sources = transfer::source_units(paths)?;
+    let sources = transfer::source_units(scope, paths)?;
     let members = selection_members(sources.units, |path| {
         matches!(purpose, SelectionPurpose::Delete) && sources.sidecars.retains(path)
     });
@@ -729,13 +702,13 @@ fn selection_files(
         .collect()
 }
 
-pub fn clipboard_paths(paths: &[String], cut: bool) -> Result<Vec<PathBuf>, String> {
+pub fn clipboard_paths(paths: &[String], cut: bool, scope: &TransferScope) -> Result<Vec<PathBuf>, String> {
     let purpose = if cut {
         SelectionPurpose::Cut
     } else {
         SelectionPurpose::Copy
     };
-    let files = selection_files(paths, purpose)?;
+    let files = selection_files(paths, purpose, scope)?;
     // arboard resolves symlinks and cannot round-trip non-UTF8 file URLs.
     if files.is_empty()
         || files.iter().any(|(path, kind)| {
@@ -752,7 +725,7 @@ pub fn clipboard_paths(paths: &[String], cut: bool) -> Result<Vec<PathBuf>, Stri
 
 #[cfg(test)]
 pub fn selection_paths(paths: &[String]) -> Result<Vec<String>, String> {
-    Ok(clipboard_paths(paths, false)?
+    Ok(clipboard_paths(paths, false, &TransferScope::Photos)?
         .iter()
         .map(|path| crate::folders::ui_path(path))
         .collect())
@@ -767,7 +740,7 @@ pub struct DeleteTarget {
 }
 
 fn delete_plan(paths: &[String]) -> Result<Vec<(PathBuf, fs::FileType, DeleteTarget)>, String> {
-    selection_files(paths, SelectionPurpose::Delete)?
+    selection_files(paths, SelectionPurpose::Delete, &TransferScope::Photos)?
         .into_iter()
         .map(|(path, kind)| {
             let raw = crate::folders::ui_path(&path);
@@ -1340,114 +1313,43 @@ mod tests {
         assert!(!src.join("photo.xmp").exists());
     }
 
-    #[test]
-    fn copy_skip_leaves_destination_unchanged() {
-        let (_src_root, src) = crate::test_dir();
-        let (_dest_root, dest) = crate::test_dir();
-        write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"new-jpeg", b"new-xmp");
-        write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old-jpeg", b"old-xmp");
-        let result = copy_paths(
-            &[src.join("photo.jpg").to_string_lossy().into_owned()],
-            &dest,
-            ConflictChoice::Skip,
-        )
-        .unwrap();
-        assert!(result.message.contains("skipped 1"));
-        assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"old-jpeg");
-        assert_eq!(fs::read(dest.join("photo.jpg.xmp")).unwrap(), b"old-xmp");
+    fn check_pair_conflict(choice: ConflictChoice) {
+        for moving in [false, true] {
+            let (_src_root, src) = crate::test_dir();
+            let (_dest_root, dest) = crate::test_dir();
+            write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"new", b"new-x");
+            write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old", b"old-x");
+            let paths = [crate::folders::ui_path(&src.join("photo.jpg"))];
+            let result = transfer_paths(&paths, &dest, choice, moving).unwrap();
+            assert!(result.partial_failure.is_none(), "{result:?}");
+            let skipped = choice == ConflictChoice::Skip;
+            assert_eq!(result.message.contains("skipped 1"), skipped, "{result:?}");
+            for (suffix, old, new) in [(".jpg", "old", "new"), (".jpg.xmp", "old-x", "new-x")] {
+                let name = format!("photo{suffix}");
+                assert_eq!(src.join(&name).exists(), !moving || skipped, "{result:?}");
+                let expected = if choice == ConflictChoice::Replace { new } else { old };
+                assert_eq!(fs::read_to_string(dest.join(&name)).unwrap(), expected, "{result:?}");
+                if choice == ConflictChoice::KeepBoth {
+                    let copy = dest.join(format!("photo (1){suffix}"));
+                    assert_eq!(fs::read_to_string(copy).unwrap(), new, "{result:?}");
+                }
+            }
+        }
     }
 
     #[test]
-    fn copy_replace_overwrites_jpeg_and_sidecar() {
-        let (_src_root, src) = crate::test_dir();
-        let (_dest_root, dest) = crate::test_dir();
-        write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"new-jpeg", b"new-xmp");
-        write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old-jpeg", b"old-xmp");
-        copy_paths(
-            &[src.join("photo.jpg").to_string_lossy().into_owned()],
-            &dest,
-            ConflictChoice::Replace,
-        )
-        .unwrap();
-        assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"new-jpeg");
-        assert_eq!(fs::read(dest.join("photo.jpg.xmp")).unwrap(), b"new-xmp");
+    fn skip_preserves_both_jpeg_and_sidecar_pairs() {
+        check_pair_conflict(ConflictChoice::Skip);
     }
 
     #[test]
-    fn copy_keep_both_renames_jpeg_and_sidecar() {
-        let (_src_root, src) = crate::test_dir();
-        let (_dest_root, dest) = crate::test_dir();
-        write_pair(&src, "photo.jpg", "photo.jpg.xmp", b"new-jpeg", b"new-xmp");
-        write_pair(&dest, "photo.jpg", "photo.jpg.xmp", b"old-jpeg", b"old-xmp");
-        copy_paths(
-            &[src.join("photo.jpg").to_string_lossy().into_owned()],
-            &dest,
-            ConflictChoice::KeepBoth,
-        )
-        .unwrap();
-        assert_eq!(fs::read(dest.join("photo.jpg")).unwrap(), b"old-jpeg");
-        assert_eq!(fs::read(dest.join("photo (1).jpg")).unwrap(), b"new-jpeg");
-        assert_eq!(
-            fs::read(dest.join("photo (1).jpg.xmp")).unwrap(),
-            b"new-xmp"
-        );
+    fn replace_overwrites_the_jpeg_and_sidecar_together() {
+        check_pair_conflict(ConflictChoice::Replace);
     }
 
     #[test]
-    fn move_skip_replace_and_keep_both_honor_sidecar_conflicts() {
-        let (_skip_src_root, skip_src) = crate::test_dir();
-        let (_skip_dest_root, skip_dest) = crate::test_dir();
-        write_pair(&skip_src, "photo.jpg", "photo.jpg.xmp", b"new", b"new-x");
-        write_pair(&skip_dest, "photo.jpg", "photo.jpg.xmp", b"old", b"old-x");
-        move_paths(
-            &[skip_src.join("photo.jpg").to_string_lossy().into_owned()],
-            &skip_dest,
-            ConflictChoice::Skip,
-        )
-        .unwrap();
-        assert!(skip_src.join("photo.jpg").exists());
-        assert_eq!(fs::read(skip_dest.join("photo.jpg")).unwrap(), b"old");
-
-        let (_replace_src_root, replace_src) = crate::test_dir();
-        let (_replace_dest_root, replace_dest) = crate::test_dir();
-        write_pair(&replace_src, "photo.jpg", "photo.jpg.xmp", b"new", b"new-x");
-        write_pair(
-            &replace_dest,
-            "photo.jpg",
-            "photo.jpg.xmp",
-            b"old",
-            b"old-x",
-        );
-        move_paths(
-            &[replace_src.join("photo.jpg").to_string_lossy().into_owned()],
-            &replace_dest,
-            ConflictChoice::Replace,
-        )
-        .unwrap();
-        assert!(!replace_src.join("photo.jpg").exists());
-        assert_eq!(fs::read(replace_dest.join("photo.jpg")).unwrap(), b"new");
-        assert_eq!(
-            fs::read(replace_dest.join("photo.jpg.xmp")).unwrap(),
-            b"new-x"
-        );
-
-        let (_keep_src_root, keep_src) = crate::test_dir();
-        let (_keep_dest_root, keep_dest) = crate::test_dir();
-        write_pair(&keep_src, "photo.jpg", "photo.jpg.xmp", b"new", b"new-x");
-        write_pair(&keep_dest, "photo.jpg", "photo.jpg.xmp", b"old", b"old-x");
-        move_paths(
-            &[keep_src.join("photo.jpg").to_string_lossy().into_owned()],
-            &keep_dest,
-            ConflictChoice::KeepBoth,
-        )
-        .unwrap();
-        assert!(!keep_src.join("photo.jpg").exists());
-        assert_eq!(fs::read(keep_dest.join("photo.jpg")).unwrap(), b"old");
-        assert_eq!(fs::read(keep_dest.join("photo (1).jpg")).unwrap(), b"new");
-        assert_eq!(
-            fs::read(keep_dest.join("photo (1).jpg.xmp")).unwrap(),
-            b"new-x"
-        );
+    fn keep_both_renames_the_jpeg_and_sidecar_together() {
+        check_pair_conflict(ConflictChoice::KeepBoth);
     }
 
     #[test]
@@ -1522,9 +1424,9 @@ mod tests {
             fs::write(dir.join(name), name).unwrap();
         }
         let paths = ["a.jpg", "a.jpeg"].map(|name| crate::folders::ui_path(&dir.join(name)));
-        assert!(clipboard_paths(&paths[..1], true).is_err());
-        assert_eq!(clipboard_paths(&paths[..1], false).unwrap().len(), 2);
-        assert_eq!(clipboard_paths(&paths, true).unwrap().len(), 3);
+        assert!(clipboard_paths(&paths[..1], true, &TransferScope::Photos).is_err());
+        assert_eq!(clipboard_paths(&paths[..1], false, &TransferScope::Photos).unwrap().len(), 2);
+        assert_eq!(clipboard_paths(&paths, true, &TransferScope::Photos).unwrap().len(), 3);
     }
 
     #[test]
@@ -1535,8 +1437,8 @@ mod tests {
             fs::write(src.path().join(name), name).unwrap();
         }
         let paths = [crate::folders::ui_path(&src.path().join("a.jpg"))];
-        assert!(clipboard_paths(&paths, true).is_err());
-        assert_eq!(clipboard_paths(&paths, false).unwrap().len(), 2);
+        assert!(clipboard_paths(&paths, true, &TransferScope::Photos).is_err());
+        assert_eq!(clipboard_paths(&paths, false, &TransferScope::Photos).unwrap().len(), 2);
         assert_eq!(preview_delete(&paths).unwrap().len(), 1);
         let result = move_paths(&paths, dst.path(), ConflictChoice::KeepBoth).unwrap();
         assert!(result.partial_failure.is_none());
@@ -1573,10 +1475,10 @@ mod tests {
         let selected = vec![crate::folders::ui_path(&raw)];
         let files = selection_paths(&selected).unwrap();
         assert_eq!(files.len(), 3);
-        assert_eq!(clipboard_paths(&selected, true).unwrap().len(), 3);
-        let sources = independent_sources(&files);
-        assert_eq!(sources, selected);
-        copy_paths(&sources, &dir, ConflictChoice::KeepBoth).unwrap();
+        assert_eq!(clipboard_paths(&selected, true, &TransferScope::Photos).unwrap().len(), 3);
+        let scope = TransferScope::Clipboard([(selected[0].clone(), files[1..].to_vec())].into());
+        let plan = scope.plan(&selected, &dir).unwrap();
+        scope.execute(&selected, &dir, &plan, &[ConflictChoice::KeepBoth], false).unwrap();
         for ext in ["ARW", "jpg", "xmp"] {
             assert_eq!(
                 fs::read(dir.join(format!("shot (1).{ext}"))).unwrap(),

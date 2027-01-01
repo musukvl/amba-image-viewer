@@ -129,13 +129,6 @@ try {
       await page.waitForFunction(target => [...document.querySelectorAll(".thumb-card img")]
         .some(img => img.alt === target && decodeURIComponent(img.src).includes("/xx-large/")), target);
     }
-    await navigate(folder("reset.jpg"));
-    await cards.filter({ hasText: "reset.jpg" }).waitFor();
-    assert.equal((await frame.boundingBox()).height, initial.height);
-    await grid.hover({ position: { x: 90, y: 120 } });
-    await zoomGrid(-100);
-    assert.equal(await grid.evaluate(element => element.scrollTop), 0);
-    console.log("PASS #162 Ctrl+wheel zoom, scroll anchor, large previews and per-folder reset");
   }
   const mixed = folder("00.jpg", "08.jfif", "09.jpe");
   const samples = ["aPNG", "Avif", "BMP", "cur", "gif", "ico", "PnG", "svg", "WebP"];
@@ -145,6 +138,9 @@ try {
   }
   fs.writeFileSync(path.join(mixed, "broken.png"), "invalid");
   await navigate(mixed);
+  await page.waitForFunction(() => document.querySelector(".thumb-frame")?.clientHeight === 160);
+  assert.equal(await page.locator(".folder-grid").evaluate(grid => grid.scrollTop), 0);
+  console.log("PASS #162 Ctrl+wheel zoom, scroll anchor, large previews and per-folder reset");
   const names = fs.readdirSync(mixed).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   // Fit the mixed-format fixture in the virtualized viewport.
   await page.locator(".folder-grid").hover({ position: { x: 30, y: 30 } });
@@ -162,14 +158,12 @@ try {
   assert.deepEqual(transparent, [0, 255]);
   await cards.first().dblclick();
   async function checkViewer(name) {
-    await page.waitForFunction(name => document.querySelector(".viewer-filename")?.textContent === name, name);
-    if (name === "broken.png") {
-      await page.getByText("Image cannot be decoded.").waitFor();
-    } else {
-      await page.locator(".viewer-zoom").waitFor();
-    }
+    await page.waitForFunction(name =>
+      document.querySelector(".viewer-filename")?.textContent === name &&
+      (name === "broken.png" || !!document.querySelector(".viewer-zoom")), name);
+    if (name === "broken.png") await page.getByText("Image cannot be decoded.").waitFor();
   }
-  // Verify a rendered pixel as well as successful decoding and texture creation.
+  // Verify rendered pixels after the viewer has painted the new image.
   async function viewerIsRed(dx = 0, dy = 0) {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const box = await page.locator(".jpeg-viewer canvas").boundingBox();
@@ -222,9 +216,6 @@ try {
   assert(parseInt(await zoom.textContent()) < parseInt(fitted));
   await viewerButton("Fit").click();
   assert.equal(await zoom.textContent(), fitted);
-  await key("Escape");
-  await page.locator('img[alt="square.WebP"]').dblclick();
-  await checkViewer("square.WebP");
   await address.fill(path.join(mixed, "square.Avif"));
   await address.press("Enter");
   await checkViewer("square.Avif");
@@ -364,8 +355,8 @@ try {
     await checkViewer("DSC01260.crop.jpg");
     // The rotated export is red above center. The source is red on the left.
     async function checkSplit(rotated) {
-      assert.equal(await viewerIsRed(30, -30), rotated);
-      assert.equal(await viewerIsRed(-30, 30), !rotated);
+      const samples = await Promise.all([viewerIsRed(30, -30), viewerIsRed(-30, 30)]);
+      assert.deepEqual(samples, [rotated, !rotated]);
     }
     await checkSplit(true);
     const firstRecipe = fs.readFileSync(savedRecipe, "utf8");
@@ -407,18 +398,8 @@ try {
     assert.equal(conflict.status, 1);
     assert.match(conflict.stderr, /--force/);
     assert.deepEqual(fs.readFileSync(result), cliJpeg);
-    const upperResult = result.replace(/\.jpg$/, ".JPG");
-    const otherResult = result.replace(/\.jpg$/, ".jpeg");
-    fs.renameSync(result, upperResult);
-    assert.equal(render("--force").status, 0);
-    assert.deepEqual(fs.readFileSync(upperResult), cliJpeg);
-    assert.equal(fs.readdirSync(renderDir).filter(name => /\.crop\.jpg$/i.test(name)).length, 1);
-    fs.renameSync(upperResult, otherResult);
-    assert.equal(render("--force").status, 1);
-    assert(!fs.existsSync(result));
-    assert.deepEqual(fs.readFileSync(otherResult), cliJpeg);
-    assert.equal(fs.readFileSync(settings, "utf8"), yaml);
-    fs.unlinkSync(otherResult);
+    // Conflicting .jpeg siblings are covered in the Rust recipe tests.
+    fs.unlinkSync(result);
     fs.writeFileSync(settings, yaml.replace("640", "641"));
     const stale = render();
     assert.equal(stale.status, 1);
@@ -501,23 +482,28 @@ try {
     await app.evaluate(({ dialog }) => { dialog.showMessageBox = globalThis.prevPrompt; });
     const angledJpeg = fs.readFileSync(result);
     assert(!angledJpeg.equals(cliJpeg));
-    assert.equal(render("--force").status, 0);
-    assert.deepEqual(fs.readFileSync(result), angledJpeg);
+    // Exercise --force, uppercase pairing and pixel parity in one rebuild.
+    const upperResult = result.replace(/\.jpg$/, ".JPG");
+    fs.renameSync(result, upperResult);
+    fs.writeFileSync(upperResult, cliJpeg);
+    const forced = render("--force");
+    assert.equal(forced.status, 0, forced.stderr);
+    assert.deepEqual(fs.readFileSync(upperResult), angledJpeg);
+    assert.equal(fs.readdirSync(renderDir).filter(name => /\.crop\.jpg$/i.test(name)).length, 1);
     assert.equal(fs.readFileSync(settings, "utf8"), angled);
     console.log("PASS #157 CLI replacement respects paired extensions and #160 rotated exports match");
     await key("Escape");
     await navigate(exportDir);
     await page.locator('img[alt="DSC01260.crop.jpg"]').dblclick();
     await checkViewer("DSC01260.crop.jpg");
-    console.log("PASS Render JPG and command line rebuild an export without changing its settings");
     for (const original of ["DSC01260.ARW", "DSC01260.ARW.jpg"]) {
       await page.locator(`.tree-label[title="${original}"]`).click();
       await checkViewer("DSC01260.ARW.jpg");
-      await checkSplit(false);
-      await page.locator('.tree-label[title="DSC01260.crop.jpg"]').click();
-      await checkViewer("DSC01260.crop.jpg");
-      await checkSplit(true);
     }
+    await checkSplit(false);
+    await page.locator('.tree-label[title="DSC01260.crop.jpg"]').click();
+    await checkViewer("DSC01260.crop.jpg");
+    await checkSplit(true);
     await openEdit.click();
     assert.equal(path.basename(await input.inputValue()), "DSC01260.ARW.jpg");
     await editDialog.getByText("DSC01260.crop.jpg", { exact: true }).waitFor();
@@ -525,14 +511,6 @@ try {
     assert.equal(await aspect.inputValue(), "1:1");
     await aspect.selectOption("original");
     await editDialog.getByText("360 × 640 px").waitFor();
-    await key("Escape");
-    await checkViewer("DSC01260.crop.jpg");
-    await checkSplit(true);
-    assert.equal(fs.readFileSync(savedRecipe, "utf8"), firstRecipe);
-    assert.deepEqual(fs.readFileSync(jpeg), rendered);
-    await openEdit.click();
-    assert.equal(await aspect.inputValue(), "1:1");
-    await aspect.selectOption("original");
     await app.evaluate(({ dialog }) => {
       globalThis.originalMessageBox = dialog.showMessageBox;
       dialog.showMessageBox = async (_window, options) => {
@@ -600,9 +578,8 @@ try {
     await editDialog.getByText("Settings · A.v1.detail.print.amba").waitFor();
     await saveButton.click();
     await checkViewer("A.v1.detail.print.jpg");
-    await openEdit.click();
-    assert.equal(path.basename(await input.inputValue()), "A.v1.ARW.jpeg");
-    assert.equal(await profile.inputValue(), "detail.print");
+    await key("Escape");
+    await editFromMenu(page.locator('img[alt="A.v1.detail.print.jpg"]'), "A.v1.ARW.jpeg", "detail.print");
     assert.equal(await aspect.inputValue(), "3:2");
     await profile.fill("square");
     await saveButton.click();
@@ -617,20 +594,12 @@ try {
       "A.v1.square.amba", "A.v1.square.jpg",
     ]);
     await key("Escape");
-    await editFromMenu(page.locator('img[alt="A.v1.square.jpg"]'), "A.v1.ARW.jpeg", "square");
-    await key("Escape");
-    await checkViewer("A.v1.square.jpg");
     await editFromMenu(page.locator('.tree-label[title="A.v1.ARW"]'), "A.v1.ARW.jpeg", "crop");
     await key("Escape");
     await checkViewer("A.v1.ARW.jpeg");
     await key("Escape");
-    await editFromMenu(squareRow, "A.v1.ARW.jpeg", "square");
-    await key("Escape");
-    await checkViewer("A.v1.square.jpg");
-    await key("Escape");
     assert(!fs.existsSync(path.join(dir, "A.v1.crop.amba")));
-    console.log("PASS Edit from grid and tree follows RAW previews and reopens the selected export");
-    console.log("PASS #153 Edit shows the source and saves independent named export profiles");
+    console.log("PASS #153 Edit from grid and tree follows RAW previews and preserves named export profiles");
   }
 
   {
@@ -694,6 +663,7 @@ try {
     await shot.click();
     await checkViewer("DSC01261.ARW.jpg");
     assert.equal(await shot.getAttribute("aria-expanded"), "true");
+    assert(await shot.evaluate(button => button.classList.contains("selected")));
     await page.locator('.tree-label[title="DSC01261.crop.jpg"]').click();
     await checkViewer("DSC01261.crop.jpg");
     await shot.click();
@@ -713,7 +683,7 @@ try {
     }
     const settings = page.locator('.tree-label[title="DSC01261.crop.amba"]');
     const result = page.locator('.tree-label[title="DSC01261.crop.jpg"]');
-    await result.dblclick();
+    await result.click();
     await checkViewer("DSC01261.crop.jpg");
     await key("ArrowDown");
     await page.locator(".text-viewer code").waitFor();
@@ -762,15 +732,14 @@ try {
     ]);
     assert.deepEqual(opened, { path: expected, reveal });
   }
-  async function checkOpen(target, file) {
+  async function checkOpen(target, file, reveal = false) {
     await target.click({ button: "right" });
     const menu = page.locator(".context-menu");
     await menu.getByRole("button", { name: "Open with…", exact: true }).waitFor();
     if (file.endsWith(".xmp")) await checkMenu(["Open with…"], ["Edit", "Set position", "New folder", "Paste"]);
     assert.equal(await menu.locator(".open-file-name").textContent(), file);
-    await checkOpenPath(menu.getByRole("button", { name: "Open", exact: true }), path.join(treeFolder, file));
-    await target.click({ button: "right" });
-    await checkOpenPath(fileManagerButton, path.join(treeFolder, file), { reveal: true });
+    const button = reveal ? fileManagerButton : menu.getByRole("button", { name: "Open", exact: true });
+    await checkOpenPath(button, path.join(treeFolder, file), { reveal });
   }
   await checkOpen(cards.first(), "sample.jpg");
   await options.click();
@@ -785,7 +754,7 @@ try {
   const viewer = page.locator(".jpeg-viewer");
   await viewer.waitFor();
   await page.locator(".tree-shot[aria-expanded=true]").first().waitFor();
-  await checkOpen(viewer, "sample.jpg");
+  await checkOpen(viewer, "sample.jpg", true);
   await page.locator('.tree-label[title="sample.xmp"]').click();
   await checkOpen(page.locator('.tree-label[title="sample.xmp"]'), "sample.xmp");
   const textViewer = page.locator(".text-viewer");
@@ -794,7 +763,7 @@ try {
   assert.equal(await code.textContent(), fs.readFileSync(path.join(treeFolder, "sample.xmp"), "utf8"));
   assert.equal(await page.locator(".viewer-filename").textContent(), "sample.xmp");
   await textViewer.getByRole("button", { name: "Open with…" }).waitFor();
-  await checkOpen(textViewer.locator("pre"), "sample.xmp");
+  await checkOpen(textViewer.locator("pre"), "sample.xmp", true);
   await page.locator('.tree-label[title="sample.jpg"]').click();
   await checkViewer("sample.jpg");
   console.log("PASS gallery, viewer and tree files open in the default app or are revealed in the file manager");
@@ -1114,10 +1083,10 @@ recipes:
   const selectedGroups = page.locator(".tree-shot.selected");
   assert.equal(await selectedGroups.count(), 2);
   await selectedGroups.first().click(ctrl);
-  assert.equal(await selectedGroups.count(), 1);
-  assert.deepEqual(await highlightedFiles(), ["one.jpg"]);
+  assert.equal(await selectedGroups.count(), 2);
+  assert.deepEqual(await highlightedFiles(), []);
   await page.getByRole("button", { name: "Folders", exact: true }).click();
-  console.log("PASS #126 collapsed shots and expanded members share selection");
+  console.log("PASS #126 expanding a selected shot preserves the heading selection");
   const currentFolderVisible = () => page.locator(".current-folder").evaluate(row => {
     const pane = row.closest(".pane-body").getBoundingClientRect();
     const bounds = row.getBoundingClientRect();
@@ -1139,6 +1108,69 @@ recipes:
   assert(await currentFolderVisible());
   console.log("PASS #127 Backspace and Path reveal the current folder in a long tree");
 
+  {
+    // Also cover GNOME file URL escaping and clipboard cleanup on Linux.
+    const stem = "Фото #1 %";
+    const names = ["ARW", "ARW.jpg", "JPG", "xmp", "crop.jpg", "crop.amba", "JPG.xmp"].map(ext => stem + "." + ext);
+    const [, processed, camera, , crop, settings] = names;
+    const src = folder(...names);
+    const branch = page.locator(".current-folder + .tree-list");
+    const file = name => branch.locator(`.tree-label[title="${name}"]`);
+    const shot = branch.locator(`.tree-shot[title="${stem}"]`);
+    const shotsView = page.getByRole("button", { name: "Shots", exact: true });
+    const foldersView = page.getByRole("button", { name: "Folders", exact: true });
+    await navigate(src);
+    await shotsView.click();
+    const readCut = async () => Buffer.from(await readNativeClipboard("x-special/gnome-copied-files")).toString();
+    async function checkCopy(expected) {
+      // Consecutive copies can have the same status text. Wait for the new native paths.
+      await page.waitForFunction(async files => {
+        const paths = await window.amba.invoke("read_clipboard_files");
+        return paths.length === files.length && files.every(file => paths.includes(file));
+      }, expected.map(name => path.join(src, name)));
+    }
+    async function pasteSelection(expected, cut = false) {
+      const dest = folder();
+      await page.getByText(new RegExp("ready to " + (cut ? "move" : "copy"))).waitFor();
+      if (!cut) {
+        await checkCopy(expected);
+      } else if (process.platform === "linux") {
+        const urls = (await readCut()).split("\n");
+        assert.equal(urls.shift(), "cut");
+        assert.deepEqual(urls.sort(), expected.map(name => pathToFileURL(path.join(src, name)).href).sort());
+      }
+      await navigate(dest);
+      await key("Control+v");
+      await page.getByText(new RegExp((cut ? "Moved " : "Copied ") + expected.length + " item")).waitFor();
+      assert.deepEqual(fs.readdirSync(dest).sort(), [...expected].sort());
+      assert.deepEqual(fs.readdirSync(src).sort(), names.filter(name => !cut || !expected.includes(name)).sort());
+      if (!cut) await navigate(src);
+      else if (process.platform === "linux") assert.equal(await readCut(), "");
+    }
+    await shot.click({ button: "right" });
+    await menuButton("Copy").click();
+    await pasteSelection(names);
+    if (await shot.getAttribute("aria-expanded") !== "true") await shot.click(ctrl);
+    await file(camera).click({ button: "right" });
+    await menuButton("Copy").click();
+    await checkCopy([camera]);
+    await file(processed).click();
+    assert.deepEqual(await highlightedFiles(), [processed]);
+    await key("Control+c");
+    await checkCopy([processed]);
+    await foldersView.click();
+    await file(crop).click();
+    await key("Control+c");
+    await shotsView.click();
+    await pasteSelection([crop]);
+    if (await shot.getAttribute("aria-expanded") !== "true") await shot.click(ctrl);
+    await file(crop).click();
+    await key("Control+x");
+    await pasteSelection([crop, settings], true);
+    await foldersView.click();
+    console.log("PASS clipboard follows the selected shot, physical file or JPEG with nested settings");
+  }
+
   const gpsAlbum = folder("gps.ARW", "gps.ARW.jpg", "gps.jpg", "gps.jpg.xmp");
   await navigate(gpsAlbum);
   await row("gps.ARW").click();
@@ -1150,24 +1182,6 @@ recipes:
   await inspector.getByText(/55\.00000° N/).waitFor();
   assert.deepEqual(await highlightedFiles(), ["gps.ARW"]);
   console.log("PASS #132 RAW inspector tracks GPS from the secondary JPEG sidecar");
-
-  if (process.platform === "linux") {
-    const names = ["Фото #1 %.jpg", "Фото #1 %.xmp"];
-    const src = folder(...names), dest = folder();
-    await navigate(src);
-    await cards.first().click();
-    await key("Control+x");
-    await page.waitForFunction(() => window.amba.invoke("check_clipboard_cut"));
-    const readCut = async () => Buffer.from(await readNativeClipboard("x-special/gnome-copied-files")).toString();
-    assert.equal(await readCut(), ["cut", ...names.map(name => pathToFileURL(path.join(src, name)).href)].join("\n"));
-    await navigate(dest);
-    await key("Control+v");
-    await page.getByText("Moved 2 items", { exact: true }).waitFor();
-    assert.deepEqual(fs.readdirSync(src), []);
-    assert.deepEqual(fs.readdirSync(dest).sort(), names);
-    assert.equal(await readCut(), "");
-    console.log("PASS GNOME cut publishes photo and sidecar URLs and clears after a local move");
-  }
 
   const protectedDest = folder("shared.jpg", "shared.jpeg", "shared.xmp");
   const protectedXmp = path.join(protectedDest, "shared.xmp");

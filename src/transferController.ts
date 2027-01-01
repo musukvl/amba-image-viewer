@@ -1,7 +1,10 @@
 import type { ConflictChoice, FileOutcome, FileOpResult, TransferReview } from "./types";
 
 export type Decision = { choice: ConflictChoice; remaining: boolean };
-export type TransferSelection = { sources: string[]; mode: "copy" | "cut"; exactFiles?: boolean };
+// An explicit (possibly empty) map limits clipboard transfers to the selected
+// rows and their children. Drag and drop uses the default photo grouping.
+export type TransferChildren = Record<string, string[]>;
+export type TransferSelection = { sources: string[]; mode: "copy" | "cut"; children?: TransferChildren };
 type TransferRequest = TransferSelection & { destDir: string };
 export type TransferResult = {
   outcomes: FileOutcome[];

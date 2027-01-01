@@ -38,7 +38,7 @@ it("keeps a cancelled cut and retries only failed sources until the cut finishes
   expect(retry).toEqual({ mode: "cut", sources: ["b"] });
   expect(system.read).not.toHaveBeenCalled();
   expect(await clipboard.completeCut(retry, [])).toBe(true);
-  expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["external"] });
+  expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["external"], children: {} });
   expect(system.write).not.toHaveBeenCalled();
 });
 
@@ -53,17 +53,6 @@ it("ignores an earlier paste or a drag even when the file list is identical", as
   expect(await clipboard.read()).toBe(newer);
 });
 
-it("reports system copy only after the external file list is ready", async () => {
-  const { clipboard, system } = setup();
-  const ready = vi.fn();
-  clipboard.stage({ mode: "copy", sources: ["a", "b"] }, ready);
-  await Promise.resolve();
-  expect(system.write).toHaveBeenCalledWith(["a", "b"]);
-  expect(ready).not.toHaveBeenCalled();
-  expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["external"] });
-  expect(ready).toHaveBeenCalledExactlyOnceWith("system");
-});
-
 it("preserves a newer cut while a system clipboard write finishes", async () => {
   const { clipboard, system } = setup();
   const pending = Promise.withResolvers<void>();
@@ -71,7 +60,7 @@ it("preserves a newer cut while a system clipboard write finishes", async () => 
   const ready = vi.fn();
   clipboard.stage({ mode: "copy", sources: ["old"] }, ready);
   await Promise.resolve();
-  expect(system.write).toHaveBeenCalledWith(["old"]);
+  expect(system.write).toHaveBeenCalledWith(["old"], {});
   const latest = { mode: "cut" as const, sources: ["new"] };
   clipboard.stage(latest, vi.fn());
   pending.resolve();
@@ -103,14 +92,14 @@ it("uses Explorer's move flag and keeps retries limited to the exact selected fi
   const { clipboard, system, nativeCut } = setup("native");
   system.read.mockResolvedValueOnce({ sources: ["a.jpg", "b.jpg"], cutSequence: 81 });
   const selection = await clipboard.read();
-  expect(selection).toEqual({ mode: "cut", sources: ["a.jpg", "b.jpg"], exactFiles: true });
+  expect(selection).toEqual({ mode: "cut", sources: ["a.jpg", "b.jpg"], children: {} });
   expect(await clipboard.completeCut(selection, null)).toBe(false);
   expect(await clipboard.read()).toBe(selection);
   expect(await clipboard.isCurrentCut(selection)).toBe(true);
   expect(await clipboard.completeCut(selection, ["b.jpg"])).toBe(true);
   expect(nativeCut.check).toHaveBeenLastCalledWith(81, true);
   const retry = await clipboard.read();
-  expect(retry).toEqual({ mode: "cut", sources: ["b.jpg"], exactFiles: true });
+  expect(retry).toEqual({ mode: "cut", sources: ["b.jpg"], children: {} });
   expect(await clipboard.isCurrentCut(retry)).toBe(true);
   expect(await clipboard.completeCut(retry, [])).toBe(true);
   expect((await clipboard.read()).mode).toBe("copy");
@@ -123,7 +112,7 @@ it("abandons an Explorer cut replaced during a conflict review", async () => {
   const selection = await clipboard.read();
   nativeCut.check.mockResolvedValue(false);
   expect(await clipboard.isCurrentCut(selection)).toBe(false);
-  expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["external"] });
+  expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["external"], children: {} });
   expect(nativeCut.check).not.toHaveBeenCalledWith(84, true);
 });
 
@@ -133,7 +122,7 @@ it("publishes a native cut, keeps it on cancellation and retries failed paths lo
   const ready = vi.fn();
   clipboard.stage(selection, ready);
   expect(await clipboard.read()).toBe(selection);
-  expect(nativeCut.write).toHaveBeenCalledExactlyOnceWith(selection.sources);
+  expect(nativeCut.write).toHaveBeenCalledExactlyOnceWith(selection.sources, {});
   expect(nativeCut.check).toHaveBeenCalledWith(42, false);
   expect(ready).toHaveBeenCalledExactlyOnceWith("system");
   expect(system.write).not.toHaveBeenCalled();
@@ -156,7 +145,7 @@ it("drops a published cut when replaced with a copy of the same files", async ()
   expect(await clipboard.read()).toBe(selection);
   system.read.mockResolvedValue({ sources: selection.sources, cutSequence: null });
   nativeCut.check.mockResolvedValue(false);
-  expect(await clipboard.read()).toEqual({ mode: "copy", sources: selection.sources });
+  expect(await clipboard.read()).toEqual({ mode: "copy", sources: selection.sources, children: {} });
   expect(await clipboard.completeCut(selection, [])).toBe(false);
   expect(nativeCut.check).not.toHaveBeenCalledWith(42, true);
 });
@@ -168,7 +157,7 @@ it("does not replace a newer external copy with retries after a partial move", a
   expect(await clipboard.read()).toBe(selection);
   nativeCut.check.mockResolvedValue(false);
   expect(await clipboard.completeCut(selection, ["b"])).toBe(false);
-  expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["external"] });
+  expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["external"], children: {} });
 });
 
 it("keeps a failed native cut inside Amba and retires the previous Windows move", async () => {
@@ -182,4 +171,19 @@ it("keeps a failed native cut inside Amba and retires the previous Windows move"
   expect(await clipboard.read()).toBe(newer);
   expect(ready).toHaveBeenCalledExactlyOnceWith("local");
   expect(nativeCut.check).toHaveBeenLastCalledWith(42, true);
+});
+
+it("keeps a copied subtree together until the system clipboard contains a different selection", async () => {
+  const { clipboard, system } = setup();
+  const selection = { mode: "copy" as const, sources: ["a.jpg"], children: { "a.jpg": ["a.amba"] } };
+  const ready = vi.fn();
+  clipboard.stage(selection, ready);
+  await Promise.resolve();
+  expect(system.write).toHaveBeenCalledWith(selection.sources, selection.children);
+  expect(ready).not.toHaveBeenCalled();
+  system.read.mockResolvedValueOnce({ sources: ["a.amba", "a.jpg"], cutSequence: null });
+  expect(await clipboard.read()).toBe(selection);
+  expect(ready).toHaveBeenCalledExactlyOnceWith("system");
+  system.read.mockResolvedValueOnce({ sources: ["a.jpg"], cutSequence: null });
+  expect(await clipboard.read()).toEqual({ mode: "copy", sources: ["a.jpg"], children: {} });
 });

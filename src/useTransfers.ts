@@ -42,12 +42,12 @@ export function useTransfers(
     try {
       const result = await transfer({ sources, destDir, mode }, {
         isCurrent,
-        plan: (paths, dest) => planTransfer(paths, dest, selection.exactFiles),
+        plan: (paths, dest) => planTransfer(paths, dest, selection.children),
         execute: async (action, paths, dest, plan, choices) => {
-          if (selection.exactFiles && !(await clipboard.isCurrentCut(selection))) {
+          if (selection.children && action === "cut" && !(await clipboard.isCurrentCut(selection))) {
             throw new Error("Clipboard changed. No files were moved.");
           }
-          return executeTransfer(action, paths, dest, plan, choices, selection.exactFiles);
+          return executeTransfer(action, paths, dest, plan, choices, selection.children);
         },
         reviewAgain: () => window.confirm(
           "Files changed during review. No files were transferred. Start a new review and discard previous choices?",

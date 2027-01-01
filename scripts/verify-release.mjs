@@ -39,15 +39,6 @@ function check(command, args, environment = env) {
   }
 }
 
-function gui(script, ...args) {
-  const cmd = [process.execPath, "scripts/" + script, ...args];
-  if (process.platform === "linux") {
-    check("xvfb-run", ["-a", "-s", "-screen 0 1600x1000x24", ...cmd], desktop);
-  } else {
-    check(cmd[0], cmd.slice(1), desktop);
-  }
-}
-
 try {
   record(new Date().toISOString() + " · " + os.type() + " " + os.release() + " " + os.arch());
   record("Logs in " + reports);
@@ -60,8 +51,13 @@ try {
   check(process.execPath, [process.env.npm_execpath, "run", "backend:test"]);
   check(process.execPath, [process.env.npm_execpath, "test"]);
   check(process.execPath, [process.env.npm_execpath, "run", "build"]);
-  gui("smoke-release.mjs");
-  gui("gui-regressions.mjs");
+  // GUI regressions already launch the production viewer and open a JPEG from the grid.
+  const gui = [process.execPath, "scripts/gui-regressions.mjs"];
+  if (process.platform === "linux") {
+    check("xvfb-run", ["-a", "-s", "-screen 0 1600x1000x24", ...gui], desktop);
+  } else {
+    check(gui[0], gui.slice(1), desktop);
+  }
   record("Local checks passed. Record installed packages and real storage checks separately.");
 } catch (error) {
   console.error(fs.readFileSync(log, "utf8").split("\n").slice(-22).join("\n"));

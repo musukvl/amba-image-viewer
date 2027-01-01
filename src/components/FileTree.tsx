@@ -9,6 +9,8 @@ import { FileName } from "./FileName";
 import { FileTreeOptions } from "./FileTreeOptions";
 
 type FileTreeProps = {
+  view: View;
+  setView: (view: View) => void;
   ready: boolean;
   onRefresh: () => void;
   roots: TreeLocation[];
@@ -18,6 +20,7 @@ type FileTreeProps = {
   requestedHidden: boolean;
   onShowHiddenChange: (value: boolean) => void;
   selectedPaths: Set<string>;
+  selectedShots: Set<string>;
   focusPath: string | null;
   loadChildren: (path: string) => Promise<OpenFolderResult>;
   onSelect: (item: SelectionItem, event: MouseEvent, rows: SelectionItem[]) => void;
@@ -43,7 +46,11 @@ type TreeNodeState = {
 type View = "folders" | "shots";
 const VIEW_KEY = "amba.fileTreeView";
 
-function revealRow(row: HTMLDivElement | null) {
+export function useTreeView() {
+  return useState<View>(() => localStorage.getItem(VIEW_KEY) === "folders" ? "folders" : "shots");
+}
+
+function revealRow(row: HTMLElement | null) {
   row?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
@@ -152,6 +159,8 @@ function rootEntry(location: TreeLocation): FolderEntry & TreeLocation {
 }
 
 export function FileTree({
+  view,
+  setView,
   ready,
   onRefresh,
   roots,
@@ -161,6 +170,7 @@ export function FileTree({
   requestedHidden,
   onShowHiddenChange,
   selectedPaths,
+  selectedShots,
   focusPath,
   loadChildren,
   onSelect,
@@ -190,9 +200,6 @@ export function FileTree({
     .filter(path => folderPath && isUnderOrEqual(path, folderPath))
     .sort((a, b) => b.length - a.length)[0], [rootsKey, folderPath]);
   const [nodes, setNodes] = useState<Record<string, TreeNodeState>>({});
-  const [view, setView] = useState<View>(() =>
-    localStorage.getItem(VIEW_KEY) === "folders" ? "folders" : "shots",
-  );
   const [openedShots, setOpenedShots] = useState<Set<string>>(new Set());
   const [foldedExports, setFoldedExports] = useState<Set<string>>(new Set());
   const [foldedPath, setFoldedPath] = useState<string | null>(null);
@@ -417,7 +424,7 @@ export function FileTree({
     }
   }
 
-  function renderEntries(entries: (TreeEntry | ReturnType<typeof rootEntry>)[], depth: number) {
+  function renderEntries(entries: (TreeEntry | ReturnType<typeof rootEntry>)[], depth: number, wholeShot = false) {
     return entries.map((entry) => {
       const rename: RenameTarget = {
         kind: "shotFiles" in entry ? "shot" : entry.isDir ? "folder" : "file",
@@ -431,13 +438,14 @@ export function FileTree({
       }
       if ("shotFiles" in entry) {
         const expanded = expandedShots.has(entry.path);
-        const selected = !expanded && selectedPaths.size > 0 &&
+        const selected = selectedShots.has(entry.path) || (!expanded && selectedPaths.size > 0 &&
           entry.shotFiles.some(file => selectedPaths.has(file.path) ||
-            (file.exportSettings && selectedPaths.has(file.exportSettings.path)));
+            (file.exportSettings && selectedPaths.has(file.exportSettings.path))));
         return (
           <li key={`shot:${entry.path}`}>
             <button
               type="button"
+              ref={selected && selectedPath ? revealRow : undefined}
               className={`tree-item tree-shot${selected ? " selected" : ""}`}
               style={{ paddingLeft: 8 + depth * 10 }}
               aria-expanded={expanded}
@@ -465,7 +473,7 @@ export function FileTree({
               <span className="tree-name">{entry.name}</span>
             </button>
             {expanded && (
-              <ul className="tree-list">{renderEntries(entry.shotFiles, depth + 1)}</ul>
+              <ul className="tree-list">{renderEntries(entry.shotFiles, depth + 1, selected)}</ul>
             )}
           </li>
         );
@@ -474,10 +482,10 @@ export function FileTree({
       const settings = "exportSettings" in entry ? entry.exportSettings : undefined;
       const folded = settings && foldedExports.has(settings.path);
       const openRow = () => onOpenItem(toSelection(entry), "row");
-      const selected = selectedPaths.has(entry.path);
+      const selected = !wholeShot && selectedPaths.has(entry.path);
       const isCurrentFolder =
         entry.isDir && folderPath !== "" && pathsEqual(entry.path, folderPath);
-      const reveal = selectedPaths.size ? entry.path === selectedPath : isCurrentFolder;
+      const reveal = selectedPaths.size ? selected && entry.path === selectedPath : isCurrentFolder;
       return (
         <li key={entry.path} className={settings ? "tree-export" : undefined}>
           <div

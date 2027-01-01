@@ -30,11 +30,8 @@ jobs:
       - run: npm test
       - id: build
         run: npm run build
-      - name: Check Amba file URLs against the native macOS pasteboard
+      - name: Test native pasteboard URLs and file exchange with Finder
         if: runner.os == 'macOS'
-        run: npm run test:pasteboard
-      - name: Test file exchange with Finder on the macOS runner
-        if: "!cancelled() && runner.os == 'macOS' && steps.build.outcome == 'success'"
         timeout-minutes: 3
         run: npm run test:finder
       - name: Drag a file tree selection into Finder

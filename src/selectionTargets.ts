@@ -25,6 +25,7 @@ export function selectionTargets(
 
   return {
     selected, primary, card, textFile, inspector: textFile ?? inspector, treePaths,
+    shotPaths: new Set(selected.filter(item => !item.rowPath && index.shots.has(item.path)).map(item => item.path)),
     commandPaths,
     filePaths: actionablePaths(commandPaths, currentFolder),
     preview: textFile ?? card?.source ?? null,

@@ -41,11 +41,11 @@ impl FileClipboard {
         action(handle.as_mut().unwrap()).map_err(|err| err.to_string())
     }
 
-    pub fn write(&self, sources: &[String], cut: bool) -> Result<Option<u32>, String> {
+    pub fn write(&self, sources: &[String], cut: bool, scope: &ops::TransferScope) -> Result<Option<u32>, String> {
         if cut && !cfg!(windows) {
             return Err("Cut requires the internal clipboard".into());
         }
-        let paths = ops::clipboard_paths(sources, cut)?;
+        let paths = ops::clipboard_paths(sources, cut, scope)?;
         #[cfg(windows)]
         {
             let sequence = self.write_windows(&paths, cut)?;
@@ -212,12 +212,8 @@ impl FileClipboard {
             .filter(|path| path.is_absolute() && path.file_name().is_some())
             .map(|path| folders::ui_path(&folders::simplify_path(path)))
             .collect::<Vec<_>>();
-        // A Windows cut is the exact set of files selected in Explorer.
-        let sources = if cut_sequence.is_some() {
-            sources
-        } else {
-            ops::independent_sources(&sources)
-        };
+        // A native file list is already physical. Regrouping by filename would
+        // silently add siblings when the user selected just one file.
         Ok(ClipboardFiles {
             sources,
             cut_sequence,

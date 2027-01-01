@@ -207,7 +207,7 @@ app.whenReady().then(() => {
       if (process.platform !== "linux") throw new Error("System cut unavailable");
       // text/uri-list alone requests a copy. Nautilus needs the operation
       // followed by the physical file URLs, one per line.
-      const paths = await backend.invoke(cmd, { paths: args.paths }) as string[];
+      const paths = await backend.invoke(cmd, { paths: args.paths, children: args.children }) as string[];
       if (!paths.length) throw new Error("No files to cut");
       const data = ["cut", ...paths.map(p => pathToFileURL(p).href)].join("\n");
       await clipboard.write([new ClipboardItem({ [gnomeFiles]: new Blob([data]) })]);

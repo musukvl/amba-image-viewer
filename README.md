@@ -58,7 +58,11 @@ Double-click a text file in the tree or press **Enter** to read it in the viewer
 
 Choose **Open in Explorer** (Windows), **Open in Finder** (macOS), or **Open in File Manager** (Linux) from the context menu. Right-click a folder to browse its contents or empty space in the grid to open the current folder. Right-click a file to select it in its containing folder. A tree row targets that exact file, while a thumbnail or the viewer targets the displayed image.
 
-Select files or folders in the tree, choose **Copy**, then **Paste** in your system file manager. Copying a photoshot includes its associated files.
+**Copy** and **Cut** take the selected rows and their children, including collapsed children. Paste in Amba or your system file manager.
+
+- In **Shots**, select a photoshot heading to include the entire group. Select a file inside it to leave its siblings in place. For example, selecting `DSC06315.JPG` leaves the RAW and XMP behind.
+- A JPEG with nested export settings, such as `DSC06315.crop.jpg`, includes its child `DSC06315.crop.amba` in **Shots**. Selecting the settings alone takes just the settings.
+- In **Folders**, file rows have no children. Select both files explicitly to transfer the pair. Switching views after copying or cutting keeps the original selection on the clipboard.
 
 You can also drag a local file, folder or selection from the tree into an open folder in Finder, Windows Explorer or Ubuntu Files (Nautilus). This copies the files and leaves the originals in place. Dragging a photoshot includes its associated files. Within Amba, drop onto a folder to move the selection, or hold **Ctrl** (**Cmd** on macOS) to copy it.
 
@@ -163,7 +167,7 @@ To rate a JPEG, click the pencil next to **Rate** in Image Info, then click a st
 
 In **Shots** view, click a photoshot heading to open its default image and expand or collapse the group. Hold **Ctrl**, **Cmd** or **Shift** while clicking to toggle the group without changing the selection.
 
-In **Shots** view, files such as `DSC06315.md`, `DSC06315.small.jpg` and `DSC06315.edit.web.JPG` appear under `DSC06315` and follow a photoshot rename. Each edited JPEG keeps its own thumbnail and opens independently. These extra files never supply the RAW preview. Select them separately to copy, move, delete or geotag them.
+In **Shots** view, files such as `DSC06315.md`, `DSC06315.small.jpg` and `DSC06315.edit.web.JPG` appear under `DSC06315` and follow a photoshot rename. Each edited JPEG keeps its own thumbnail and opens independently. These extra files never supply the RAW preview. Copying or cutting the heading includes these files. Select them separately to delete or geotag them.
 
 In **Shots**, expand an exported JPEG such as `DSC06315.square.jpg` to see its settings file, `DSC06315.square.amba`. Open the settings to read the YAML or the JPEG to view the result. Unpaired files stay visible individually. **Folders** always shows the files side by side.
 

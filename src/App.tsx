@@ -19,7 +19,7 @@ import { useFolderSession } from "./useFolderSession";
 import type { ThumbnailViewport } from "./thumbnailQueue";
 import { useThumbnails } from "./useThumbnails";
 import { usePhotoResources } from "./usePhotoResources";
-import { FileTree } from "./components/FileTree";
+import { FileTree, useTreeView } from "./components/FileTree";
 import { FileName } from "./components/FileName";
 import { DEFAULT_GRID_ZOOM, FolderGrid } from "./components/FolderGrid";
 import { GalleryControls, GalleryFilters } from "./components/GalleryControls";
@@ -109,6 +109,7 @@ function App() {
     useLocations(currentFolder, homeFolder, refreshFolder, notify);
   const { paneSizes, setPaneSizes, splitterProps } =
     usePaneLayout(ready, session.folder.location?.displayPath ?? currentFolder, notify);
+  const [treeView, setTreeView] = useTreeView();
   const targets = useMemo(
     () => selectionTargets(selection, index, session.focus, currentFolder),
     [selection, index, session.focus, currentFolder],
@@ -249,7 +250,7 @@ function App() {
       stayInFolder: folderView,
     });
     const remaining = selectedItems(next.selection);
-    if (remaining.length < selected.length && !remaining.some(entry => entry.path === item.path)) {
+    if (remaining.length < selected.length && !remaining.some(entry => commandPath(entry) === commandPath(item))) {
       const last = remaining[remaining.length - 1];
       setSelection(next.selection, last ? commandPath(last) : null);
       return;
@@ -299,7 +300,7 @@ function App() {
 
   const { canSetPosition, canTransfer, canCut, canDelete, copySelection, canPasteInto, pasteInto, startTransfer, conflictDialog, folderMove, beginRename, defaultRename, canRename,
     renameTarget, setRenameTarget, commitRename, beginNewFolder, deleteRequest, deleteTargets, setDeleteTargets, runDelete, confirmDelete } = useFileActions(
-    { session, navigateTo, refreshFolder, captureDestination }, targets, rootPaths, notify, setSelection, selectionBlocked, showFailure,
+    { session, navigateTo, refreshFolder, captureDestination }, targets, treeView, rootPaths, notify, setSelection, selectionBlocked, showFailure,
   );
   const menuTarget = menu?.target;
   const menuFolder = menuTarget?.isDir ? menuTarget.path : undefined;
@@ -503,11 +504,11 @@ function App() {
       const opened = await navigateTo(parent, {
         path: row.path,
         mode: folderView || !plain || context ? "inspect" : "open",
-        scope: "row",
+        scope: context?.kind === "shot" ? "card" : "row",
       });
       if (!opened?.entries.some((entry) => entry.path === row.path)) return;
     } else {
-      const item = resolveRow(row, index);
+      const item = context?.kind === "shot" ? selectionForOpen(row, index, "card") : resolveRow(row, index);
       if (gallery.active && (!matches.has(item.path) || event.shiftKey)) gallery.setFilter(noFilter);
       if (context) {
         applyContextSelection(item, row.path);
@@ -582,6 +583,8 @@ function App() {
           aria-label="File tree"
         >
           <FileTree
+            view={treeView}
+            setView={setTreeView}
             ready={ready}
             onRefresh={refreshTree}
             roots={treeRoots}
@@ -593,6 +596,7 @@ function App() {
             requestedHidden={requestedHidden}
             onShowHiddenChange={setShowHidden}
             selectedPaths={treePaths}
+            selectedShots={targets.shotPaths}
             focusPath={session.focus}
             loadChildren={loadChildren}
             onSelect={(item, event, rows) => void selectTreeRow(item, event, rows)}
